@@ -11,7 +11,35 @@ export function modelOrientation(object,orientation='global'){
   return rotation.normalize().multiply(worldAxes);
 }
 
-export const modelPivotLabels={median:'中值点',bounds:'边界中心',active:'活动元素',cursor:'三维游标'};
+export const orientationLabels={global:'全局',local:'局部',normal:'法线',view:'视图',cursor:'三维游标',custom:'自定义'};
+export const orientationOptions=[...Object.entries(orientationLabels),['capture','从选中项创建坐标系']];
+
+// Z follows the active face normal. The first edge fixes roll, including
+// the otherwise ambiguous case of a normal parallel to global Z.
+export function selectionOrientation(entry,fallback){
+  if(!entry)return fallback;
+  const {mesh,indices}=entry,position=mesh.geometry.attributes.position;
+  const point=i=>new THREE.Vector3().fromBufferAttribute(position,indices[i]).applyMatrix4(mesh.matrixWorld);
+  const z=new THREE.Vector3(),x=new THREE.Vector3();
+  if(indices.length>1)x.subVectors(point(1),point(0));
+  if(indices.length>=3){
+    for(let i=0;i+2<indices.length;i+=3){
+      const a=point(i);
+      z.add(point(i+1).sub(a).cross(point(i+2).sub(a)));
+    }
+  }else if(mesh.geometry.attributes.normal){
+    const matrix=new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+    for(const index of indices)z.add(new THREE.Vector3().fromBufferAttribute(mesh.geometry.attributes.normal,index).applyNormalMatrix(matrix));
+  }
+  if(!z.lengthSq())return fallback;
+  z.normalize();
+  x.addScaledVector(z,-x.dot(z));
+  if(x.lengthSq()<1e-18)x.set(...(Math.abs(z.x)<.9?[1,0,0]:[0,1,0])).projectOnPlane(z);
+  x.normalize();
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,z.clone().cross(x),z)).normalize();
+}
+
+export const modelPivotLabels={median:'中值点',bounds:'边界中心',active:'活动元素',individual:'各自原点',cursor:'三维游标'};
 
 export function modelPivotPoint(points,mode){
   return new THREE.Vector3(...modelPivotGeometry(points,mode==='bounds'));
@@ -35,7 +63,8 @@ export function constraintSegment(camera,center,direction){
 // A frozen transform frame. All previews are absolute deltas from gesture start.
 export function createModelTransform({tool,pivot,orientation='global',localFrame,camera,rect,pointer,snap}){
   const view=camera.clone();view.updateMatrixWorld(true);
-  const state=createModelTransformKernel(tool,view,pivot,rect,pointer,worldAxes,localFrame,orientation==='local',snap?.[tool]);
+  const state=createModelTransformKernel(tool,view,pivot,rect,pointer,worldAxes,localFrame,orientation!=='global',snap?.[tool]);
+  const activeSpace=orientation==='global'?'local':orientation;
   const target=tool==='translate'&&snap?.target!=='increment'&&Object.hasOwn(snapLabels,snap?.target)?snap.target:null;
   let enabled=!!snap?.enabled,engaged=enabled;
   const toggle=event=>{
@@ -58,9 +87,9 @@ export function createModelTransform({tool,pivot,orientation='global',localFrame
     },
     describe(){
       const {axis,exclude,local,entry,values,error}=state.describe();
-      const orientation=local?'local':'global',axisName=axis===null?null:axisNames[axis];
+      const orientation=local?activeSpace:'global',axisName=axis===null?null:axisNames[axis];
       const preview=values?.every(Number.isFinite)?(tool==='rotate'?clean(values[0])+'°':values.map(clean).join(', ')):'';
-      const detail=toolNames[tool]+' · '+(local?'局部':'全局')+(axisName===null?'':(exclude?' 平面 ':' ')+axisName)
+      const detail=toolNames[tool]+' · '+orientationLabels[orientation]+(axisName===null?'':(exclude?' 平面 ':' ')+axisName)
         +(engaged&&entry==null?' · '+(target?snapLabels[target]+'吸附 · B 基点':'吸附'):'')
         +' · '+(entry??preview);
       const angles=tool==='rotate'&&axisName&&values?Array.from(axisNames,a=>a===axisName?values[0]:0):null;

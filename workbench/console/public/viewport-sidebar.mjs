@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {worldAxes,modelPivotLabels} from './paint-model-transform.mjs';
+import {worldAxes,modelPivotLabels,orientationOptions} from './paint-model-transform.mjs';
 import {cameraPoseFromQuaternion} from './viewport-element-gizmo.mjs';
 import {parseSidebarValue,translateViewportCamera} from './uv-selection-geometry.mjs';
 import {focalLengthFromFov,fovFromFocalLength} from './render-optics.mjs';
@@ -418,7 +418,7 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
   const transformOptCard=createCard('变换选项',true);
   toolPane.append(transformOptCard.card);
   const orientSelect=el('select','vp-npanel-select');orientSelect.setAttribute('aria-label','侧边栏变换坐标系');orientSelect.dataset.searchable='false';
-  orientSelect.append(new Option('全局','global'),new Option('局部','local'));
+  for(const [k,label] of orientationOptions)orientSelect.append(new Option(label,k));
   orientSelect.onchange=()=>actions.setOrientation?.(orientSelect.value);
   const orientRow=el('div','vp-npanel-kv');orientRow.append(el('span','vp-npanel-kv-label','坐标系'),orientSelect);
   transformOptCard.body.append(orientRow);enhanceSelectMenu(orientSelect);

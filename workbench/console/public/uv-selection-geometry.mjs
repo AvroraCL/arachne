@@ -3570,3 +3570,21 @@ export function createMatteFrame(width,height){
     dispose(){if(!closed)kernel.matte_free(handle);closed=true;}
   };
 }
+
+export function modelOriginGroups(count,links){
+  const data=coordinates(Math.ceil((count+links.length)/2));
+  const ids=new Uint32Array(data.buffer,data.byteOffset,count+links.length);
+  ids.set(links,count);
+  if(!kernel.model_origin_groups(coordinatePointer+count*4,links.length/2,coordinatePointer,count))
+    throw Error('独立原点选区已变化');
+  return ids.slice(0,count);
+}
+
+export function modelOriginDeltas(delta,offsets){
+  const count=offsets.length,start=16+3*count;
+  const data=coordinates(start+16*count);
+  data.set(delta.elements);
+  offsets.forEach((offset,i)=>offset.toArray(data,16+3*i));
+  kernel.model_origin_deltas(coordinatePointer,coordinatePointer+128,coordinatePointer+start*8,count);
+  return data.slice(start);
+}
