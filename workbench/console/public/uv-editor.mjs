@@ -1,3 +1,4 @@
+import {packSelection,unpackSelection} from './model-selection-history.mjs';
 import {actionHints} from './action-hints.mjs';
 import {watchUVPins,pinnedCharts} from './uv-pins.mjs';
 import {validUVVertex,textureLayout,tileSize,tileMap} from './texture-layout.mjs';
@@ -755,7 +756,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function rememberUV(from,to,ids){
     const key=JSON.stringify([from,to,mode]);
     historySelections.delete(key);
-    if(ids.length<=64000)historySelections.set(key,Uint32Array.from(ids));
+    historySelections.set(key,packSelection(ids)??new Uint32Array());
     if(historySelections.size>16)historySelections.delete(historySelections.keys().next().value);
   }
   function sync(){
@@ -787,7 +788,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       channels.set(channelScope,uvSet);
       sourceKey=layoutKey(doc,name,uvSet);
       mesh=uvTopology(layout);mesh.pins=pins;mesh.pinTopology=pinTopology;message='';
-      const saved=!options.link&&historySelections.get(JSON.stringify([previous,sourceKey,mode]));
+      const saved=!options.link&&unpackSelection(historySelections.get(JSON.stringify([previous,sourceKey,mode])));
       if(prior&&prior.target===sourceKey&&prior.mode===mode){
         sceneSelection=signature(project.scene);
         const ids=restoreUVSelection(prior.mesh,mesh,mode,prior.ids);

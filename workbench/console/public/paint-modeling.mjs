@@ -1,3 +1,4 @@
+import {packSelection,unpackSelection} from './model-selection-history.mjs';
 import {bindCage} from './model-subdivision-cage.mjs';
 import {modelRaycast} from './model-picking.mjs';
 import {transformValues} from './last-transform.mjs';
@@ -63,18 +64,21 @@ export function createPaintModeling(report, project = {}) {
   // A multi-object edit can be reopened with a different active object, or
   // only a subset of its meshes. Empty owners must forget their old picks.
   function rememberEditRows(){
-    const rows=selected.size<=64000?selected.packed():null;
-    if(selectedObjects.size===1){lastEdit.set(object,{element,rows});return;}
+    const rows=selected.packed();
+    if(selectedObjects.size===1){lastEdit.set(object,{element,rows:packSelection(rows,4)});return;}
     const groups=new Map();
     for(let i=0;i<(rows?.length??0);i+=4){
       const owner=ownerOf(meshes[rows[i]]);
-      if(!groups.has(owner))groups.set(owner,[]);
-      groups.get(owner).push(rows[i],rows[i+1],rows[i+2],rows[i+3]);
+      if(!groups.has(owner))groups.set(owner,{length:0});
+      groups.get(owner).length+=4;
     }
-    for(const node of selectedObjects){
-      const group=groups.get(node);
-      lastEdit.set(node,{element,rows:group?Uint32Array.from(group):null});
+    for(const group of groups.values())group.rows=new Uint32Array(group.length);
+    for(let i=(rows?.length??0)-4;i>=0;i-=4){
+      const group=groups.get(ownerOf(meshes[rows[i]]));
+      group.length-=4;
+      for(let k=0;k<4;k++)group.rows[group.length+k]=rows[i+k];
     }
+    for(const node of selectedObjects)lastEdit.set(node,{element,rows:packSelection(groups.get(node)?.rows,4)});
   }
   function rememberedEditRows(){
     const parts=[];
@@ -83,8 +87,7 @@ export function createPaintModeling(report, project = {}) {
       const saved=lastEdit.get(node);
       if(saved?.element!==element||!saved.rows)continue;
       length+=saved.rows.length;
-      if(length>64000*4)return null;
-      parts.push(saved.rows);
+      parts.push(unpackSelection(saved.rows));
     }
     if(parts.length<2)return parts[0]??null;
     const rows=new Uint32Array(length);
@@ -100,7 +103,7 @@ export function createPaintModeling(report, project = {}) {
     if(!model)return;
     const key=currentProject+':'+model;
     const hidden=sceneItems.filter(it=>visibilityState.status(objects.get(it.id))==='hidden').map(it=>it.id);
-    const rows=mode==='edit'?(selected.size<=64000?selected.packed():null):rememberedEditRows();
+    const rows=packSelection(mode==='edit'?selected.packed():rememberedEditRows(),4);
     selections.delete(key);
     selections.set(key,{ids:[...selectedObjects].map(o=>o.userData.modelingId),id:object?.userData.modelingId,element,rows,hidden,layout});
     if(selections.size>16)selections.delete(selections.keys().next().value);
@@ -1877,7 +1880,7 @@ export function createPaintModeling(report, project = {}) {
       if(remembered.hidden.length)visibilityState.update('hide',remembered.hidden.map(id=>objects.get(id)).filter(Boolean));
       if(!restoreSelection){
         assignObjectSelection('assign',remembered.ids.map(id=>objects.get(id)).filter(Boolean),objects.get(remembered.id));
-        pendingElements=remembered;
+        pendingElements={...remembered,rows:unpackSelection(remembered.rows)};
       }
     }
     if(restoreSelection?.material&&restoreSelection.projectId===projectId&&
