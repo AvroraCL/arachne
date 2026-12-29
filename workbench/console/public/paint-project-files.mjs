@@ -373,7 +373,8 @@ export function setupProjectFiles({canOpen,create,restore,notice,activateTemplat
         return;
       }
       area.querySelector('p').textContent='格式 v'+p.version+'　'+(p.environment?.application?'Arachne '+p.environment.application:'')+
-        '　'+p.layers+' 个主材质图层　'+p.cameras+' 个机位';
+        (p.sets>1&&p.totalLayers!=null?'　'+p.sets+' 个纹理集　共 '+p.totalLayers+' 个材质图层':'　'+p.layers+' 个主材质图层')+
+        '　'+p.cameras+' 个机位';
       area.querySelector('small').textContent=p.supported?'打开副本':'请使用匹配的版本打开';
     },
     defaultLabel:'拖入工程或模型',defaultHint:'ARCD、ZIP、OBJ、GLB、glTF',async commit(archive,error){

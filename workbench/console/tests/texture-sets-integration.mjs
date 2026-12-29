@@ -635,7 +635,19 @@ async function verifyTextureCommands(doc,route){
       return Buffer.from(await response.arrayBuffer());
     };
     const backup=await finished(await json(paint+'/backup',{revision:doc.revision}));
-    const backupZip=unzipSync(await readArchive(backup.archiveUrl));
+    const inspect=async bytes=>{
+      const response=await fetch(origin+'/api/archive-inspect',{
+        method:'POST',headers:{Origin:origin,'Content-Type':'application/zip'},body:bytes
+      });
+      assert.equal(response.status,200);
+      const summary=await response.json();
+      assert.equal(summary.supported,true);
+      return summary;
+    };
+    const backupBytes=await readArchive(backup.archiveUrl);
+    const backupSummary=await inspect(backupBytes);
+    assert.ok(backupSummary.thumbnail?.length>100);
+    const backupZip=unzipSync(backupBytes);
     const backupReport=JSON.parse(Buffer.from(backupZip['project-report.json']));
     assert.equal(backup.portable,true);
     assert.equal(backupReport.revision,doc.revision);
@@ -710,6 +722,14 @@ async function verifyTextureCommands(doc,route){
     const report=JSON.parse(Buffer.from(published['project-report.json']));
     const materials=JSON.parse(Buffer.from(published['materials.json']));
     assert.ok(report.delivery.registration['registration/model.glb']);
+    const deliverySummary=await inspect(deliveryBytes);
+    for(const summary of [backupSummary,deliverySummary]){
+      assert.equal(summary.sets,2);
+      assert.equal(summary.layers,doc.paint.layers.length);
+      assert.equal(summary.totalLayers,doc.paint.layers.length+doc.paint.textureSets.Latch.layers.length);
+    }
+    assert.equal(deliverySummary.model,backupSummary.model);
+    assert.ok(deliverySummary.thumbnail===backupSummary.thumbnail,'delivery must preview the same registered model as its backup');
     const channels=[materials.channels.color,materials.textureSets.Latch.channels.roughness];
     const deliveryMaps=unzipSync(deliveryBytes,{filter:({name})=>channels.some(channel=>channel.file===name)});
     for(const channel of channels){
