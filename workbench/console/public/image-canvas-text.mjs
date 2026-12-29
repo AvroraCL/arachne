@@ -128,7 +128,28 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     Object.assign(input.style,ink,{color:overlay?.enabled?overlay.color:style.effects?.gradient?.start??ink.color});
     input.style.height=box?'100%':'auto';
     if(!box&&session){
-      if(!meshEditing()&&input.scrollWidth>input.clientWidth)form.style.width=(input.scrollWidth+2)+'px';
+      if(!meshEditing()&&session.layer&&style.align!=='left'){
+        // The default editing box is wider than a short line. Align to
+        // the actual text advance so the caret remains on the artwork.
+        form.style.width='1px';
+        const advance=input.scrollWidth+1;
+        form.style.width=advance+'px';
+        input.scrollLeft=0;
+        const {textBaseline,textOrigin}=session.layer;
+        if(textBaseline&&textOrigin){
+          // SVG has a fixed alphabetic anchor, including after typing.
+          const offset=textBaseline[0]-textOrigin[0]-advance*(style.align==='center'?.5:1);
+          form.style.transform=transform+' translateX('+offset+'px)';
+        }
+      }else if(!meshEditing()&&input.scrollWidth>input.clientWidth)form.style.width=(input.scrollWidth+2)+'px';
+      const {layer,state}=session;
+      if(!meshEditing()&&layer?.textOrigin&&layer.text.font&&!style.leading&&!style.effects?.shadow&&
+         !/[\r\n]/.test(layer.text.content)&&!/[\r\n]/.test(input.value)){
+        // Match the native ascent + descent for a single line. Smaller
+        // rasters have a padded 41 px minimum and cannot supply metrics.
+        const raster=state.assets[layer.asset];
+        if(raster?.height>41)input.style.lineHeight=(raster.height-2*layer.textOrigin[1])+'px';
+      }
       input.style.height=Math.max(style.fontSize*1.4,input.scrollHeight)+'px';
     }
     overflow.hidden=!box||!session||input.scrollHeight<=input.clientHeight+1;
@@ -161,6 +182,10 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     status.hidden=true;
     if(layer&&!meshEditing())preview({op:'image',action:'updateLayer',documentId:state.origin.documentId,layerId:layer.id,patch:{visible:false}});
     layout();
+    if(layer&&!style.box&&style.align!=='left'&&!meshEditing()&&document.fonts?.status==='loading'){
+      const current=session;
+      void document.fonts.ready.then(()=>{if(!signal.aborted&&session===current)layout();});
+    }
     input.focus({preventScroll:true});
     onChange();
     if(layer&&event&&!meshEditing()){
