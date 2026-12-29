@@ -53,7 +53,7 @@ export function mountSheet(ctx,s,groups){
   // Leave pointer events and the hit-test list on the original canvas.
   const cursor=el('canvas','motion-playhead'),ink=cursor.getContext('2d');
   cursor.hidden=true;cursor.setAttribute('aria-hidden','true');plot.append(cursor);
-  const labelsAt=[],keysAt=new Map();
+  const labelsAt=[];
   let cursorWidth=0,cursorScale=0;
   const footer=el('div','motion-foot'),clock=el('span','motion-clock'),help=el('span','motion-help');
   const zoom=el('div','motion-zoom'),reset=action('显示全部帧 · Home',fit,workspaceIcons.fit);
@@ -193,7 +193,7 @@ export function mountSheet(ctx,s,groups){
         }
       }
       if(!visible(a.frame))continue;
-      diamond(x0,low,a.frame===s.frame);points.push({t,px:x0,py:low,n:a.frame});
+      diamond(x0,low,selected(t,a.frame));points.push({t,px:x0,py:low,n:a.frame});
     }
     g.restore();
   }
@@ -240,7 +240,7 @@ export function mountSheet(ctx,s,groups){
       }
       const moving=drag?.n===k.frame;
       diamond(moving?x(drag.next):px,moving&&drag.value!=null?y(drag.value):py,
-        s.frame===k.frame||s.selection.has(keyId(t,k.frame,component)));
+        selected(t,k.frame)||s.selection.has(keyId(t,k.frame,component)));
     }
   }
   function rows(render){
@@ -296,12 +296,6 @@ export function mountSheet(ctx,s,groups){
       shadeOutside(ink,20,s.clip.start,s.clip.end,'#0004');
       ink.restore();
     }
-    const active=keysAt.get(here);
-    if(active){
-      ink.save();ink.beginPath();ink.rect(0,top,w,h-top);ink.clip();
-      for(const py of active)diamond(x(here),py,true,ink);
-      ink.restore();
-    }
     playhead(here,ink);
     cursor.style.transform='translateX('+origin+'px)';
   }
@@ -328,7 +322,7 @@ export function mountSheet(ctx,s,groups){
       moveCursor(s.frame);waves.cursor();status();return;
     }
     cursor.hidden=true;
-    labelsAt.length=0;keysAt.clear();
+    labelsAt.length=0;
     w=canvas.clientWidth;h=canvas.clientHeight;if(w<5||h<5)return;
     const ratio=devicePixelRatio||1;
     if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){
@@ -382,15 +376,11 @@ export function mountSheet(ctx,s,groups){
       for(const k of t.keys){
         if(!visible(k.frame))continue;
         const px=x(k.frame);points.push({px,py,n:k.frame,t,axis:t.axis});
-        if(layered&&active){
-          if(!keysAt.has(k.frame))keysAt.set(k.frame,[]);
-          keysAt.get(k.frame).push(py);
-        }
         const marked=selected(t,k.frame);
         if(marked&&drag?.n!=null&&drag.next!==drag.n){
           g.globalAlpha=.32;diamond(px,py,false);g.globalAlpha=1;
           diamond(x(k.frame+drag.next-drag.n),py,true);
-        }else diamond(px,py,marked||!layered&&active&&k.frame===s.frame);
+        }else diamond(px,py,marked);
       }
     });
     if(hover!=null&&!drag&&!s.playing&&visible(hover)&&hover!==s.frame){

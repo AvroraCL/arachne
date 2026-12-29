@@ -45,7 +45,7 @@ export function resolveMotion(clip,paint){
 }
 export function createSession(project,getView,error,previewPending){
   let bindingEdit=false;
-  let frame=1,clip=blankClip(),current={kind:'camera',target:'view'},draft=null;
+  let frame=1,playOrigin=1,clip=blankClip(),current={kind:'camera',target:'view'},draft=null;
   let mode='orbit',parent='',pose=[],id,revision,playing=false,loop=studio.loop,raf=0,deadline=0,disposed=false;
   let exportSide=512;
   let generation=0,playback=0,controller,exporting=false,cancelled=false,writing=false,previousView,focus='',missing='';
@@ -292,6 +292,7 @@ export function createSession(project,getView,error,previewPending){
     if(exporting)return;
     if(playing)return stop();
     if(posePreview)seek(frame);
+    playOrigin=frame;
     if(frame>=to||frame<from)seek(from);
     const run=++playback,base=frame,began=performance.now(),length=to-from+1;
     const sound=(start,at)=>audio.start(audioTracks(clip),start,clip.fps,at,to).catch(error);
@@ -458,19 +459,27 @@ export function createSession(project,getView,error,previewPending){
   }
   function transform(v){tool=tool===v?'':v;preview();tell('tool');}
   const keys=e=>{
-    if(exporting||e.defaultPrevented||e.altKey||compositionKey(e)||document.querySelector('dialog[open],.custom-select.open'))return;
+    if(exporting||e.defaultPrevented||compositionKey(e)||document.querySelector('dialog[open],.custom-select.open'))return;
     const target=e.composedPath()[0];
     if(target.closest?.('input,textarea,select,[contenteditable],[role=textbox],dialog,[role=listbox],[role=menu],.custom-select,.area-menu,.area-corner,.area-restore'))return;
-    const area=target.closest?.('.editor-area'),local=area?.matches('[data-editor="timeline"],[data-editor="motion"]');
+    // Follow the pointer between editors, retaining keyboard-only navigation
+    // when the pointer is outside them. Fields and menus already own their keys.
+    const area=document.querySelector('.editor-area:hover')??target.closest?.('.editor-area');
+    const local=area?.matches('[data-editor="timeline"],[data-editor="motion"]');
     if(!local&&(!document.querySelector('[data-workspace="animation"]')||area&&area.dataset.editor!=='viewport'))return;
     if((!area||e.key===' ')&&target.closest?.('button,summary,[role=button]'))return;
     const k=e.key.toLowerCase();
     const mod=e.ctrlKey||e.metaKey;
     let shortcut;
-    if(local&&mod&&k==='c')shortcut=()=>api.copy();
+    if(e.altKey){
+      if(!local||mod||e.shiftKey||!(k==='a'||e.code==='KeyA'))return;
+      shortcut=()=>api.setSelection(new Set());
+    }
+    else if(local&&mod&&!e.shiftKey&&k==='c')shortcut=()=>api.copy();
     else if(local&&mod&&k==='v')shortcut=()=>api.paste();
     else if(mod)return;
-    else if(local&&k==='a')shortcut=()=>api.selectAll();
+    else if(local&&!e.shiftKey&&k==='a')shortcut=()=>api.selectAll();
+    else if(k==='escape'&&playing)shortcut=()=>api.seek(playOrigin);
     else if(k==='escape'&&posePreview)shortcut=()=>api.previewPose(null);
     else if(k==='escape')shortcut=()=>{selection.clear();tool='';preview();tell('escape');};
     else if(local&&k==='m')shortcut=()=>marker();
@@ -478,9 +487,15 @@ export function createSession(project,getView,error,previewPending){
     else if(!local&&!bindingEdit&&current.kind==='bone'&&['g','r'].includes(k))shortcut=()=>transform(k==='g'?'translate':'rotate');
     else if(!local&&current.kind==='ik'&&k==='g')shortcut=()=>transform('translate');
     else if(!local&&current.kind==='object'&&['g','r','s'].includes(k))shortcut=()=>transform(({g:'translate',r:'rotate',s:'scale'})[k]);
-    else if(local&&selection.size&&['delete','backspace'].includes(k))shortcut=()=>batchEdit({remove:true});
-    const fn=shortcut||(k===' '?play:k==='i'?save:k==='arrowleft'?()=>api.jump(-1,e.shiftKey):k==='arrowright'?()=>api.jump(1,e.shiftKey):
-      local&&['backspace','delete'].includes(k)?()=>changeKey({remove:true}):null);
+    // A playhead on a diamond does not select it. Consume an empty Delete
+    // here so it cannot fall through to the viewport's object deletion.
+    else if(local&&['delete','backspace'].includes(k))shortcut=()=>batchEdit({remove:true});
+    else if(k==='arrowleft'||k==='arrowright'){
+      const dir=k==='arrowleft'?-1:1;
+      shortcut=e.shiftKey?()=>api.boundary(dir):()=>api.jump(dir,false);
+    }
+    else if(!e.shiftKey&&(k==='arrowup'||k==='arrowdown'))shortcut=()=>api.jump(k==='arrowup'?-1:1);
+    const fn=shortcut||(k===' '?play:k==='i'?save:null);
     if(fn){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat||k.startsWith('arrow'))fn();}
   };
   window.addEventListener('keydown',keys,true);
@@ -549,10 +564,16 @@ export function createSession(project,getView,error,previewPending){
       }else save([i]);
     },
     seek(n){if(!exporting){stop();seek(n);}},
+    boundary(direction){
+      const [start,end]=clip.preview??[clip.start,clip.end];
+      api.seek(direction<0?start:end);
+    },
     jump(direction,keyOnly=true){
       if(exporting)return;
-      stop();const times=track()?.keys.map(k=>k.frame)||[];
-      seek(!keyOnly?frame+direction:direction<0?times.findLast(n=>n<frame)??clip.start:times.find(n=>n>frame)??clip.end);
+      if(!keyOnly)return api.seek(frame+direction);
+      const keys=track()?.keys;
+      const next=direction<0?keys?.findLast(k=>k.frame<frame):keys?.find(k=>k.frame>frame);
+      if(next)api.seek(next.frame);
     },
     setMode(value){mode=value;if(key())changeKey({interpolation:value});else tell();},
     setParent(value){

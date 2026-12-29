@@ -57,8 +57,21 @@ try{
   assert.equal(await page.evaluate(()=>session.playing),false);
   await press('summary','Space');
   assert.equal((await press('#view','i')).length,1);
+  assert.deepEqual(await press('#timeline','Delete'),[],'playhead alone cannot delete a key');
+  await page.evaluate(()=>session.setSelection(new Set([JSON.stringify(['object','*',1,null])])));
   const [removed]=await press('#timeline','Delete');
   assert.deepEqual(removed.patch[0].remove,[1]);
+  await page.locator('#view').focus();
+  await page.locator('#timeline').hover();
+  await page.keyboard.press('a');
+  assert.equal(await page.evaluate(()=>session.selection.size),2);
+  await page.keyboard.press('Alt+a');
+  assert.equal(await page.evaluate(()=>session.selection.size),0);
+  await page.locator('#timeline').focus();
+  await page.locator('#scene').hover();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(()=>session.frame),1,'hovering the outliner should not seek');
+  await page.mouse.move(0,0);
   console.log('PASS editor focus, area menus, timeline deletion and viewport insertion');
   await page.evaluate(async()=>{
     const {mountSheet}=await import('/animation-sheet.mjs');

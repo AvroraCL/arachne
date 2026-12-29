@@ -406,7 +406,7 @@ function timeline(ctx,s){
     b.append(glyph(key));if(reverse)b.classList.add('motion-flip');return b;
   }
   const play=icon('播放或暂停','play',s.play),loop=icon('循环播放','loop',s.toggleLoop);
-  play.title='播放或暂停 · 空格';
+  play.title='空格 播放或暂停，Esc 返回播放前的帧';
   const now=num('当前帧',1,0,100000,1,s.seek);
   const component=select('曲线通道',[],0,v=>sheet.component(Number(v)));
   const auto=button('自动关键帧',s.toggleAuto,'motion-auto','●');
@@ -419,8 +419,10 @@ function timeline(ctx,s){
   const add=icon('插入或更新关键帧 · I','add',s.save);
   const remove=icon('删除当前关键帧','remove',()=>s.changeKey({remove:true}));
   edit.append(view,component,extras,add,remove,auto,trail);
-  transport.append(icon('起始帧','first',()=>s.seek(s.clip.start)),icon('上一关键帧','prev',()=>s.jump(-1)),play,
-    icon('下一关键帧','prev',()=>s.jump(1),true),icon('结束帧','first',()=>s.seek(s.clip.end),true),loop,now);
+  const first=icon('起始帧','first',()=>s.boundary(-1)),last=icon('结束帧','first',()=>s.boundary(1),true);
+  const prev=icon('上一关键帧','prev',()=>s.jump(-1)),next=icon('下一关键帧','prev',()=>s.jump(1),true);
+  for(const [control,key] of [[first,'Shift+←'],[last,'Shift+→'],[prev,'↑'],[next,'↓']])control.title+='  '+key;
+  transport.append(first,prev,play,next,last,loop,now);
   bar.append(edit,transport,range);
   for(const [key,control] of Object.entries({frame:now,view,loop,auto,trail,insert:add,remove,component}))
     control.dataset.flow='timeline.'+key;
