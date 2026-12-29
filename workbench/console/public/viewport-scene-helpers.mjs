@@ -415,6 +415,9 @@ export function createViewportSceneHelpers(scene){
     root,
     update,
     prepareFrame,
+    expandBounds(box){
+      if(visible&&!suppressed)for(const point of helperPoints)box.expandByPoint(point);
+    },
     expandDepthRange,
     pickAtScreen,
     setHovered,

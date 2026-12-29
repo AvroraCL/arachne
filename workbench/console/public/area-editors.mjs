@@ -1885,6 +1885,7 @@ export function registerAreaEditors(registry,bridge){
         rememberView();
         const savedView=projectViews.read(doc.id);
         const wasEmpty=projectId===doc.id&&view.dataset.meshes==='0';
+        const hadMeshes=projectId===doc.id&&Number(view.dataset.meshes)>0;
         surfaceToRestore=savedView?.surface;
         // A compatible GLB update keeps node and material-slot identities. Carry
         // the live pick through update/undo, and verify its source label on load.
@@ -1908,6 +1909,8 @@ export function registerAreaEditors(registry,bridge){
           else if(savedView?.camera)viewport.applyCamera(savedView.camera);else if(state.direction)viewport.direction(state.direction);
           syncProjectCamera();
           syncCameraFrame();
+          // Camera and light positions are available only after helper sync.
+          if(view.dataset.meshes==='0'&&!cameraFrame&&(hadMeshes||!savedView?.camera))viewport.fit();
           display.refresh();displayModeChanged();revision=doc.revision;
           modeler.open(viewport.modelingContext(),doc.id);
           const surface=surfaceToRestore;surfaceToRestore=null;

@@ -347,6 +347,40 @@ try{
   assert.equal(page.url(),modeling);
   assert.deepEqual(await catalog(),before);
   console.log('模拟 Windows 标题栏移除最后一条记录通过');
+  await page.goto(direct);await ready.waitFor();
+  await canvas.click();
+  // Inspect the actual render camera. Outliner rows survive even if the
+  // projection clips every object after deletion.
+  await page.evaluate(async()=>{
+    const {Scene}=await import('three'),after=Scene.prototype.onAfterRender;
+    Scene.prototype.onAfterRender=function(renderer,scene,camera,...args){
+      after.call(this,renderer,scene,camera,...args);
+      if(renderer.domElement.parentElement?.dataset.meshes!=='0')return;
+      const grid=scene.getObjectByName('Viewport grid'),objects=[];
+      if(!grid)return;
+      scene.traverseVisible(child=>{
+        const target=child.userData.sceneHelperTarget;
+        if(target&&child.position.clone().setFromMatrixPosition(child.matrixWorld)
+          .project(camera).toArray().every(v=>Math.abs(v)<=1))objects.push(target.kind);
+      });
+      window.emptyFrame={grid:grid.visible,eye:camera.position.toArray(),objects:objects.sort()};
+    };
+  });
+  await change('mesh-edit',()=>canvas.press('Delete'));
+  await page.waitForFunction(()=>window.emptyFrame?.objects.length===2);
+  const frame=await page.evaluate(()=>window.emptyFrame);
+  assert.ok(frame.grid);
+  assert.deepEqual(frame.objects,['camera','light']);
+  const viewportBox=await canvas.boundingBox();
+  await page.mouse.move(viewportBox.x+viewportBox.width/2,viewportBox.y+viewportBox.height/2);
+  await page.mouse.down({button:'middle'});
+  await page.mouse.move(viewportBox.x+viewportBox.width*.6,viewportBox.y+viewportBox.height*.55,{steps:4});
+  await page.mouse.up({button:'middle'});
+  await page.waitForFunction(eye=>window.emptyFrame.eye.some((v,i)=>Math.abs(v-eye[i])>.1),frame.eye);
+  const distance=await page.evaluate(()=>Math.hypot(...window.emptyFrame.eye));
+  await page.mouse.wheel(0,500);
+  await page.waitForFunction(d=>Math.hypot(...window.emptyFrame.eye)>d+.1,distance);
+  console.log('删除最后一个网格后，地面网格、相机、主光及旋转和缩放通过');
   assert.deepEqual(errors,[]);
   console.log('开始界面通过首次启动、模板、新建、指定工程、会话恢复、文件入口、窄屏和失效链接检查');
 }finally{

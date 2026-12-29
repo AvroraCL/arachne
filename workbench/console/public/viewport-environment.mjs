@@ -82,8 +82,13 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
     renderer.shadowMap.enabled = current.ground;
     const model = plan.model;
     floor.visible = current.ground && !!model && !customLighting?.world?.ocean;
-    grid.visible = current.grid && !!model;
+    // Navigation overlays also belong to scenes with only cameras and lights.
+    grid.visible = current.grid;
     axes.visible = current.grid;
+    grid.userData.height = current.ground && model ? model.grid : 0;
+    grid.userData.step = model?.gridStep ?? 1;
+    grid.userData.radius = model?.radius ?? 1;
+    grid.userData.center = model?.center;
     if (!model) { world.dispose();request();return; }
     const {center,radius,shadowExtent,shadowNear,shadowFar,shadowNormalBias} = model;
     const useCustom = customLighting?.preset === 'custom' && Array.isArray(customLighting.lights);
@@ -141,10 +146,6 @@ export function createViewportEnvironment({renderer, scene, host, bounds, reques
     floor.userData.height = model.floor;
     floor.material.color.set(current.groundColor);
     floor.material.roughness = current.groundRoughness;
-    grid.userData.height = current.ground ? model.grid : 0;
-    grid.userData.step = model.gridStep;
-    grid.userData.radius = radius;
-    grid.userData.center = center;
     request();
   }
 
