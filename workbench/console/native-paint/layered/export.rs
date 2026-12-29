@@ -157,6 +157,7 @@ pub(super) fn prepare(
         unreachable!()
     };
     let mut tree = Tree::new();
+    let single = layers.len() == 1;
     for (i, (mut raw, (region, placed))) in layers.into_iter().zip(regions).enumerate() {
         let id = raw["id"].as_str().ok_or("图层缺少标识")?.to_owned();
         let parent = raw["parentId"].as_str().unwrap_or_default().to_owned();
@@ -165,7 +166,7 @@ pub(super) fn prepare(
             .as_ref()
             .map(|full| full.origin)
             .unwrap_or_else(|| region.map_or([0, 0], |r| [r[0] as i32, r[1] as i32]));
-        let layer = Layer {
+        let mut layer = Layer {
             keep_extent: placed.is_some(),
             editing: super::Editing::source(&raw),
             srgb_blend: raw["blendSpace"] == "srgb",
@@ -184,7 +185,22 @@ pub(super) fn prepare(
             children: None,
             file: (!group).then(|| format!("{i:04}.png")),
         };
-        if let Some(file) = &layer.file {
+        // A single unmodified full-frame leaf has already been rendered at
+        // the requested depth and profile. A separate PSD mask, crop or
+        // placed extent still needs the original isolated pixels.
+        if single
+            && !group
+            && parent.is_empty()
+            && layer.visible
+            && !layer.clipped
+            && layer.opacity == 1.0
+            && layer.blend == "normal"
+            && layer.mask.is_none()
+            && placed.is_none()
+            && region.is_none_or(|rect| rect == [0, 0, w, h])
+        {
+            layer.file = Some("merged.png".into());
+        } else if let Some(file) = &layer.file {
             let obj = raw.as_object_mut().ok_or("无效的图层")?;
             obj.remove("parentId");
             obj.remove("clipped");
@@ -214,4 +230,56 @@ pub(super) fn prepare(
         },
         count,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{document_png, glb_surface_cache::StageDir};
+    use serde_json::json;
+
+    #[test]
+    fn only_reuse_merged_pixels_for_an_equivalent_isolated_leaf() -> Result<()> {
+        let tmp = StageDir::create(&std::env::temp_dir(), "layer-reuse-")?;
+        let source = tmp.0.join("source.png");
+        let info = document_png::document_png_info(1, 1, png::ColorType::Rgba, 1, &[]);
+        std::fs::write(
+            &source,
+            document_png::encode(info, false, |_| &[30, 90, 200, 117])?,
+        )?;
+        for (patch, reuse) in [
+            (json!({}), true),
+            (json!({"visible":false}), false),
+            (json!({"opacity":0.5}), false),
+            (json!({"blend":"screen"}), false),
+            (json!({"scale":1./4096.}), false),
+            (json!({"maskEnabled":true,"maskBase":0.4}), false),
+        ] {
+            let work = StageDir::create(&tmp.0, "case-")?;
+            let mut layer = json!({
+                "id":"ink","kind":"image","asset":"ink","maskEnabled":false,
+                "x":0.5,"y":0.5,"scale":16./4096.,"rotation":0.,
+                "stretch":[1.,1.],"visible":true,"opacity":1.,"blend":"normal"
+            });
+            layer
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            let request = json!({
+                "imageDocumentId":"board","assets":{"ink":source},
+                "paint":{"imageDocuments":{"board":{
+                    "colorSpace":"srgb","width":16,"height":16,"layers":[layer]
+                }}}
+            })
+            .to_string();
+            let (stack, _) = prepare(&work.0, request.as_bytes(), "psd", "srgb", false)?;
+            assert_eq!(
+                stack.layers[0].file.as_deref() == Some("merged.png"),
+                reuse,
+                "{patch}"
+            );
+            assert_eq!(work.0.join("0000.png").exists(), !reuse, "{patch}");
+        }
+        Ok(())
+    }
 }
