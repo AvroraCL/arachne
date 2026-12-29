@@ -126,13 +126,19 @@ fn stage(
     dir: &Path,
     prepared: &Path,
     layers: &[Layer],
+    aliases: &BTreeMap<String, String>,
     assets: &mut BTreeMap<String, asset_png::Asset>,
     buf: &mut [u8],
 ) -> Result<()> {
     for layer in layers {
         let mut publish = |filename: &str| -> Result<()> {
             if !assets.contains_key(filename) {
-                let asset = asset_png::stage_asset(&dir.join(filename), prepared, buf)?;
+                // Traverse in decode order. Reuse the first immutable asset
+                // while preserving a distinct manifest key for each layer.
+                let asset = match aliases.get(filename) {
+                    Some(first) => assets.get(first).ok_or("找不到引用的图层图像")?.clone(),
+                    None => asset_png::stage_asset(&dir.join(filename), prepared, buf)?,
+                };
                 assets.insert(filename.into(), asset);
             }
             Ok(())
@@ -141,7 +147,7 @@ fn stage(
             publish(&mask.file)?;
         }
         if let Some(children) = &layer.children {
-            stage(dir, prepared, children, assets, buf)?;
+            stage(dir, prepared, children, aliases, assets, buf)?;
         } else {
             publish(layer.file.as_ref().ok_or("缺少图层图像")?)?;
         }
@@ -159,8 +165,9 @@ pub fn import(dir: &Path, format: &str, working: &str, composite: bool) -> Resul
     // A declined import may be retried as a composite in the same request
     // directory. Keep numbered codec files private to this attempt.
     let scratch = crate::glb_surface_cache::StageDir::create(dir, ".layers-")?;
+    let mut aliases = BTreeMap::new();
     let decoded = match format {
-        "ora" => ora::open_in_space(&source, &scratch.0, composite, working),
+        "ora" => ora::open_in_space(&source, &scratch.0, composite, working, Some(&mut aliases)),
         "psd" => psd::open_in_space(&source, &scratch.0, &mut warnings, composite, working),
         _ => return Err("不支持的分层格式".into()),
     };
@@ -179,6 +186,7 @@ pub fn import(dir: &Path, format: &str, working: &str, composite: bool) -> Resul
         &scratch.0,
         &prepared,
         &stack.layers,
+        &aliases,
         &mut assets,
         &mut vec![0; 65536],
     )

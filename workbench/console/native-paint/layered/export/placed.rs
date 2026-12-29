@@ -177,7 +177,7 @@ mod tests {
                 let stack = if format == "psd" {
                     layered::psd::open_in_space(&path, &reopened.0, &mut Vec::new(), false, "srgb")?
                 } else {
-                    layered::ora::open_in_space(&path, &reopened.0, false, "srgb")?
+                    layered::ora::open_in_space(&path, &reopened.0, false, "srgb", None)?
                 };
                 let layer = &stack.layers[0];
                 assert_eq!(layer.x, -1);

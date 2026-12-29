@@ -125,7 +125,7 @@ pub(crate) fn validate_png(
     Err(INVALID_ASSET_PNG.into())
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Asset {
     pub id: String,
     pub width: u32,

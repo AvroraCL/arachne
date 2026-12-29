@@ -234,7 +234,7 @@ fn converts_wide_gray_directly_to_project_rgb() -> Result<()> {
         &[0x43, 0x17, 0x72, 0x11, 0x43, 0x25, 0x81, 0x33]
     })?;
     let source = dir.fixture(&image(r#"<layer src="gray.png"/>"#), &[("gray.png", &gray)]);
-    let stack = open_in_space(&source, &dir.0, false, "display-p3")?;
+    let stack = open_in_space(&source, &dir.0, false, "display-p3", None)?;
     let mut reader = document_png::open_raster(dir.0.join(stack.layers[0].file.as_ref().unwrap()))?;
     assert_eq!(
         reader.output_color_type(),
@@ -323,6 +323,7 @@ fn repeated_layer_references_consume_decoded_pixel_budget() -> Result<()> {
         bytes: LAYER_LIMIT,
         pixels: 3,
         decoded: BTreeMap::new(),
+        aliases: None,
     };
     import.raster("data/a.png")?;
     import.count += 1;
@@ -338,6 +339,46 @@ fn repeated_layer_references_consume_decoded_pixel_budget() -> Result<()> {
     assert_eq!(fs::read(dir.0.join("0001.png"))?, bitmap);
     fs::write(dir.0.join("0001.png"), b"changed")?;
     assert_eq!(fs::read(dir.0.join("0000.png"))?, bitmap);
+    let mut aliases = BTreeMap::new();
+    import.aliases = Some(&mut aliases);
+    import.count += 1;
+    assert!(import.raster("data/a.png").is_err());
+    import.bytes = bitmap.len() as u64;
+    assert!(import.raster("data/a.png").is_err());
+    import.bytes = bitmap.len() as u64;
+    import.pixels = 2;
+    assert_eq!(import.raster("data/a.png")?, "0002.png");
+    assert_eq!((import.bytes, import.pixels), (0, 0));
+    drop(import);
+    assert_eq!(aliases["0002.png"], "0000.png");
+    assert!(!dir.0.join("0002.png").exists());
+    Ok(())
+}
+
+#[test]
+fn shared_png_in_nested_groups_keeps_independent_layer_metadata() -> Result<()> {
+    let dir = Temp::new();
+    let xml = image(r#"<layer src="a.png" x="-4"/><stack><layer src="a.png" x="6"/></stack>"#);
+    let pixels = png(2, 2, [9, 8, 7, 6]);
+    fs::copy(
+        dir.fixture(&xml, &[("a.png", &pixels)]),
+        dir.0.join("incoming"),
+    )?;
+    assert!(crate::layered::import(&dir.0, "ora", "srgb", false)?.is_none());
+    let result: serde_json::Value = serde_json::from_slice(&fs::read(dir.0.join("result.json"))?)?;
+    let layers = &result["stack"]["layers"];
+    let a = &layers[0]["children"][0];
+    let b = &layers[1];
+    assert_eq!(a["x"], 6);
+    assert_eq!(b["x"], -4);
+    assert_ne!(a["file"], b["file"]);
+    let assets = result["assets"].as_object().unwrap();
+    assert_eq!(assets.len(), 2);
+    assert_eq!(
+        assets[a["file"].as_str().unwrap()],
+        assets[b["file"].as_str().unwrap()]
+    );
+    assert_eq!(fs::read_dir(dir.0.join("prepared"))?.count(), 1);
     Ok(())
 }
 

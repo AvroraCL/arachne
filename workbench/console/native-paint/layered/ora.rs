@@ -111,6 +111,8 @@ struct Import<'a> {
     pixels: u64,
     // Only scratch paths and pixel costs. Never retain decoded frames in RAM.
     decoded: BTreeMap<String, (String, u64)>,
+    // Publication reads immutable PNGs. Direct codec callers may edit them.
+    aliases: Option<&'a mut BTreeMap<String, String>>,
 }
 
 impl Import<'_> {
@@ -139,6 +141,10 @@ impl Import<'_> {
         let output = self.dir.join(&filename);
         if let Some((first, pixels)) = self.decoded.get(src) {
             self.pixels = self.pixels.checked_sub(*pixels).ok_or(TOO_LARGE)?;
+            if let Some(aliases) = &mut self.aliases {
+                aliases.insert(filename.clone(), first.clone());
+                return Ok(filename);
+            }
             // Keep independent scratch files for consumers editing individual layers.
             let mut input = File::open(self.dir.join(first))?;
             io::copy(&mut input, &mut File::create_new(output)?)?;
@@ -313,7 +319,7 @@ fn read(source: &Path, dir: &Path) -> Result<Stack> {
 
 #[cfg(test)]
 fn open(source: &Path, dir: &Path, composite: bool) -> Result<Stack> {
-    open_in_space(source, dir, composite, "srgb")
+    open_in_space(source, dir, composite, "srgb", None)
 }
 
 pub(super) fn open_in_space(
@@ -321,6 +327,7 @@ pub(super) fn open_in_space(
     dir: &Path,
     composite: bool,
     working: &str,
+    aliases: Option<&mut BTreeMap<String, String>>,
 ) -> Result<Stack> {
     let mut zip = open_archive(source)?;
     if member(&mut zip, "mimetype", 64)? != MIME {
@@ -357,6 +364,7 @@ pub(super) fn open_in_space(
         bytes: LAYER_LIMIT,
         pixels: MAX_PIXELS,
         decoded: BTreeMap::new(),
+        aliases,
     };
     const MERGED: &str = "mergedimage.png";
     let has_composite = import.zip.index_for_name(MERGED).is_some();
