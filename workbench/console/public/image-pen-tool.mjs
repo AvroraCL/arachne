@@ -202,7 +202,11 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
       if(view.count&&!view.closed)return closePath();
       if(view.closed){void makeSelection();return true;}
     }
-    if(['Delete','Backspace'].includes(event.key)&&!modifier(event))return change('removeAnchor');
+    if(['Delete','Backspace'].includes(event.key)&&!modifier(event)){
+      // An empty path must not pass a repeated delete through to the pixel selection.
+      change('removeAnchor');
+      return true;
+    }
     return false;
   }
   function hints(){

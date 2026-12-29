@@ -60,6 +60,10 @@ Open a color document and click Channels above the canvas. Select `R`, `G`, `B` 
 
 ## Quick masks and transforms
 
+**Trace a selection with the pen.** Press P. If shape nodes are visible, choose 切到工作路径 (Switch to work path). Click to add anchors and drag to pull out curves. With at least two anchors, click the first anchor or press Enter to close the path. Press Enter again to turn it into a selection. Esc cancels a drag in progress or ends an open path between clicks. Choose 保存路径 (Save path) to edit it again after reopening the project.
+
+With the pen active, Delete and Backspace only remove the selected anchor. To clear selected pixels from a pixel layer, press M to return to the selection tool, then press Delete.
+
 **Load a selection from a layer.** Hold Ctrl (⌘ on Mac) and click a layer or mask thumbnail. Also hold Shift to add, Alt to subtract, or both to intersect. On the selection toolbar, 创建蒙版 keeps the selected area visible and 蒙版隐藏 hides it. If the layer already has a mask, 蒙版显示 or 蒙版隐藏 changes just the selected area.
 
 On boards larger than 4K or at 16-bit depth, create a mask directly from a placed image’s transparency or an unmodified bitmap mask to preserve fine lines and soft edges. This works with rotated, mirrored or stretched images and inverted selections. When artwork extends beyond the board, only the visible area is saved as a 16-bit grayscale mask. Moving the mask later keeps the cropped pixels hidden. The original image layer stays intact.

@@ -368,6 +368,26 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     assert.deepEqual(await hints(),['Enter转为选区','拖动调整锚点']);
     assert.ok(await ed.locator('.document-status-bar').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
     console.log('PASS M-01 local pen undo boundaries, cancellable closure and restored saved path');
+    await cv.focus();await key(mod+'+a');await key('p');
+    assert.equal(await anchors.count(),3);
+    assert.equal(await anchors.and(ed.locator('[data-selected]')).count(),0);
+    const writes=[];
+    page.on('request',request=>{
+      if(request.url().endsWith('/paint/commands'))writes.push(request.postDataJSON().operations);
+    });
+    await key('Delete');await key('Backspace');
+    assert.equal(await anchors.count(),3);
+    const narrow=await cv.boundingBox();
+    await page.mouse.click(narrow.x+.65*narrow.width,narrow.y+.29*narrow.height);
+    for(const k of ['Delete','Backspace','Delete','Delete'])await key(k);
+    assert.equal(await anchors.count(),0);
+    assert.deepEqual(writes,[],'the pen must not erase the pixel selection when no anchor is selected');
+    assert.equal((await api(route)).revision,pathAgain.revision);
+    await key('m');await key('Delete');
+    const cleared=await write(pathAgain);
+    assert.deepEqual(writes.map(operations=>operations.map(op=>op.action)),[['clear']]);
+    assert.deepEqual(paths(cleared),paths(pathAgain));
+    console.log('PASS M-01 pen deletion stays on anchors when the board has a pixel selection');
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 }
