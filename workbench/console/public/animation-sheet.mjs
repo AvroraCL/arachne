@@ -1,7 +1,7 @@
 import {bindGesture,recordedGesture} from './ui-gesture.mjs';
 import {mountWaveform} from './animation-wave.mjs';
 import {snapFrame} from './animation-edit.mjs';
-import {hasChannel,keyId,markKey} from './animation-keys.mjs';
+import {hasChannel,keyId,markKey,visibleKeyIds,visibleClipboard} from './animation-keys.mjs';
 import {animationCurve} from './paint-delivery-options.mjs';
 import {same,labels} from './animation-session.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
@@ -63,6 +63,40 @@ export function mountSheet(ctx,s,groups){
   let graph=false,valueMode=false,component=0,cache=null,drag=null,handles=[],points=[],w,h,left,span;
   let tracks=[],range,limits='',hover=null,listKey;
   const expanded=new Set();
+  let query='',projection;
+  const matches=t=>!query||(labels[t.kind]+' '+s.title(t)+' '+t.target).toLowerCase().includes(query);
+  const axis=()=>valueMode?component:undefined;
+  const sources=()=>s.clip.tracks.filter(t=>(!graph||same(t,s.current))&&matches(t));
+  function selection(){
+    if(!graph&&!query)return s.selection;
+    // Playback and hover redraw frequently. Project a changed selection only
+    // once, even when a full animation is selected in another dope sheet.
+    if(!projection||projection.ids!==s.selection||projection.clip!==s.clip||
+       projection.target!==s.current||projection.axis!==axis()||projection.graph!==graph||projection.query!==query){
+      projection={ids:s.selection,clip:s.clip,target:s.current,axis:axis(),graph,query,
+        active:visibleKeyIds(sources(),axis(),s.selection)};
+    }
+    return projection.active;
+  }
+  const commands={
+    canvas,get selection(){return selection();},
+    selectAll:()=>s.setSelection(visibleKeyIds(sources(),axis())),
+    copy:()=>s.copy(selection()),
+    paste:()=>s.paste(undefined,items=>visibleClipboard(items,sources(),axis())),
+    batchEdit:opts=>s.batchEdit(opts,selection()),
+    jump:dir=>{if(matches(s.current))s.jump(dir,true,axis());},
+    save:()=>{if(matches(s.current))s.save(valueMode?[component]:undefined);},
+    canEdit:()=>matches(s.current)&&!s.track()?.locked,
+    canRemove:()=>{
+      const key=s.key();
+      return !!key&&commands.canEdit()&&hasChannel(key,axis());
+    },
+    remove:()=>{
+      if(!commands.canRemove())return;
+      if(valueMode)s.batchEdit({remove:true},new Set([keyId(s.current,s.frame,component)]));
+      else s.changeKey({remove:true});
+    }
+  };
   const selected=(t,n)=>s.selection.has(keyId(t,n))||s.selection.has(keyId(t,n,t.axis));
   const x=n=>left+(n-range.start)*span;
   const inverse=px=>Math.round(range.start+(px-left)/span);
@@ -76,7 +110,6 @@ export function mountSheet(ctx,s,groups){
     hover=null;draw();
   }
   function syncList(force){
-    const query=filter.value.trim().toLowerCase();
     const key=[s.document?.id,s.document?.revision,s.current.kind,s.current.target,query].join('|');
     if(listKey===key&&!force)return;
     const old=list.scrollTop;
@@ -84,7 +117,7 @@ export function mountSheet(ctx,s,groups){
     tracks=s.clip.tracks.slice();
     if(!s.track()&&s.current.target)tracks.push({...s.current,keys:[]});
     const title=t=>t.kind==='camera'?'摄像机':s.title(t);
-    if(query)tracks=tracks.filter(s.matches);
+    if(query)tracks=tracks.filter(matches);
     list.replaceChildren();
     const parents=tracks;tracks=[];
     for(const t of parents){
@@ -135,22 +168,23 @@ export function mountSheet(ctx,s,groups){
       else if(active.offsetTop+row>list.scrollTop+list.clientHeight)list.scrollTop=active.offsetTop+row-list.clientHeight;
     }
   }
-  filter.oninput=()=>{s.filterTracks(filter.value.trim().toLowerCase());draw('filter');};list.onscroll=()=>draw();
+  filter.oninput=()=>{query=filter.value.trim().toLowerCase();s.setSelection(new Set());};list.onscroll=()=>draw();
   function status(){
     const {start,end,fps}=s.clip;
+    const count=selection().size;
     const delta=drag?.n!=null?drag.next-drag.n:0;
     const moving=drag?.shift||delta!==0;
-    const time=moving?(drag.duplicate?'复制':'移动')+'  '+s.selection.size+' 项    '+(delta>0?'+':'')+
+    const time=moving?(drag.duplicate?'复制':'移动')+'  '+count+' 项    '+(delta>0?'+':'')+
       (drag.typed||delta)+' 帧':s.missing||((s.frame-start)/fps).toFixed(2)+' s  /  '+((end-start+1)/fps).toFixed(2)+' s';
     if(clock.textContent!==time)clock.textContent=time;
     clock.classList.toggle('missing',!!s.missing);
     const hint=moving||s.playing?'':valueMode?'拖动关键帧调整帧号和数值':graph?'选中区间起点，设为贝塞尔后拖动手柄':'';
-    const mode=drag?.typed==='-'?'partial':drag?.shift?'shift':moving?'move':s.playing?'play':s.selection.size?'selected':'idle';
+    const mode=drag?.typed==='-'?'partial':drag?.shift?'shift':moving?'move':s.playing?'play':count?'selected':'idle';
     footer.classList.toggle('motion-shifting',!!drag?.shift);
     if(help.dataset.hint!==mode+hint){
       help.dataset.hint=mode+hint;help.replaceChildren();
       const pairs=mode==='partial'?[['0–9','输入帧数'],['Esc','取消']]:drag?.shift?[['Enter','确认'],['Esc','取消']]:moving?[['Esc','取消']]:
-        s.playing?[['空格','暂停'],['Esc','回到起点']]:s.selection.size?[['G','移动'],['Shift+D','复制']]:[['空格','播放'],['I','插帧']];
+        s.playing?[['空格','暂停'],['Esc','回到起点']]:count?[['G','移动'],['Shift+D','复制']]:[['空格','播放'],['I','插帧']];
       for(const [key,meaning] of pairs){
         const pair=el('span','');pair.append(el('kbd','',key),meaning);help.append(pair);
       }
@@ -346,7 +380,7 @@ export function mountSheet(ctx,s,groups){
     return true;
   }
   const unregisterCancel=s.onCancelGesture(abortDrag);
-  const unregisterKeys=s.onSheetKey(timeKeys);
+  const unregisterKeys=s.onSheetKey(timeKeys,commands);
   // Shift+D owns a temporary offset, never the copy/paste buffer. Bind
   // pointer events only until confirmation, cancellation or view teardown.
   let pointerX;
@@ -355,17 +389,17 @@ export function mountSheet(ctx,s,groups){
     const offset=drag.next-drag.n,duplicate=drag.duplicate;
     const commit=offset&&!changedTarget();
     cancelDrag();draw();
-    if(commit)s.batchEdit({offset,duplicate});
+    if(commit)commands.batchEdit({offset,duplicate});
   }
   function timeKeys(e,area){
     if(drag&&!drag.shift&&['Delete','Backspace'].includes(e.key))return true;
     if(!drag?.shift){
       const key=e.key.toLowerCase(),duplicate=key==='d'&&e.shiftKey;
       if(e.ctrlKey||e.metaKey||e.altKey||(!duplicate&&(key!=='g'||e.shiftKey))||!area?.contains(canvas))return false;
-      if(e.repeat||drag||waves.active||!s.selection.size||!span)return true;
+      if(e.repeat||drag||waves.active||!selection().size||!span)return true;
       s.stop();canvas.focus({preventScroll:true});hover=null;
       const shift=new AbortController(),opts={signal:shift.signal,capture:true};
-      const n=JSON.parse(s.selection.values().next().value)[2];
+      const n=JSON.parse(selection().values().next().value)[2];
       drag={n,next:n,duplicate,shift,typed:'',origin:dragOrigin(),x:pointerX};
       canvas.style.cursor='ew-resize';
       window.addEventListener('pointermove',event=>{
@@ -445,8 +479,12 @@ export function mountSheet(ctx,s,groups){
       rect(x(a),top-2,x(b)-x(a),2,'#e3ab57');
     }
     g.save();g.beginPath();g.rect(0,top,w,h-top);g.clip();
-    if(valueMode)valueCurve(s.track());
-    else if(graph)curve(s.track()||{keys:[]});
+    if(graph){
+      const t=s.track();
+      if(t&&matches(t)){
+        if(valueMode)valueCurve(t);else curve(t);
+      }
+    }
     else rows((t,y)=>{
       const py=y+row/2,active=same(t,s.current);
       if(t.lane!=null)for(const strip of s.clip.strips||[])if(same(strip.action,t)&&(strip.lane||0)===t.lane){
@@ -589,7 +627,7 @@ export function mountSheet(ctx,s,groups){
       if(pt.t.locked){s.seek(pt.n);return;}
       const id=keyId(pt.t,pt.n,pt.axis);
       if(e.shiftKey){
-        const set=new Set(s.selection);
+        const set=new Set(selection());
         markKey(set,pt,'toggle');
         s.setSelection(set);return;
       }
@@ -653,7 +691,7 @@ export function mountSheet(ctx,s,groups){
       drag.next=snapFrame(clamp(inverse(e.offsetX),s.clip.start,s.clip.end),s.clip,e.altKey?'off':s.snap,s.frame,9/span);
       if(drag.keyPath&&drag.next!==drag.keyPath.at(-1)[1]&&drag.keyPath.length<=8192)
         drag.keyPath.push([Math.round(performance.now()-drag.started),drag.next]);
-      if(drag.scalar&&s.selection.size===1){
+      if(drag.scalar&&selection().size===1){
         const [,,min,max]=groups[s.current.kind].find(([,i])=>i===component);
         drag.value=clamp(drag.initial+(drag.py-e.offsetY)*drag.scalar,min,max);
       }
@@ -683,7 +721,7 @@ export function mountSheet(ctx,s,groups){
           s.seek(inverse(a));
         }
       }else{
-        const set=new Set(old.extend?s.selection:[]);
+        const set=new Set(old.extend?selection():[]);
         for(const p of points)if(!p.t.locked&&(p.px-a)*(p.px-c)<=0&&(p.py-b)*(p.py-d)<=0)
           markKey(set,p,old.subtract?'subtract':'add');
         s.setSelection(set);
@@ -705,14 +743,14 @@ export function mountSheet(ctx,s,groups){
     }
     if(old?.n!=null&&(old.n!==old.next||old.value!=null)&&s.key()){
       if(old.keyPath)recordedGesture?.({op:'drag',target:'timeline.keys',writes:1,
-        value:{kind:'keys',selected:[...s.selection].map(id=>JSON.parse(id)),path:old.keyPath,index:component,value:old.value}});
-      s.batchEdit({offset:old.next-old.n,value:old.value,index:component,at:old.next});
+        value:{kind:'keys',selected:[...selection()].map(id=>JSON.parse(id)),path:old.keyPath,index:component,value:old.value}});
+      commands.batchEdit({offset:old.next-old.n,value:old.value,index:component,at:old.next});
     }
     draw();
   };
   canvas.onpointercancel=canvas.onlostpointercapture=e=>{if(drag?.pointer===e.pointerId)abortDrag();};
   const observer=new ResizeObserver(()=>draw('all'));observer.observe(canvas);
-  return {component(i){component=i;draw();},mode(v){graph=v!=='sheet';valueMode=v==='graph';draw();},sync:draw,dispose(){
+  return {commands,component(i){component=i;},mode(v){graph=v!=='sheet';valueMode=v==='graph';draw();},sync:draw,dispose(){
     unregisterKeys();unregisterCancel();window.removeEventListener('blur',abortDrag);
     cancelDrag();waves.dispose();observer.disconnect();
   }};

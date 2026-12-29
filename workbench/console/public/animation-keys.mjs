@@ -6,6 +6,30 @@ export const indices=k=>k.channels??k.values.map((_,i)=>i);
 export const hasChannel=(k,i)=>i==null||!k.channels||k.channels.includes(i);
 export const keyId=(t,n,i)=>JSON.stringify([t.kind,t.target,n,i??null]);
 const trackId=t=>t.kind+'/'+t.target;
+// Selection is shared between editors, but a graph can edit only the
+// active curve. A whole-row selection must become a single channel there.
+export function visibleKeyIds(tracks,axis,selection){
+  const ids=new Set();
+  if(selection&&!selection.size)return ids;
+  for(const t of tracks){
+    if(t.locked)continue;
+    for(const k of t.keys){
+      if(!hasChannel(k,axis))continue;
+      const id=keyId(t,k.frame,axis);
+      if(!selection||selection.has(id)||axis!=null&&selection.has(keyId(t,k.frame)))ids.add(id);
+      else if(axis==null)for(const i of indices(k)){
+        const part=keyId(t,k.frame,i);
+        if(selection.has(part))ids.add(part);
+      }
+    }
+  }
+  return ids;
+}
+export function visibleClipboard(clipboard,tracks,axis){
+  const names=new Set(tracks.map(trackId));
+  return clipboard.filter(p=>names.has(trackId(p))&&hasChannel(p.key,axis))
+    .map(p=>axis==null?p:{...p,key:subset(p.key,[axis])});
+}
 // A collapsed row represents all keyed axes. Subtracting one child from
 // a fully selected row must keep the other channels editable.
 export function markKey(set,{t,key,axis},mode){

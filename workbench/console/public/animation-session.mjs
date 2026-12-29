@@ -52,9 +52,9 @@ export function createSession(project,getView,error,previewPending){
   let auto=studio.autoKey,tool='',trail=false,batch,paintKey='',resolved,windowAt,live,rest,readyTargets;
   let selection=new Set(),clipboard=[],preCut,posePreview=null;
   let joints=new Set(),snap=studio.frameSnap;
-  let inactiveCache,filter='',soundIndex=0;
+  let inactiveCache,soundIndex=0;
   const audio=soundtrack(()=>id);
-  const listeners=new Set(),cancelHandlers=new Set(),sheetHandlers=new Set(),doc=()=>project.document;
+  const listeners=new Set(),cancelHandlers=new Set(),sheetHandlers=new Map(),doc=()=>project.document;
   const track=()=>clip.tracks.find(t=>same(t,current));
   const key=()=>track()?.keys.find(k=>k.frame===frame);
   const tell=(reason='all')=>{if(!disposed)for(const fn of listeners)fn(reason);};
@@ -235,7 +235,7 @@ export function createSession(project,getView,error,previewPending){
       if(exporting)cancelled=true;
       stop();
       live?.close();clip=d.paint.animation??blankClip();batch=resolved=readyTargets=null;
-      if(!writing)selection.clear();
+      if(!writing||id!==d.id)selection=new Set();
       if(id!==d.id){
         soundIndex=0;
         frame=clip.start;current=clip.tracks.length?{kind:clip.tracks[0].kind,target:clip.tracks[0].target}:{kind:'camera',target:'view'};
@@ -281,7 +281,6 @@ export function createSession(project,getView,error,previewPending){
   }
   function changeKey(patch){
     if(!key()||protect())return;
-    if(patch.remove)selection.clear();
     const n=patch.frame??frame;
     if(n!==frame&&track().keys.some(k=>k.frame===n))return error(Error('该帧已有关键帧'));
     const [next,t]=editTrack(clip,current);
@@ -289,7 +288,7 @@ export function createSession(project,getView,error,previewPending){
     if(patch.remove!==true)t.keys.push({...key(),...patch});
     t.keys.sort((a,b)=>a.frame-b.frame);
     next.tracks=next.tracks.filter(t=>t.keys.length);
-    write(next,n);
+    write(next,n,patch.remove?new Set():undefined);
   }
   function play(){playRange(clip.preview||[clip.start,clip.end]);}
   function playRange([from,to]){
@@ -448,12 +447,12 @@ export function createSession(project,getView,error,previewPending){
     if(!dest||(!('locked' in patch||'solo' in patch||'muted' in patch)&&protect(dest)))return;
     write({...clip,tracks:clip.tracks.map(x=>x===dest?{...x,...patch}:x)});
   }
-  function batchEdit(opts){
+  function batchEdit(opts,ids=selection){
     try{
-      if(!selection.size&&!opts.clipboard)return;
+      if(!ids.size&&!opts.clipboard)return;
       if(writing||exporting)return;
-      if(opts.duplicate)opts={...opts,clipboard:splitKeys(clip,selection,true).picked};
-      const {next,selected}=arrangeKeys(clip,selection,opts);
+      if(opts.duplicate)opts={...opts,clipboard:splitKeys(clip,ids,true).picked};
+      const {next,selected}=arrangeKeys(clip,ids,opts);
       return write(next,opts.at??frame,selected);
     }catch(e){error(e);}
   }
@@ -482,8 +481,12 @@ export function createSession(project,getView,error,previewPending){
     // Follow the pointer between editors, retaining keyboard-only navigation
     // when the pointer is outside them. Fields and menus already own their keys.
     const area=document.querySelector('.editor-area:hover')??target.closest?.('.editor-area');
-    for(const handle of sheetHandlers)if(handle(e,area)){
-      e.preventDefault();e.stopImmediatePropagation();return;
+    let editor=api;
+    for(const [handle,sheet] of sheetHandlers){
+      if(handle(e,area)){
+        e.preventDefault();e.stopImmediatePropagation();return;
+      }
+      if(area?.contains(sheet.canvas))editor=sheet;
     }
     const local=area?.matches('[data-editor="timeline"],[data-editor="motion"]');
     if(!local&&(!document.querySelector('[data-workspace="animation"]')||area&&area.dataset.editor!=='viewport'))return;
@@ -495,26 +498,26 @@ export function createSession(project,getView,error,previewPending){
       if(!local||mod||e.shiftKey||!(k==='a'||e.code==='KeyA'))return;
       shortcut=()=>api.setSelection(new Set());
     }
-    else if(local&&mod&&!e.shiftKey&&k==='c')shortcut=()=>api.copy();
-    else if(local&&mod&&k==='v')shortcut=()=>api.paste();
+    else if(local&&mod&&!e.shiftKey&&k==='c')shortcut=()=>editor.copy();
+    else if(local&&mod&&k==='v')shortcut=()=>editor.paste();
     else if(mod)return;
-    else if(local&&!e.shiftKey&&k==='a')shortcut=()=>api.selectAll();
+    else if(local&&!e.shiftKey&&k==='a')shortcut=()=>editor.selectAll();
     else if(k==='escape'&&playing)shortcut=()=>api.seek(playOrigin);
     else if(k==='escape'&&posePreview)shortcut=()=>api.previewPose(null);
-    else if(k==='escape')shortcut=()=>{selection.clear();tool='';preview();tell('escape');};
+    else if(k==='escape')shortcut=()=>{selection=new Set();tool='';preview();tell('escape');};
     else if(local&&k==='m')shortcut=()=>marker();
     else if(!local&&!bindingEdit&&current.kind==='bone'&&['g','r'].includes(k))shortcut=()=>transform(k==='g'?'translate':'rotate');
     else if(!local&&current.kind==='ik'&&k==='g')shortcut=()=>transform('translate');
     else if(!local&&current.kind==='object'&&['g','r','s'].includes(k))shortcut=()=>transform(({g:'translate',r:'rotate',s:'scale'})[k]);
     // A playhead on a diamond does not select it. Consume an empty Delete
     // here so it cannot fall through to the viewport's object deletion.
-    else if(local&&['delete','backspace'].includes(k))shortcut=()=>batchEdit({remove:true});
+    else if(local&&['delete','backspace'].includes(k))shortcut=()=>editor.batchEdit({remove:true});
     else if(k==='arrowleft'||k==='arrowright'){
       const dir=k==='arrowleft'?-1:1;
       shortcut=e.shiftKey?()=>api.boundary(dir):()=>api.jump(dir,false);
     }
-    else if(!e.shiftKey&&(k==='arrowup'||k==='arrowdown'))shortcut=()=>api.jump(k==='arrowup'?-1:1);
-    const fn=shortcut||(k===' '?play:k==='i'?save:null);
+    else if(!e.shiftKey&&(k==='arrowup'||k==='arrowdown'))shortcut=()=>editor.jump(k==='arrowup'?-1:1);
+    const fn=shortcut||(k===' '?play:k==='i'?editor.save:null);
     if(fn){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat||k.startsWith('arrow'))fn();}
   };
   window.addEventListener('keydown',keys,true);
@@ -549,14 +552,14 @@ export function createSession(project,getView,error,previewPending){
     toggleTrail(){trail=!trail;preview();tell('tool');},
     get selection(){return selection;},
     setSelection(set){selection=set;tell('selection');},
-    filterTracks(value){filter=value;selection.clear();},
-    matches(t){return !filter||(labels[t.kind]+' '+title(t)+' '+t.target).toLowerCase().includes(filter);},
-    selectAll(){selection=new Set(clip.tracks.filter(t=>!t.locked&&api.matches(t)).flatMap(t=>t.keys.map(k=>keyId(t,k.frame))));tell('selection');},
-    copy(){clipboard=splitKeys(clip,selection,true).picked;},
-    paste(offset){
+    selectAll(){selection=new Set(clip.tracks.filter(t=>!t.locked).flatMap(t=>t.keys.map(k=>keyId(t,k.frame))));tell('selection');},
+    copy(ids=selection){if(ids.size)clipboard=splitKeys(clip,ids,true).picked;},
+    paste(offset,filter){
       if(!clipboard.length)return error(Error('请先选择并复制关键帧'));
-      const start=Math.min(...clipboard.map(p=>p.key.frame));
-      batchEdit({clipboard,offset:offset??frame-start});
+      const items=filter?filter(clipboard):clipboard;
+      if(!items.length)return error(Error('剪贴板中没有当前通道的关键帧'));
+      const start=items.reduce((n,p)=>Math.min(n,p.key.frame),Infinity);
+      batchEdit({clipboard:items,offset:offset??frame-start});
     },
     bind(id){
       const shot=doc().paint.renderBookmarks?.find(b=>b.id===id);
@@ -579,7 +582,7 @@ export function createSession(project,getView,error,previewPending){
     toggleChannel(i){
       if(protect())return;
       if(!draft&&key()&&hasChannel(key(),i)){
-        selection=new Set([keyId(current,frame,i)]);batchEdit({remove:true});
+        batchEdit({remove:true},new Set([keyId(current,frame,i)]));
       }else save([i]);
     },
     seek(n){if(!exporting){stop();seek(n);}},
@@ -587,11 +590,11 @@ export function createSession(project,getView,error,previewPending){
       const [start,end]=clip.preview??[clip.start,clip.end];
       api.seek(direction<0?start:end);
     },
-    jump(direction,keyOnly=true){
+    jump(direction,keyOnly=true,axis){
       if(exporting)return;
       if(!keyOnly)return api.seek(frame+direction);
       const keys=track()?.keys;
-      const next=direction<0?keys?.findLast(k=>k.frame<frame):keys?.find(k=>k.frame>frame);
+      const next=direction<0?keys?.findLast(k=>k.frame<frame&&hasChannel(k,axis)):keys?.find(k=>k.frame>frame&&hasChannel(k,axis));
       if(next)api.seek(next.frame);
     },
     setMode(value){mode=value;if(key())changeKey({interpolation:value});else tell();},
@@ -614,7 +617,7 @@ export function createSession(project,getView,error,previewPending){
     },
     cancel(){cancelled=true;controller?.abort();},
     onCancelGesture(fn){cancelHandlers.add(fn);return ()=>cancelHandlers.delete(fn);},
-    onSheetKey(fn){sheetHandlers.add(fn);return ()=>sheetHandlers.delete(fn);},
+    onSheetKey(fn,sheet){sheetHandlers.set(fn,sheet);return ()=>sheetHandlers.delete(fn);},
     attach(fn){listeners.add(fn);return ()=>{listeners.delete(fn);if(!listeners.size){
       disposed=true;stop();live?.close();audio.dispose();unsubscribe();api.cancel();window.removeEventListener('keydown',keys,true);
       previousView?.animationTools?.(null);previousView?.setAnimationPaint(null);previousView?.animationFrame(null);

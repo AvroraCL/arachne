@@ -2,11 +2,33 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {fitWindow,frameWindow,moveWindow} from '../public/animation-sheet.mjs';
-import {channelKey,arrangeKeys,splitKeys,keyId,markKey} from '../public/animation-keys.mjs';
+import {channelKey,arrangeKeys,splitKeys,keyId,markKey,visibleKeyIds,visibleClipboard} from '../public/animation-keys.mjs';
 import {applyProjectRender,sampleAnimation,animationFrames,animationCurve,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {drawPose,animatedLights} from '../public/animation-view.mjs';
 import {keyed,blankClip} from '../public/animation-session.mjs';
 import {leaves,workspacePreset} from '../public/workspace-state.mjs';
+
+test('graph selection and clipboard respect the active component, visibility, sparse keys and locks',()=>{
+  const t={kind:'object',target:'arm',keys:[
+    {frame:3,values:[1,2,3],curves:{0:{mode:'auto'},1:{mode:'linear'}}},
+    {frame:5,values:[3,2,1],channels:[1,2]}
+  ]};
+  const other={...t,target:'leg'},locked={...t,target:'head',locked:true};
+  const all=visibleKeyIds([t,other,locked]);
+  assert.equal(all.size,4);
+  const incoming=new Set([...all,keyId(locked,3)]);
+  assert.deepEqual([...visibleKeyIds([t,locked],0,incoming)],[keyId(t,3,0)]);
+  const parts=new Set([keyId(t,5,1),keyId(other,5,2)]);
+  assert.deepEqual(visibleKeyIds([t],0,parts),new Set());
+  assert.deepEqual([...visibleKeyIds([t],undefined,parts)],[keyId(t,5,1)]);
+  const {picked}=splitKeys({tracks:[t,other,locked]},all,true);
+  const pasted=visibleClipboard(picked,[t],0);
+  assert.equal(pasted.length,1);
+  assert.deepEqual(pasted[0].key.channels,[0]);
+  assert.deepEqual(Object.keys(pasted[0].key.curves),['0']);
+  assert.equal(t.keys[0].channels,undefined);
+  assert.equal(picked.length,4);
+});
 
 test('subtracting a component preserves its selected siblings and respects sparse channels',()=>{
   const t={kind:'object',target:'*'},key={frame:7,channels:[0,2],values:[1,2,3]};

@@ -340,7 +340,7 @@ function glyph(icon){
   svg.innerHTML=motionIcons[icon];
   return svg;
 }
-function openTools(ctx,s,index){
+function openTools(ctx,s,index,edits){
   s.stop();
   const dialog=el('dialog','motion-export'),body=el('div','motion-inspector');
   const panel=el('header','','关键帧与时间标记　第 '+s.frame+' 帧');
@@ -350,14 +350,14 @@ function openTools(ctx,s,index){
     for(const [name,fn] of actions)r.append(button(name,run(fn)));
   };
   const [a,b]=s.clip.preview||[s.clip.start,s.clip.end];
-  body.append(el('p','motion-tip','Shift 点选或拖框多选　已选 '+s.selection.size+' 项'));
-  row(['全选',s.selectAll],['复制',s.copy],['粘贴',()=>s.paste()],['删除所选',()=>s.batchEdit({remove:true})]);
+  body.append(el('p','motion-tip','Shift 点选或拖框多选　已选 '+edits.selection.size+' 项'));
+  row(['全选',edits.selectAll],['复制',edits.copy],['粘贴',edits.paste],['删除所选',()=>edits.batchEdit({remove:true})]);
   let factor=1,offset=0;
   field(body,'移动帧数',num('移动帧数',0,-100000,100000,1,x=>offset=x));
   field(body,'时间缩放 %',num('时间缩放百分比',100,1,10000,.1,x=>factor=x/100));
-  row(['以当前帧为中心应用',()=>s.batchEdit({offset,scale:factor,pivot:s.frame})]);
+  row(['以当前帧为中心应用',()=>edits.batchEdit({offset,scale:factor,pivot:s.frame})]);
   const i=Number(index),key=s.key();
-  if(key&&hasChannel(key,i)){
+  if(key&&edits.canEdit()&&hasChannel(key,i)){
     const label=groups[s.current.kind].find(([,axis])=>axis===i)?.[0];
     body.append(el('h4','',label+'　独立插值'));
     const modes=[['auto','自动平滑'],['bezier','手动贝塞尔'],['linear','线性'],['step','恒定']];
@@ -365,7 +365,7 @@ function openTools(ctx,s,index){
   }
   field(body,'拖动吸附',select('拖动吸附',[['off','整帧'],['markers','时间标记'],['seconds','整秒'],['playhead','播放头']],s.snap,v=>s.snap=v));
   const track=s.track();
-  if(track&&!track.locked&&index!==''&&(track.kind!=='camera'||i<6)){
+  if(track&&edits.canEdit()&&index!==''&&(track.kind!=='camera'||i<6)){
     const name=groups[track.kind].find(([,axis])=>axis===i)?.[0];
     const mod=track.modifiers?.[i]||{};
     body.append(el('h4','',name+'　曲线修改器'));
@@ -460,19 +460,24 @@ function timeline(ctx,s){
   const play=icon('播放或暂停','play',s.play),loop=icon('循环播放','loop',s.toggleLoop);
   play.title='空格 播放或暂停，Esc 返回播放前的帧';
   const now=num('当前帧',1,0,100000,1,s.seek);
-  const component=select('曲线通道',[],0,v=>sheet.component(Number(v)));
+  function setAxis(value){
+    sheet.component(Number(value));
+    sync('component');
+  }
+  const component=select('曲线通道',[],0,setAxis);
   const auto=button('自动关键帧',s.toggleAuto,'motion-auto','●');
   const trail=button('显示运动路径',s.toggleTrail,'motion-trail','轨迹');
-  const extras=button('关键帧与时间标记',()=>openTools(ctx,s,component.value),'motion-more','编辑 ▾');
+  const edits=sheet.commands;
+  const extras=button('关键帧与时间标记',()=>openTools(ctx,s,component.value,edits),'motion-more','编辑 ▾');
   component.addEventListener('motionaxis',e=>{
-    component.value=e.detail;syncSelectMenu(component);sheet.component(Number(e.detail));
+    component.value=e.detail;syncSelectMenu(component);setAxis(e.detail);
   });
   const edit=el('div','motion-edit'),transport=el('div','motion-transport'),range=el('div','motion-range');
-  const add=icon('插入或更新关键帧 · I','add',s.save);
-  const remove=icon('删除当前关键帧','remove',()=>s.changeKey({remove:true}));
+  const add=icon('插入或更新关键帧 · I','add',edits.save);
+  const remove=icon('删除当前关键帧','remove',edits.remove);
   edit.append(view,component,extras,add,remove,auto,trail);
   const first=icon('起始帧','first',()=>s.boundary(-1)),last=icon('结束帧','first',()=>s.boundary(1),true);
-  const prev=icon('上一关键帧','prev',()=>s.jump(-1)),next=icon('下一关键帧','prev',()=>s.jump(1),true);
+  const prev=icon('上一关键帧','prev',()=>edits.jump(-1)),next=icon('下一关键帧','prev',()=>edits.jump(1),true);
   for(const [control,key] of [[first,'Shift+←'],[last,'Shift+→'],[prev,'↑'],[next,'↓']])control.title+='  '+key;
   transport.append(first,prev,play,next,last,loop,now);
   bar.append(edit,transport,range);
@@ -494,7 +499,7 @@ function timeline(ctx,s){
     if(reason==='frame'&&s.playing){
       sheet.sync(reason);
       now.value=s.frame;
-      const disabled=!s.key()||!!s.track()?.locked;
+      const disabled=!edits.canRemove();
       if(remove.disabled!==disabled)remove.disabled=disabled;
       return;
     }
@@ -504,7 +509,6 @@ function timeline(ctx,s){
     const symbol=s.playing?'pause':'play';
     if(play.dataset.icon!==symbol){play.replaceChildren(glyph(symbol));play.dataset.icon=symbol;}
     loop.setAttribute('aria-pressed',s.loop);
-    add.disabled=!s.current.target||!!s.track()?.locked;remove.disabled=!s.key()||!!s.track()?.locked;
     for(const [n,key] of fields)n.value=s.clip[key];
     const valueMode=view.value==='graph';
     limits.update(s.clip,valueMode);
@@ -515,6 +519,7 @@ function timeline(ctx,s){
       component.replaceChildren(...groups[s.current.kind].map(([name,i])=>new Option(name,i)));
       component.disabled=false;syncSelectMenu(component);sheet.component(0);
     }
+    add.disabled=!s.current.target||!edits.canEdit();remove.disabled=!edits.canRemove();
     sheet.sync(reason);
   }
   const unregister=registerEditorCommands(ctx,null,null,()=>[
