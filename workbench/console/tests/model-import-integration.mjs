@@ -2456,7 +2456,7 @@ try{
       window.showDirectoryPicker=async()=>{
         const root=await navigator.storage.getDirectory(),dir=await root.getDirectoryHandle('轮廓素材',{create:true});
         const shape=await dir.getFileHandle('轮廓.svg',{create:true}),out=await shape.createWritable();
-        await out.write('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="20" fill="#6688aa"/></svg>');await out.close();
+        await out.write('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="20" fill="#6688aa" data-depth="4"/></svg>');await out.close();
         return dir;
       };
     });
@@ -2479,6 +2479,24 @@ try{
     await svg.getByLabel('轮廓试装预览').waitFor();
     const importSvg=svg.getByRole('button',{name:'导入 SVG',exact:true});
     await until(()=>importSvg.isEnabled());
+    const depth=svg.getByLabel('厚度',{exact:true});
+    await depth.fill('7');
+    await svg.getByLabel('仅看当前部件').check();
+    const refreshSvg=async()=>{
+      await svg.getByRole('button',{name:'刷新目录'}).click();
+      await until(()=>importSvg.isEnabled());
+    };
+    await refreshSvg();
+    assert.equal(await depth.inputValue(),'7','directory refresh erased SVG adjustments');
+    assert.ok(await svg.getByLabel('仅看当前部件').isChecked());
+    await page.evaluate(async()=>{
+      const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('轮廓素材');
+      const out=await (await dir.getFileHandle('轮廓.svg')).createWritable();
+      await out.write('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="20" fill="#6688aa" data-depth="5"/></svg>');
+      await out.close();
+    });
+    await refreshSvg();
+    assert.equal(await depth.inputValue(),'5','changed SVG must replace the old profile');
     await page.evaluate(async()=>{
       const root=await navigator.storage.getDirectory();
       const dir=await root.getDirectoryHandle('轮廓素材');

@@ -39,7 +39,7 @@ const modelPickers={
 };
 const fileNameKey=name=>name.normalize('NFC').toLowerCase();
 
-async function checkModel(files,selectedFormat){
+async function checkModel(files,selectedFormat,previous){
   const models=files.filter(file=>modelExtension.test(file.name));
   if(models.length!==1)throw Error('请选择一个 GLB、glTF、OBJ 模型或 SVG 轮廓');
   const [file]=models;
@@ -48,7 +48,12 @@ async function checkModel(files,selectedFormat){
   if(/\.svg$/i.test(file.name)){
     if(files.length!==1)throw Error('SVG 轮廓请单独选择');
     const {readProfiles}=await import('./profile-model.mjs');
-    const parts=readProfiles(await file.text());
+    const source=await file.text();
+    // Keep the live edits only for the same SVG. A replaced File snapshot
+    // can become unreadable, in which case parse the new contents normally.
+    if(previous?.format==='svg'&&file.name===previous.file.name&&file.size===previous.file.size&&
+        source===await previous.file.text().catch(()=>null))return previous;
+    const parts=readProfiles(source);
     return {file,format:'svg',parts,entries:parts.map((part,i)=>[String(i),part.name]),attachments:[],size:file.size};
   }
   if(/\.glb$/i.test(file.name)){
@@ -121,7 +126,7 @@ function fileDialog({dialog,input,drop,label,size,choose,clear,close,submit,erro
     onFile?.(null);sync();
   }
 
-  async function receive(source){
+  async function receive(source,{refresh=false}={}){
     if(working||!dialog.open||Array.isArray(source)&&!source.length)return;
     const token=++request;
     validating=true;invalid=false;error.textContent='';sync();
@@ -135,8 +140,9 @@ function fileDialog({dialog,input,drop,label,size,choose,clear,close,submit,erro
         staged=adding?[...staged.filter(file=>!keys.has(fileNameKey(file.name))),...files]:files;
         files=staged;
       }
-      const next=await check(files);
+      const next=await check(files,refresh?selected:null);
       if(token!==request||!dialog.open)return;
+      if(next&&next===selected)return true;
       selected=next;onFile?.(next);return true;
     }catch(failure){
       if(token===request&&dialog.open){selected=null;onFile?.(null);invalid=true;error.textContent=failure.message;}
@@ -271,7 +277,7 @@ export function setupProjectFiles({canOpen,create,restore,notice,activateTemplat
     choose:byId('choose-new-paint-model'),clear:byId('clear-new-paint-model'),
     close:byId('new-paint-close'),submit:byId('new-paint-submit'),error:byId('new-paint-error'),
     onExternalSelection:()=>browser.clear(),afterClose:activateTemplate,
-    check:files=>checkModel(files,modelFormat),requiresFile:()=>!!modelFormat||template.value==='texture',
+    check:(files,previous)=>checkModel(files,modelFormat,previous),requiresFile:()=>!!modelFormat||template.value==='texture',
     defaultLabel:'导入自有模型',defaultHint:'拖入 GLB、glTF、OBJ 或 SVG 轮廓',optional:true,
     onFile(model){
       clearProfile();

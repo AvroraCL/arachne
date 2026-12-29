@@ -276,11 +276,22 @@ fn repeated_layer_references_consume_decoded_pixel_budget() -> Result<()> {
         count: 1,
         bytes: LAYER_LIMIT,
         pixels: 3,
+        decoded: BTreeMap::new(),
     };
     import.raster("data/a.png")?;
     import.count += 1;
     assert!(import.raster("data/a.png").is_err());
     assert!(!dir.0.join("0001.png").exists());
+    import.pixels = 2;
+    import.bytes = bitmap.len() as u64 - 1;
+    assert!(import.raster("data/a.png").is_err());
+    assert!(!dir.0.join("0001.png").exists());
+    import.bytes = bitmap.len() as u64;
+    import.raster("data/a.png")?;
+    assert_eq!((import.bytes, import.pixels), (0, 0));
+    assert_eq!(fs::read(dir.0.join("0001.png"))?, bitmap);
+    fs::write(dir.0.join("0001.png"), b"changed")?;
+    assert_eq!(fs::read(dir.0.join("0000.png"))?, bitmap);
     Ok(())
 }
 

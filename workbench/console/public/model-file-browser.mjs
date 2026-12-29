@@ -59,7 +59,7 @@ export function createModelFileBrowser(host,{receive,confirm}){
   const refresh=button('刷新目录',()=>{
     // Directory handles are live, but the File and parsed SVG are snapshots.
     // Disable confirmation immediately and validate fresh files as one request.
-    if([...selected.values()].some(record=>record.entry.handle))readSelection();
+    if([...selected.values()].some(record=>record.entry.handle))readSelection({refresh:true});
     void load();
   },'refresh');
   const grid=button('网格视图',()=>setList(false),'grid'),list=button('列表视图',()=>setList(true));
@@ -224,7 +224,7 @@ export function createModelFileBrowser(host,{receive,confirm}){
   function showSelection(){
     for(const node of items.children)node.setAttribute('aria-pressed',String(isSelected(node.entry)));
   }
-  function readSelection(){
+  function readSelection(options){
     const files=[...selected.values()].map(record=>record.entry);
     validation=receive(()=>Promise.all(files.map(async file=>{
       try{return await (file.handle??file).getFile();}
@@ -232,7 +232,7 @@ export function createModelFileBrowser(host,{receive,confirm}){
         if(error.name==='NotFoundError')throw Error('文件已移除，请重新选择：'+file.name);
         throw error;
       }
-    })));
+    })),options);
   }
   function selectEntry(entry,kind){
     highlight=entry;
