@@ -162,14 +162,32 @@ pub(crate) fn rgba_bands(
     source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str,
     mut emit: impl FnMut(&[[u8; 4]]) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    if frame.resize {
-        return emit(&pack_frame(source, side, frame, space));
-    }
     let [width, height] = frame.target;
     let rows = (DOCUMENT_TILE_PIXELS / width).max(1);
     let color = ColorEncoding::working(space);
     let document = Document { source, side, frame, color: &color };
     let mut band = vec![[0; 4]; rows.min(height) * width];
+    if frame.resize {
+        // Both bicubic pass orders emit pixels in scanline order. Only
+        // forward complete rows; the last band may be shorter.
+        let mut filled = 0;
+        let mut result = Ok(());
+        document.resample(|_, pixel| {
+            if result.is_ok() {
+                band[filled] = pixel;
+                filled += 1;
+                if filled == band.len() {
+                    result = emit(&band);
+                    filled = 0;
+                }
+            }
+        });
+        result?;
+        if filled > 0 {
+            emit(&band[..filled])?;
+        }
+        return Ok(());
+    }
     for first in (0..height).step_by(rows) {
         let pixels = &mut band[..(height - first).min(rows) * width];
         for (i, row) in pixels.chunks_exact_mut(width).enumerate() {
@@ -338,6 +356,36 @@ pub unsafe extern "C" fn arachne_encode_document_frame_png_v3(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resampled_bands_match_full_frame_in_both_pass_orders() {
+        let side = 570;
+        let source: Vec<_> = (0..side*side).map(|i| {
+            let a = (i % 11) as f32 / 10.;
+            [(i % 31) as f32 * a / 30., a, 0., a]
+        }).collect();
+        for target in [[523, 301], [363, 488]] {
+            let frame = PreviewFrame {
+                origin: [1, 2], shape: [560, 560], target,
+                region: [0.5, 0.25, 559.75, 558.5], resize: true,
+            };
+            let expected = pack_frame(&source, side, &frame, "srgb");
+            let mut received = Vec::new();
+            rgba_bands(&source, side, &frame, "srgb", |band| {
+                assert!(band.len() <= DOCUMENT_TILE_PIXELS);
+                assert_eq!(band.len() % target[0], 0);
+                received.extend_from_slice(band);
+                Ok(())
+            }).unwrap();
+            assert!(received == expected);
+            let mut calls = 0;
+            assert!(rgba_bands(&source, side, &frame, "srgb", |_| {
+                calls += 1;
+                Err(std::io::Error::other("interrupted"))
+            }).is_err());
+            assert_eq!(calls, 1);
+        }
+    }
 
     #[test]
     fn preview_rows_match_working_color_encoding() {

@@ -3,14 +3,14 @@
 use crate::selection_request::uv_mask;
 use crate::asset_png::{stage_project_png, Asset};
 use crate::color_pixels::ColorEncoding;
-use crate::curve_histogram::write_histogram;
+use crate::curve_histogram::Histogram;
 use crate::document_dimensions::EDITING_SIDE;
 use crate::document_raster::{
     clipboard_selection, render_brush_preview, render_document, render_document_strip,
     render_document_window, render_layout_probe,
     render_mask_preview, DocumentInput, LayoutProbe, OutputFrame,
 };
-use crate::framed_document::{pack_frame, write_clipboard, write_frame_png, write_rgba_frame};
+use crate::framed_document::{rgba_bands, write_clipboard, write_frame_png, write_rgba_frame};
 use crate::live_inputs::{LiveFiles, PreviewJob};
 use crate::opacity_planes::{render_backdrop_planes, Plane};
 use crate::preview_wire::write_live_reply;
@@ -343,8 +343,12 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
                 if let Some(point) = request.image_hue_sample {
                     serde_json::to_writer(&mut output, &sample_hue(pixels, side, working, point))?;
                 } else if request.image_histogram {
-                    let rgba = pack_frame(pixels, side, frame, working);
-                    write_histogram(&rgba, request.image_level_inputs, &mut output)?;
+                    let mut histogram = Histogram::new(request.image_level_inputs);
+                    rgba_bands(pixels, side, frame, working, |band| {
+                        histogram.extend(band);
+                        Ok(())
+                    })?;
+                    histogram.write(&mut output)?;
                 } else if request.image_png {
                     write_frame_png(pixels, side, frame, working, working, &mut output)
                         .map_err(|_| "无法编码图像快照")?;

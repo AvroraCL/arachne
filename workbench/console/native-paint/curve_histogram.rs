@@ -5,50 +5,63 @@ use std::io::{self, Write};
 
 // Only Levels requests the eight bytes of input endpoints. Keep the old
 // curves packet byte-for-byte, including its luminance and smoothing.
-pub(crate) fn write_histogram(
-    pixels: &[[u8; 4]],
+pub(crate) struct Histogram {
+    counts: [[f32; 256]; 4],
     levels: bool,
-    mut output: impl Write,
-) -> io::Result<()> {
-    let mut counts = [[0.0f32; 256]; 4];
-    for &[r, g, b, alpha] in pixels {
-        if alpha == 0 {
-            continue;
-        }
-        let weight = f64::from(alpha) / 255.0;
-        let luma = linear_luminance64([r, g, b].map(f64::from)).round() as usize;
-        for (component, bin) in counts
-            .iter_mut()
-            .zip([luma, r as usize, g as usize, b as usize])
-        {
-            // Preserve the browser's Float32 bin rounding after each addition.
-            component[bin] = (f64::from(component[bin]) + weight) as f32;
+}
+
+impl Histogram {
+    pub(crate) fn new(levels: bool) -> Self {
+        Self {
+            counts: [[0.0; 256]; 4],
+            levels,
         }
     }
-    if levels {
-        // RGB levels apply the same function to all three channels. Use a
-        // pooled histogram rather than luma so saturated colors keep their
-        // channel endpoints. The display curve never feeds the percentiles.
-        counts[0] = std::array::from_fn(|i| counts[1][i] + counts[2][i] + counts[3][i]);
-    }
-    for bins in counts {
-        let heights: [f64; 256] = std::array::from_fn(|index| {
-            let left = index
-                .checked_sub(1)
-                .map_or(0.0, |left| f64::from(bins[left]));
-            let right = bins.get(index + 1).copied().unwrap_or(0.0);
-            left + 2.0 * f64::from(bins[index]) + f64::from(right)
-        });
-        let peak = heights.iter().copied().fold(1.0f64, f64::max);
-        let packet = heights.map(|count| (255.0 - 238.0 * (count / peak).sqrt()).to_le_bytes());
-        output.write_all(packet.as_flattened())?;
-    }
-    if levels {
-        for bins in &counts {
-            output.write_all(&auto_inputs(bins))?;
+
+    pub(crate) fn extend(&mut self, pixels: &[[u8; 4]]) {
+        for &[r, g, b, alpha] in pixels {
+            if alpha == 0 {
+                continue;
+            }
+            let weight = f64::from(alpha) / 255.0;
+            // Preserve the browser's Float32 rounding after each addition.
+            let add = |bin: &mut f32| *bin = (f64::from(*bin) + weight) as f32;
+            if !self.levels {
+                let luma = linear_luminance64([r, g, b].map(f64::from)).round() as usize;
+                add(&mut self.counts[0][luma]);
+            }
+            add(&mut self.counts[1][r as usize]);
+            add(&mut self.counts[2][g as usize]);
+            add(&mut self.counts[3][b as usize]);
         }
     }
-    Ok(())
+    pub(crate) fn write(self, mut output: impl Write) -> io::Result<()> {
+        let Self { mut counts, levels } = self;
+        if levels {
+            // RGB levels apply the same function to all three channels. Use a
+            // pooled histogram rather than luma so saturated colors keep their
+            // channel endpoints. The display curve never feeds the percentiles.
+            counts[0] = std::array::from_fn(|i| counts[1][i] + counts[2][i] + counts[3][i]);
+        }
+        for bins in counts {
+            let heights: [f64; 256] = std::array::from_fn(|index| {
+                let left = index
+                    .checked_sub(1)
+                    .map_or(0.0, |left| f64::from(bins[left]));
+                let right = bins.get(index + 1).copied().unwrap_or(0.0);
+                left + 2.0 * f64::from(bins[index]) + f64::from(right)
+            });
+            let peak = heights.iter().copied().fold(1.0f64, f64::max);
+            let packet = heights.map(|count| (255.0 - 238.0 * (count / peak).sqrt()).to_le_bytes());
+            output.write_all(packet.as_flattened())?;
+        }
+        if levels {
+            for bins in &counts {
+                output.write_all(&auto_inputs(bins))?;
+            }
+        }
+        Ok(())
+    }
 }
 
 // Ignore the outer 0.1% of opacity at each end. Never stretch a flat
@@ -83,8 +96,18 @@ mod tests {
         pixels.extend([[150, 50, 61, 255], [1, 0, 0, 1], [250, 255, 255, 0]]);
         let mut curve = Vec::new();
         let mut levels = Vec::new();
-        write_histogram(&pixels, false, &mut curve).unwrap();
-        write_histogram(&pixels, true, &mut levels).unwrap();
+        for (is_levels, result) in [(false, &mut curve), (true, &mut levels)] {
+            let mut whole = Histogram::new(is_levels);
+            whole.extend(&pixels);
+            whole.write(&mut *result).unwrap();
+            let mut streamed = Histogram::new(is_levels);
+            for band in pixels.chunks(7) {
+                streamed.extend(band);
+            }
+            let mut packet = Vec::new();
+            streamed.write(&mut packet).unwrap();
+            assert_eq!(packet, *result);
+        }
         assert_eq!(curve.len(), 4 * 256 * 8);
         assert_eq!(&curve[256 * 8..], &levels[256 * 8..curve.len()]);
         assert_eq!(&levels[curve.len()..], &[40, 150, 40, 150, 0, 0, 0, 0]);
