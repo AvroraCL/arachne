@@ -163,45 +163,117 @@ fn vertical<const N: usize>(
     }
 }
 
+fn fixed(weight: f64) -> i32 {
+    (weight * f64::from(UNIT)).round() as i32
+}
+
+// Pillow 13 chooses pass order from the original dimensions. Rounding
+// after each pass means even a one-pixel probe must retain that order.
+fn vertical_first([w, h]: [usize; 2], [out_w, out_h]: [usize; 2]) -> bool {
+    let dy = h as isize - out_h as isize;
+    let dx = w as isize - out_w as isize;
+    dy > 0 && dy > 2 * dx
+}
+
 pub(crate) fn resize<const N: usize>(
-    mut prepare: impl FnMut(usize, &mut [Pixel<N>]),
+    prepare: impl FnMut(usize, &mut [Pixel<N>]),
     [width, height]: [usize; 2],
     [out_w, out_h]: [usize; 2],
     [left, top, right, bottom]: [f32; 4],
     kernel: Kernel,
-    mut write: impl FnMut(usize, Pixel<N>),
+    write: impl FnMut(usize, Pixel<N>),
 ) {
     let need_x = width != out_w || left != 0.0 || right != width as f32;
     let need_y = height != out_h || top != 0.0 || bottom != height as f32;
-    let fixed = |weight: f64| (weight * f64::from(UNIT)).round() as i32;
     let x = if need_x { windows(width, out_w, left, right, kernel, fixed) } else { Vec::new() };
     let y = if need_y { windows(height, out_h, top, bottom, kernel, fixed) } else { Vec::new() };
+    passes(prepare, width, [out_w, out_h], &x, &y,
+           vertical_first([width, height], [out_w, out_h]), write);
+}
+
+fn passes<const N: usize>(
+    mut prepare: impl FnMut(usize, &mut [Pixel<N>]),
+    width: usize, [out_w, out_h]: [usize; 2],
+    x: &[Window<i32>], y: &[Window<i32>], y_first: bool,
+    mut write: impl FnMut(usize, Pixel<N>),
+) {
     let mut source = vec![[0; N]; width];
-    let dy = height as isize - out_h as isize;
-    let dx = width as isize - out_w as isize;
-    // Pillow 13 chooses pass order from the source and target dimensions.
-    // Each pass rounds to bytes, so exchanging the passes changes pixels.
-    if !need_y {
+    if y.is_empty() {
         for i in 0..out_h {
             prepare(i, &mut source);
-            horizontal(&source, &x, |j, pixel| { write(i * out_w + j, pixel); });
+            horizontal(&source, x, |j, pixel| { write(i * out_w + j, pixel); });
         }
-    } else if need_x && dy > 0 && dy > 2 * dx {
-        vertical(&y, width, prepare, |i, sums| {
+    } else if !x.is_empty() && y_first {
+        vertical(y, width, prepare, |i, sums| {
             for (dst, &sum) in source.iter_mut().zip(sums) {
                 *dst = rounded(sum);
             }
-            horizontal(&source, &x, |j, pixel| { write(i * out_w + j, pixel); });
+            horizontal(&source, x, |j, pixel| { write(i * out_w + j, pixel); });
         });
     } else {
-        vertical(&y, out_w, |i, line| {
+        vertical(y, out_w, |i, line| {
             prepare(i, &mut source);
-            horizontal(&source, &x, |j, pixel| { line[j] = pixel; });
+            horizontal(&source, x, |j, pixel| { line[j] = pixel; });
         }, |i, sums| {
             for (j, &sum) in sums.iter().enumerate() {
                 write(i * out_w + j, rounded(sum));
             }
         });
+    }
+}
+
+/// One output pixel with coefficients computed on the original canvas.
+/// Rebuilding a fractional crop around the point would lose f32 precision.
+pub(crate) struct PointFilter {
+    axes: [Window<i32>; 2],
+    y_first: bool,
+    resize: bool,
+}
+
+impl PointFilter {
+    pub(crate) fn new(frame: &PreviewFrame, point: [usize; 2]) -> Option<Self> {
+        let axis = |i: usize| {
+            let length = frame.shape[i];
+            let output = frame.target[i];
+            let (start, end) = (frame.region[i], frame.region[i + 2]);
+            if point[i] >= output {
+                return None;
+            }
+            if length == output && start == 0. && end == length as f32 {
+                return Some(Window { start: point[i], weights: vec![UNIT] });
+            }
+            weights::axis(length, output, start, end, Kernel::Bicubic, fixed).nth(point[i])
+        };
+        Some(Self {
+            axes: [axis(0)?, axis(1)?],
+            y_first: vertical_first(frame.shape, frame.target),
+            resize: frame.resize,
+        })
+    }
+
+    pub(crate) fn bounds(&self) -> [usize; 4] {
+        let [x, y] = &self.axes;
+        [x.start, y.start, x.weights.len(), y.weights.len()]
+    }
+
+    /// The supplied rows are already cropped to bounds().
+    pub(crate) fn sample(mut self, mut read: impl FnMut(usize, &mut [[u8; 4]])) -> [u8; 4] {
+        let mut result = [0; 4];
+        if !self.resize {
+            read(0, std::slice::from_mut(&mut result));
+            return result;
+        }
+        let [x, y] = &mut self.axes;
+        x.start = 0;
+        y.start = 0;
+        passes(|row, pixels| {
+            read(row, pixels);
+            for pixel in pixels {
+                *pixel = premultiply(*pixel);
+            }
+        }, x.weights.len(), [1, 1], std::slice::from_ref(x), std::slice::from_ref(y),
+        self.y_first, |_, pixel| result = unpremultiply(pixel));
+        result
     }
 }
 

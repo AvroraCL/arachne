@@ -111,6 +111,14 @@ impl Document<'_> {
     }
 }
 
+pub(crate) fn sample_frame(
+    source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str,
+    filter: crate::bicubic_resize::PointFilter,
+) -> [u8; 4] {
+    let document = Document { source, side, frame, color: &ColorEncoding::working(space) };
+    filter.sample(|y, row| document.write_row(y, row, |out, pixel| *out = pixel))
+}
+
 pub(crate) fn pack_frame(source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str) -> Vec<[u8; 4]> {
     let count = frame.target[0] * frame.target[1];
     let mut pixels = Vec::with_capacity(count);

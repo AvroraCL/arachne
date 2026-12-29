@@ -45,30 +45,8 @@ pub(crate) fn render_native_region(
     let drawn = indices.iter().map(|&index| (index, &authored[index]));
     let left = (ox * 2.) as usize + x;
     let top = (oy * 2.) as usize + y;
-    let span = (width + left % 2).max(height + top % 2).div_ceil(2);
-    let tile = [
-        (left / 2).min(EDITING_SIDE - span),
-        (top / 2).min(EDITING_SIDE - span),
-        span,
-    ];
-    let Some(window) = padded_window_at(tile, drawn, &layers, 2, WindowPurpose::Preview) else {
+    let Some(plan) = region_plan([left, top, width, height], drawn, &layers, 2) else {
         return Ok(());
-    };
-    let [gx, gy, n] = window.bounds;
-    let [px, py, side] = [gx * 2, gy * 2, n * 2];
-    let frame = PreviewFrame::for_document(
-        [side; 2],
-        [width, height],
-        [left, top, width, height].map(|v| v as f64),
-        GRID,
-        Some([width, height]),
-        Some([px, py]),
-    )
-    .ok_or("原生预览范围无效")?;
-    let plan = Plan {
-        grid: [side, GRID, px, GRID - py - side],
-        frame,
-        window: Some([px, py, side]),
     };
     output.write_all(b"N")?;
     if let Some(id) = inspect {
@@ -87,4 +65,111 @@ pub(crate) fn render_native_region(
         )?;
     }
     Ok(())
+}
+
+fn crop(origin: [usize; 2], [w, h]: [usize; 2]) -> PreviewFrame {
+    PreviewFrame {
+        origin, shape: [w, h], target: [w, h],
+        region: [0., 0., w as f32, h as f32], resize: false,
+    }
+}
+
+fn region_plan<'a>(
+    [left, top, width, height]: [usize; 4],
+    drawn: impl Iterator<Item = (usize, &'a Value)>,
+    layers: &[Layer<'_>], density: usize,
+) -> Option<Plan> {
+    let span = (width + left % density).max(height + top % density).div_ceil(density);
+    let limit = EDITING_SIDE.checked_sub(span)?;
+    let tile = [(left / density).min(limit), (top / density).min(limit), span];
+    let window = padded_window_at(tile, drawn, layers, density, WindowPurpose::Preview)?;
+    let [px, py, side] = window.bounds.map(|v| v * density);
+    let resolution = EDITING_SIDE * density;
+    Some(Plan {
+        grid: [side, resolution, px, resolution - py - side],
+        frame: crop([left - px, top - py], [width, height]),
+        window: Some([px, py, side]),
+    })
+}
+
+/// Resolve the exact contributions to one output pixel before compositing.
+/// Nonlocal layers still get the entire grid, but only the contributing rows
+/// are converted to working bytes, even in that fallback.
+pub(crate) fn sample_document(input: &DocumentInput, point: [usize; 2]) -> Result<([u8; 4], &str)> {
+    let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
+    let raw = renderer.prepare_document(&input.image_document_id)?;
+    let authored = embedded::layers(raw)?;
+    let document = Document::deserialize(raw)?;
+    let layers = prepare_layers(authored, document.color_space)?;
+    let mut plan = document.plan(OutputFrame::Canvas, authored, &layers)?;
+    let filter = crate::bicubic_resize::PointFilter::new(&plan.frame, point)
+        .ok_or("请选择图像范围内的取样点")?;
+    let [x, y, w, h] = filter.bounds();
+    let [side, resolution, ox, bottom] = plan.grid;
+    let left = plan.frame.origin[0] + x;
+    let top = plan.frame.origin[1] + y;
+    let region = [ox + left, resolution - bottom - side + top, w, h];
+    let drawn = crate::document_stack::drawn_layers(&layers).map(|i| (i, &authored[i]));
+    plan.frame = crop([left, top], [w, h]);
+    let plan = region_plan(region, drawn, &layers, resolution / EDITING_SIDE).unwrap_or(plan);
+    let pixel = render_stack(&mut renderer, &document, authored, &layers, plan, |pixels, side, frame, space| {
+        Ok(crate::framed_document::sample_frame(pixels, side, frame, space, filter))
+    })?;
+    Ok((pixel, document.color_space))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ink_sampling_matches_full_canvas_at_fractional_edges_and_both_pass_orders() {
+        let board = json!({
+            "width": 47, "height": 13, "frame": [2027, 2012, 41, 78], "colorSpace": "srgb",
+            "layers": [
+                {"id":"ramp", "kind":"gradient", "visible":true, "opacity":0.7, "maskEnabled":false,
+                 "gradient":{"kind":"linear","start":[0.49,0.5],"end":[0.51,0.507],
+                 "colors":["#cc6600","#337799"],"alpha":[0.31,0.87]}},
+                {"id":"ink", "kind":"pixel", "visible":true, "opacity":0.8, "maskEnabled":false,
+                 "strokes":[{"uv":true,"rect":[0.495,0.497,0.501,0.503],
+                   "opacity":0.65,"color":"#fc4466","erase":false}]},
+                {"id":"blur","kind":"adjustment","visible":true,"opacity":1.0,"maskEnabled":false,
+                 "adjustment":{"type":"gaussianBlur","radius":1.25}}
+            ]
+        });
+        let mut input: DocumentInput = serde_json::from_value(json!({
+            "paint":{"imageDocuments":{"art":board}}, "imageDocumentId":"art", "assets":{}
+        })).unwrap();
+        input.merge_documents();
+        for (w, h, bounds) in [
+            (47, 13, [2027., 2012., 41., 78.]),
+            (12, 61, [2027., 2012., 41., 78.]),
+            (41, 78, [2027., 2012., 41., 78.]),
+            (41, 11, [2027., 2012., 41., 78.]),
+            (7, 78, [2027., 2012., 41., 78.]),
+            (25, 53, [2027.25, 2012.75, 41.125, 78.5]),
+        ] {
+            let image = input.embedded_documents.get_mut("art").unwrap();
+            image["width"] = json!(w);
+            image["height"] = json!(h);
+            image["frame"] = json!(bounds);
+            let full = render_document("art", &input.embedded_documents, &input.assets, OutputFrame::Canvas, pack).unwrap();
+            for [x, y] in [[0, 0], [w-1, h-1], [0, h-1], [w-1, 0], [w/2, h/2], [w/3, h/3]] {
+                let (sample, _) = sample_document(&input, [x, y]).unwrap();
+                assert_eq!(sample, full.pixels[y*w+x], "{w}x{h} at {x},{y}");
+            }
+            assert!(sample_document(&input, [w, 0]).is_err());
+            assert!(sample_document(&input, [0, h]).is_err());
+        }
+    }
+
+    #[test]
+    fn odd_native_ink_coordinates_keep_their_exact_texel() {
+        let plan = region_plan([8191, 4001, 1, 1], std::iter::empty(), &[], 2).unwrap();
+        assert_eq!(plan.grid, [2, 8192, 8190, 4190]);
+        assert_eq!(plan.frame.origin, [1, 1]);
+        assert_eq!(plan.frame.shape, [1, 1]);
+        assert!(region_plan([0, 0, 4097, 1], std::iter::empty(), &[], 2).is_none());
+    }
 }

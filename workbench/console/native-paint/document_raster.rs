@@ -3,7 +3,7 @@
 mod alpha;
 pub(crate) use alpha::single_image_alpha;
 mod detail;
-pub(crate) use detail::render_native_region;
+pub(crate) use detail::{render_native_region, sample_document};
 mod embedded;
 pub(crate) mod precision;
 mod pixels;
@@ -182,7 +182,6 @@ pub(crate) enum OutputFrame {
     },
     Grid(usize),
     GridRegion([usize; 4]),
-    Point([usize; 2]),
 }
 
 #[derive(Deserialize)]
@@ -316,7 +315,7 @@ impl Document<'_> {
         };
         let (size, resolution) = match output {
             OutputFrame::Texture(limit) => texture_sample(dimensions, bounds, limit),
-            OutputFrame::Canvas | OutputFrame::GridRegion(_) | OutputFrame::Point(_) => {
+            OutputFrame::Canvas | OutputFrame::GridRegion(_) => {
                 (dimensions, if dimensions.iter().any(|n| *n > EDITING_SIDE) { 8192 } else { EDITING_SIDE })
             }
             OutputFrame::Preview { size, resolution } => (
@@ -352,30 +351,12 @@ impl Document<'_> {
                         .map(|plan| plan.bounds)
                 })
         };
-        let point_bounds = match output {
-            OutputFrame::Point([x, y]) if x < dimensions[0] && y < dimensions[1] => {
-                let [left, top, width, height] = bounds;
-                (left.fract() == 0.0
-                    && top.fract() == 0.0
-                    && [width, height] == dimensions.map(|side| side as f64))
-                .then_some([left + x as f64, top + y as f64, 1.0, 1.0])
-            }
-            OutputFrame::Point(_) => return Err("请选择图像范围内的取样点".into()),
-            _ => None,
-        };
-        let (bounds, size, window) = if let Some((point, window)) = point_bounds
-            .and_then(|point| window_for(point, EDITING_SIDE).map(|window| (point, window)))
+        let window = if resolution > EDITING_SIDE || resolution != EDITING_SIDE && matches!(output,
+            OutputFrame::Texture(_) | OutputFrame::Preview { resolution: Some(_), .. })
         {
-            (point, [1, 1], Some(window))
+            None
         } else {
-            let window = if resolution > EDITING_SIDE || resolution != EDITING_SIDE && matches!(output,
-                OutputFrame::Texture(_) | OutputFrame::Preview { resolution: Some(_), .. })
-            {
-                None
-            } else {
-                window_for(bounds, resolution)
-            };
-            (bounds, size, window)
+            window_for(bounds, resolution)
         };
         let resolution = if window.is_some() {
             EDITING_SIDE

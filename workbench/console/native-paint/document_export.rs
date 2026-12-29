@@ -3,7 +3,7 @@
 use crate::document_exr::ExrOutput;
 use crate::document_png::PngOutputError;
 use crate::document_proof::{ProfileOutput, Proof};
-use crate::document_raster::{render_document, DocumentInput, OutputFrame};
+use crate::document_raster::{render_document, sample_document, DocumentInput, OutputFrame};
 use crate::framed_document::{pack_channel, pack_frame, write_channel_png, write_frame_png};
 use serde::Deserialize;
 use std::io::{Read, Write};
@@ -28,13 +28,7 @@ struct Request {
 
 pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result<()> {
     let mut request: Request = serde_json::from_reader(input)?;
-    let point = match request.image_proof {
-        Some(Proof::Point { point }) => Some(point),
-        _ => None,
-    };
-    let frame = if let Some(point) = point {
-        OutputFrame::Point(point)
-    } else if let Some(size) = request.document.image_view_size {
+    let frame = if let Some(size) = request.document.image_view_size {
         OutputFrame::Preview {
             size,
             resolution: None,
@@ -45,6 +39,12 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
     request.document.merge_documents();
     if let Some(id) = request.mask_layer_id {
         return crate::layered::write_mask_export(&request.document, &id, output);
+    }
+    if let Some(Proof::Point { point }) = request.image_proof {
+        let profile = request.export_profile.ok_or("取样需要目标 ICC 配置")?;
+        let (pixel, space) = sample_document(&request.document, point)?;
+        profile.write(&[pixel], [1, 1], space, request.image_proof, &mut output)?;
+        return Ok(output.flush()?);
     }
     if let Some(exr) = &request.export_exr {
         let doc = &request.document;
@@ -81,7 +81,7 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
         &request.document.assets,
         frame,
         |pixels, side, frame, working| {
-            let mut size = frame.target;
+            let size = frame.target;
             if let Some(channel) = request.image_channel {
                 let plane = pack_channel(pixels, side, frame, working, channel);
                 write_channel_png(&plane, size, &mut output)?;
@@ -91,15 +91,7 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
                     .map_err(|error| format!("写入 OpenEXR 失败：{error}"))?;
             } else if let Some(profile) = request.export_profile {
                 let packed = pack_frame(pixels, side, frame, working);
-                let pixels = match point {
-                    Some([x, y]) if size != [1, 1] => {
-                        let selected = &packed[y * size[0] + x..][..1];
-                        size = [1, 1];
-                        selected
-                    }
-                    _ => packed.as_slice(),
-                };
-                profile.write(pixels, size, working, request.image_proof, &mut output)?;
+                profile.write(&packed, size, working, request.image_proof, &mut output)?;
             } else {
                 let target = request.export_color_space.as_deref().unwrap_or(working);
                 write_frame_png(pixels, side, frame, working, target, &mut output).map_err(|error| {

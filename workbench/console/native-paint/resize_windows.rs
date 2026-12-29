@@ -50,11 +50,17 @@ fn cubic(distance: f64) -> f64 {
 pub(crate) fn windows<T>(
     length: usize, output: usize, start: f32, end: f32, kernel: Kernel, weight_type: impl Fn(f64) -> T,
 ) -> Vec<Window<T>> {
+    axis(length, output, start, end, kernel, weight_type).collect()
+}
+
+pub(crate) fn axis<T>(
+    length: usize, output: usize, start: f32, end: f32, kernel: Kernel, weight_type: impl Fn(f64) -> T,
+) -> impl Iterator<Item = Window<T>> {
     let scale = f64::from(end - start) / output as f64;
     let inverse = 1.0 / scale.max(1.0);
     let radius = kernel.radius() * scale.max(1.0);
     (0..output)
-        .map(|p| {
+        .map(move |p| {
             let center = f64::from(start) + (p as f64 + 0.5) * scale;
             let first = (center - radius + 0.5) as usize;
             let last = length.min((center + radius + 0.5) as usize);
@@ -67,5 +73,4 @@ pub(crate) fn windows<T>(
                 .collect();
             Window { start: first, weights }
         })
-        .collect()
 }
