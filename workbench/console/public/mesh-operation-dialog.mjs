@@ -17,7 +17,8 @@ export function bevelHint(op,result){
   if(result.temporaryUV)return 'UV 已满，新增面使用临时重叠 UV，绘制前请重新展开　';
   return ['bevel','autoBevel'].includes(op.type)&&result.bevelMm<op.mm*(1-1e-10)?'限宽至 '+Number(result.bevelMm.toPrecision(4))+' mm　':'';
 }
-import {nodeChain,geometryFields} from './node-chain.mjs';
+import {geometryEditor} from './geometry-editor.mjs';
+import {externalTarget} from './geometry-graph.mjs';
 export const meshLabels={geometryNodes:'几何节点',bisect:'平面剖切',knifeProject:'轮廓投影切割',multires:'分级雕刻',autoQuad:'自动四边面副本',quadPatch:'局部四边面重划',autoBevel:'倒角修改器',decimate:'简化',curveDeform:'曲线变形',shrinkwrap:'缩裹',vertexBevel:'顶点倒角',gridFill:'栅格填充',...objectEditLabels,deleteObjects:'删除物体',deleteElements:'删除网格元素',addPrimitive:'添加网格',extrude:'挤出面区域',inset:'内插面',bevel:'边倒角',loop:'环切并滑移',solidify:'实体化',mirror:'镜像',array:'线性阵列',difference:'布尔差集',union:'布尔并集',intersection:'布尔交集',retopology:'重拓扑',loft:'曲线放样',voxel:'体素重构副本',subdivide:'细分曲面',weightedNormals:'面积加权法线',setNormals:'设置面角法线',dynamic:'动态拓扑雕刻',weld:'按距离合并'};
 
 export function createMeshOperationDialog({request,preview,focus}){
@@ -48,7 +49,7 @@ export function createMeshOperationDialog({request,preview,focus}){
     field(name,text,input);enhanceSelectMenu(input);return input;
   }
   function controls(op){
-    source=op;fields={};content.querySelector('.node-chain')?.remove();
+    fields.graph?.dispose();source=op;fields={};
     content.querySelectorAll('label:not([data-history]),[data-loft],[data-uv-warning],.modifier-display-options').forEach(el=>el.remove());
     const creation=op?.type==='addPrimitive';
     form.elements.preview.hidden=form.querySelector('[type=submit]').hidden=!op;
@@ -124,13 +125,13 @@ export function createMeshOperationDialog({request,preview,focus}){
     }
     if(type==='geometryNodes'){
       const choices=objects.filter(o=>o.id!==op.node).map(o=>[o.id,o.label]);
-      const target=select('surface','散布表面',choices,op.cutter??choices[0]?.[0]);
-      const show=rows=>target.closest('label').hidden=!rows.some(n=>n.type==='scatter');
+      const target=select('surface','散布表面 / 切割体',choices,op.cutter??choices[0]?.[0]);
+      const show=graph=>target.closest('label').hidden=!externalTarget(graph);
       const shared=document.createElement('input');shared.type='checkbox';
       shared.checked=op.shared??(index==null);
       shared.title='共享网格，单独编辑时分离。关闭后生成一个可编辑网格。';
       field('shared','共享网格实例',shared);
-      fields.chain=nodeChain(content,geometryFields,op.graph??[{type:'line',count:3,x:100,y:0,z:0}],show);
+      fields.graph=geometryEditor(content,op.graph,show);
     }
     if(type==='curveDeform'){
       select('path','路径',[['arc','圆弧'],['curve','样条曲线']],op.control?'curve':'arc');
@@ -270,10 +271,10 @@ export function createMeshOperationDialog({request,preview,focus}){
     if(fields.material)op.uniqueMaterial=fields.material.value==='unique';
     if(fields.profile)Object.assign(op,{profile:fields.profile.valueAsNumber,clampOverlap:fields.clampOverlap.checked});
     if(fields.segments)op.segments=fields.segments.valueAsNumber;
-    if(fields.chain){
-      op.graph=fields.chain();op.shared=fields.shared.checked;
-      if(op.graph.some(n=>n.type==='scatter')){
-        if(!fields.surface.value)throw Error('请先选择散布表面');
+    if(fields.graph){
+      op.graph=fields.graph.read();op.shared=fields.shared.checked;
+      if(externalTarget(op.graph)){
+        if(!fields.surface.value)throw Error('请选择散布表面或切割体');
         op.cutter=Number(fields.surface.value);
       }else delete op.cutter;
     }
@@ -288,11 +289,42 @@ export function createMeshOperationDialog({request,preview,focus}){
     }
     return {operation:op,index,move:Number(fields.move?.value??0),beforeModifiers:fields.scope?.value==='source',recoverSelection:fields.recover?.checked===true,useCurrentMesh:fields.reset?.checked===true};
   }
+  // Coalesce graph changes while the worker runs. Ignore obsolete responses
+  // without locking the canvas or losing the focus of a numeric input.
+  let graphBusy=false,graphQueued=false;
+  async function graphPreview(){
+    if(!fields.graph||!dialog.open||pending||!form.checkValidity())return;
+    if(graphBusy){graphQueued=true;return;}
+    const token=version;
+    graphBusy=true;
+    try{
+      const body=payload();
+      status.textContent='正在计算预览…';
+      const result=await request(origin,{...body,preview:true,geometryViewer:fields.graph.viewer()});
+      if(token!==version||!dialog.open)return;
+      clear?.();clear=null;
+      clear=preview(body.operation,result.parts);fields.graph.inspect(result.geometryDebug);
+      status.textContent=(fields.graph.viewer()?'中间预览　':'组输出　')+result.faceCount+' 个面'+
+        (result.paintLayers?.length?'　核对 '+result.paintLayers.length+' 层涂装':'');
+    }catch(e){
+      if(token===version&&dialog.open){
+        clear?.();clear=null;fields.graph.inspect(null);
+        status.textContent='预览失败　'+e.message;
+      }
+    }finally{
+      graphBusy=false;
+      if(graphQueued){graphQueued=false;void graphPreview();}
+    }
+  }
   async function apply(isPreview){
+    if(isPreview&&fields.graph){clearTimeout(countTimer);return graphPreview();}
     if(!source||pending||(!isPreview&&submit.disabled)||!form.reportValidity())return;
     resetPreview();const token=version;
     try{
-      const body=payload();pending=isPreview?'preview':'save';
+      const body=payload();
+      if(fields.graph)graphQueued=false;
+      pending=isPreview?'preview':'save';
+      if(fields.graph)content.inert=true;
       for(const el of form.elements)el.disabled=true;
       if(isPreview)form.elements.cancel.disabled=false;
       status.textContent=isPreview?'正在计算预览…':'正在保存…';
@@ -320,7 +352,7 @@ export function createMeshOperationDialog({request,preview,focus}){
       }
     }
     finally{if(token===version){
-      pending=false;for(const el of form.elements)el.disabled=false;
+      pending=false;content.inert=false;for(const el of form.elements)el.disabled=false;
       submit.disabled=failedPreview;
     }}
   }
@@ -341,9 +373,14 @@ export function createMeshOperationDialog({request,preview,focus}){
   function scheduleCount(event){
     // Only the calibrated distance is local. A topology or stack change
     // invalidates the preview, and Apply always goes through the worker.
-    if(clear?.update&&event.target===fields.mm){
+    if(clear?.update&&event?.target===fields.mm&&fields.mm){
       if(!form.checkValidity())return;
       if(clear.update(payload().operation))return;
+    }
+    if(fields.graph){
+      if(pending==='save')return;
+      clearTimeout(countTimer);version++;graphQueued=false;
+      countTimer=setTimeout(graphPreview,190);return;
     }
     resetPreview();
     if(source?.type!=='weld'||!form.checkValidity())return;
@@ -356,15 +393,15 @@ export function createMeshOperationDialog({request,preview,focus}){
   dialog.onclose=()=>{
     // close is queued. F9 may already have reopened the dialog and requested history.
     if(dialog.open)return;
-    resetPreview();pending=false;for(const el of form.elements)el.disabled=false;focus();
+    fields.graph?.dispose();graphQueued=false;resetPreview();pending=false;content.inert=false;for(const el of form.elements)el.disabled=false;focus();
   };
   return {
     async open(op,context,items,preferred){
       if(dialog.open)return;
-      origin=context;objects=items;index=undefined;resetPreview();pending=false;content.replaceChildren();
+      origin=context;objects=items;index=undefined;resetPreview();pending=false;content.inert=false;content.replaceChildren();
       for(const el of form.elements)el.disabled=false;
       const title=meshLabels[op?.type]??'建模操作栈';form.querySelector('h2').textContent=title;dialog.setAttribute('aria-label',title);
-      controls(op);dialog.showModal();if(op?.type==='weld')scheduleCount();
+      controls(op);dialog.showModal();if(op?.type==='weld'||fields.graph)scheduleCount();
       if(!op){
         const token=version;
         try{
@@ -378,12 +415,12 @@ export function createMeshOperationDialog({request,preview,focus}){
             controls(fixed?null:step);
             form.elements.preview.disabled=form.querySelector('[type="submit"]').disabled=fixed;
             if(fixed&&!added)status.textContent=meshLabels[step.type]+' · 可通过工程历史撤销';
-            if(step.type==='weld')scheduleCount();
+            if(step.type==='weld'||fields.graph)scheduleCount();
             if(added)status.textContent=modelTemplates[step.shape]+'  游标位置 ('+step.position.join(', ')+')';
           };selector.onchange=choose;choose();
         }catch(e){if(dialog.open)status.textContent=e.message;}
       }
     },
-    isOpen:()=>dialog.open,dispose(){resetPreview();dialog.remove();}
+    isOpen:()=>dialog.open,dispose(){fields.graph?.dispose();resetPreview();dialog.remove();}
   };
 }
