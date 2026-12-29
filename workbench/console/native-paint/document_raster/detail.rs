@@ -96,15 +96,32 @@ fn region_plan<'a>(
 /// Nonlocal layers still get the entire grid, but only the contributing rows
 /// are converted to working bytes, even in that fallback.
 pub(crate) fn sample_document(input: &DocumentInput, region: [usize; 4]) -> Result<(Vec<[u8; 4]>, &str)> {
+    render_probe(input, region, |frame| {
+        let filter = crate::bicubic_resize::SampleFilter::new(frame, region)
+            .ok_or("请选择图像范围内的取样点")?;
+        Ok((filter.bounds(), filter))
+    }, |pixels, side, frame, space, filter| {
+        Ok(crate::framed_document::sample_frame(pixels, side, frame, space, filter))
+    })
+}
+
+pub(super) fn render_probe<F, T>(
+    input: &DocumentInput, [x, y, width, height]: [usize; 4],
+    footprint: impl FnOnce(&PreviewFrame) -> Result<([usize; 4], F)>,
+    finish: impl FnOnce(&[Pixel], usize, &PreviewFrame, &str, F) -> Result<T>,
+) -> Result<(T, &str)> {
     let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let authored = embedded::layers(raw)?;
     let document = Document::deserialize(raw)?;
     let layers = prepare_layers(authored, document.color_space)?;
     let mut plan = document.plan(OutputFrame::Canvas, authored, &layers)?;
-    let filter = crate::bicubic_resize::SampleFilter::new(&plan.frame, region)
-        .ok_or("请选择图像范围内的取样点")?;
-    let [x, y, w, h] = filter.bounds();
+    if !(1..=101).contains(&width) || !(1..=101).contains(&height)
+        || x.saturating_add(width) > plan.frame.target[0] || y.saturating_add(height) > plan.frame.target[1]
+    {
+        return Err("请选择图像范围内的取样点".into());
+    }
+    let ([x, y, w, h], filter) = footprint(&plan.frame)?;
     let [side, resolution, ox, bottom] = plan.grid;
     let left = plan.frame.origin[0] + x;
     let top = plan.frame.origin[1] + y;
@@ -112,10 +129,10 @@ pub(crate) fn sample_document(input: &DocumentInput, region: [usize; 4]) -> Resu
     let drawn = crate::document_stack::drawn_layers(&layers).map(|i| (i, &authored[i]));
     plan.frame = crop([left, top], [w, h]);
     let plan = region_plan(region, drawn, &layers, resolution / EDITING_SIDE).unwrap_or(plan);
-    let pixel = render_stack(&mut renderer, &document, authored, &layers, plan, |pixels, side, frame, space| {
-        Ok(crate::framed_document::sample_frame(pixels, side, frame, space, filter))
+    let result = render_stack(&mut renderer, &document, authored, &layers, plan, |pixels, side, frame, space| {
+        finish(pixels, side, frame, space, filter)
     })?;
-    Ok((pixel, document.color_space))
+    Ok((result, document.color_space))
 }
 
 #[cfg(test)]

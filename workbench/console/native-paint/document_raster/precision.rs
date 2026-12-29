@@ -4,6 +4,8 @@ use super::*;
 pub(crate) mod leaf;
 pub(super) mod sources;
 mod tiles;
+mod reconstruction;
+use reconstruction::LinearRegion;
 use crate::document_png::{document_png_info, working_png_tags};
 use crate::document_exr::ExrOutput;
 use crate::document_proof::{ProfileOutput, Proof};
@@ -349,15 +351,10 @@ fn write_output(
                 raw,
                 OutputFrame::Canvas,
                 |px, side, frame, _| {
-                    encode_region(
-                        px,
-                        side,
-                        frame,
-                        [ox, oy, w, h],
-                        &encoder,
-                        bpp,
-                        &mut *write_rows,
-                    )?;
+                    let sample = LinearRegion::new(frame, [ox, oy, w, h]);
+                    let [x, y, _, _] = sample.bounds();
+                    let origin = [frame.origin[0] + x, frame.origin[1] + y];
+                    sample.encode(px, side, origin, &encoder, bpp, &mut *write_rows)?;
                     Ok(())
                 },
             )?;
@@ -416,52 +413,6 @@ fn write_output(
     Ok(true)
 }
 
-// The eyedropper and PNG export must use the same reconstruction filter for
-// fractional frames. Only encode the requested rows and columns.
-fn encode_region(
-    px: &[Pixel],
-    side: usize,
-    frame: &PreviewFrame,
-    [x, y, width, height]: [usize; 4],
-    encoder: &Encoder,
-    bpp: usize,
-    mut write_row: impl FnMut(&[u8]) -> std::io::Result<()>,
-) -> Result<()> {
-    let mut row = vec![0; width * bpp];
-    let [w, h] = frame.target;
-    let [l, t] = frame.origin;
-    let [a, b, c, d] = frame.region;
-    for j in y..y + height {
-        let sy = ((j as f32 + 0.5) * (d - b) / h as f32 + b - 0.5)
-            .clamp(0., (frame.shape[1] - 1) as f32);
-        let i0 = side - 1 - t - sy as usize;
-        let i1 = if sy as usize + 1 < frame.shape[1] {
-            i0 - 1
-        } else {
-            i0
-        };
-        for (i, out) in row.chunks_exact_mut(bpp).enumerate() {
-            let i = i + x;
-            let sx = ((i as f32 + 0.5) * (c - a) / w as f32 + a - 0.5)
-                .clamp(0., (frame.shape[0] - 1) as f32);
-            let x0 = sx as usize;
-            let x1 = (x0 + 1).min(frame.shape[0] - 1);
-            let sample = |r: usize, k: usize| {
-                px[r * side + l + x0][k] * (1. - sx.fract()) + px[r * side + l + x1][k] * sx.fract()
-            };
-            encoder.store(
-                std::array::from_fn(|k| {
-                    sample(i0, k) * (1. - sy.fract()) + sample(i1, k) * sy.fract()
-                }),
-                out,
-            );
-        }
-        write_row(&row)?;
-    }
-
-    Ok(())
-}
-
 // Explicit samples only. Zoom previews must never trigger a full composition.
 pub(crate) fn sample(input: &DocumentInput, region: [usize; 4], mut out: impl Write) -> Result<()> {
     // Resized editing boards use the framed PNG's byte bicubic filter.
@@ -474,20 +425,12 @@ pub(crate) fn sample(input: &DocumentInput, region: [usize; 4], mut out: impl Wr
             return Ok(out.write_all(pixels.as_flattened())?);
         }
     }
-    render_document(
-        &input.image_document_id,
-        &input.embedded_documents,
-        &input.assets,
-        OutputFrame::Canvas,
-        |pixels, side, frame, space| {
-            let [x, y, w, h] = region;
-            if !(1..=101).contains(&w)
-                || !(1..=101).contains(&h)
-                || x.saturating_add(w) > frame.target[0]
-                || y.saturating_add(h) > frame.target[1]
-            {
-                return Err("原生取样范围无效".into());
-            }
+    detail::render_probe(input, region,
+        |frame| {
+            let sample = LinearRegion::new(frame, region);
+            Ok((sample.bounds(), sample))
+        },
+        |pixels, side, frame, space, sample| {
             let encoder = Encoder {
                 linear_exr: false,
                 transfer: WorkingTransfer::new(space),
@@ -495,9 +438,8 @@ pub(crate) fn sample(input: &DocumentInput, region: [usize; 4], mut out: impl Wr
                 wide: false,
             };
             out.write_all(b"N")?;
-            encode_region(pixels, side, frame, region, &encoder, 4, |row| {
-                out.write_all(row)
-            })
+            sample.encode(pixels, side, frame.origin, &encoder, 4, |row| out.write_all(row))
         },
-    )
+    )?;
+    Ok(())
 }
