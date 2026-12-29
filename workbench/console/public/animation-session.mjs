@@ -54,7 +54,7 @@ export function createSession(project,getView,error,previewPending){
   let joints=new Set(),snap=studio.frameSnap;
   let inactiveCache,filter='',soundIndex=0;
   const audio=soundtrack(()=>id);
-  const listeners=new Set(),cancelHandlers=new Set(),doc=()=>project.document;
+  const listeners=new Set(),cancelHandlers=new Set(),sheetHandlers=new Set(),doc=()=>project.document;
   const track=()=>clip.tracks.find(t=>same(t,current));
   const key=()=>track()?.keys.find(k=>k.frame===frame);
   const tell=(reason='all')=>{if(!disposed)for(const fn of listeners)fn(reason);};
@@ -245,13 +245,17 @@ export function createSession(project,getView,error,previewPending){
       id=d.id;revision=d.revision;seek(frame,'all');
     }else if(previousView!==getView()&&!exporting){preview();tell();}
   }
-  async function write(next,at=frame){
+  async function write(next,at=frame,selectionAfter){
     if(writing||exporting)return;
+    const before=selection;
     stop();writing=true;
     if(next.preview&&(next.preview[0]<next.start||next.preview[1]>next.end))next={...next,preview:undefined};
     try{
       const result=await project.commands([animationCommand(doc()?.paint.animation,next)],project.origin());
-      if(!disposed&&result?.id===id){sync();seek(at,'all');return true;}
+      if(!disposed&&result?.id===id){
+        if(selectionAfter&&selection===before)selection=selectionAfter;
+        sync();seek(at,'all');return true;
+      }
     }catch(e){error(e);seek(frame,'all');}finally{writing=false;}
   }
   function protect(t=track()){
@@ -445,8 +449,10 @@ export function createSession(project,getView,error,previewPending){
   function batchEdit(opts){
     try{
       if(!selection.size&&!opts.clipboard)return;
+      if(writing||exporting)return;
+      if(opts.duplicate)opts={...opts,clipboard:splitKeys(clip,selection,true).picked};
       const {next,selected}=arrangeKeys(clip,selection,opts);
-      selection=selected;write(next,opts.at??frame);
+      return write(next,opts.at??frame,selected);
     }catch(e){error(e);}
   }
   function marker(remove=false){
@@ -470,6 +476,9 @@ export function createSession(project,getView,error,previewPending){
     // Follow the pointer between editors, retaining keyboard-only navigation
     // when the pointer is outside them. Fields and menus already own their keys.
     const area=document.querySelector('.editor-area:hover')??target.closest?.('.editor-area');
+    for(const handle of sheetHandlers)if(handle(e,area)){
+      e.preventDefault();e.stopImmediatePropagation();return;
+    }
     const local=area?.matches('[data-editor="timeline"],[data-editor="motion"]');
     if(!local&&(!document.querySelector('[data-workspace="animation"]')||area&&area.dataset.editor!=='viewport'))return;
     if((!area||e.key===' ')&&target.closest?.('button,summary,[role=button]'))return;
@@ -488,7 +497,6 @@ export function createSession(project,getView,error,previewPending){
     else if(k==='escape'&&posePreview)shortcut=()=>api.previewPose(null);
     else if(k==='escape')shortcut=()=>{selection.clear();tool='';preview();tell('escape');};
     else if(local&&k==='m')shortcut=()=>marker();
-    else if(local&&k==='d'&&e.shiftKey)shortcut=()=>{api.copy();api.paste(1);};
     else if(!local&&!bindingEdit&&current.kind==='bone'&&['g','r'].includes(k))shortcut=()=>transform(k==='g'?'translate':'rotate');
     else if(!local&&current.kind==='ik'&&k==='g')shortcut=()=>transform('translate');
     else if(!local&&current.kind==='object'&&['g','r','s'].includes(k))shortcut=()=>transform(({g:'translate',r:'rotate',s:'scale'})[k]);
@@ -600,6 +608,7 @@ export function createSession(project,getView,error,previewPending){
     },
     cancel(){cancelled=true;controller?.abort();},
     onCancelGesture(fn){cancelHandlers.add(fn);return ()=>cancelHandlers.delete(fn);},
+    onSheetKey(fn){sheetHandlers.add(fn);return ()=>sheetHandlers.delete(fn);},
     attach(fn){listeners.add(fn);return ()=>{listeners.delete(fn);if(!listeners.size){
       disposed=true;stop();live?.close();audio.dispose();unsubscribe();api.cancel();window.removeEventListener('keydown',keys,true);
       previousView?.animationTools?.(null);previousView?.setAnimationPaint(null);previousView?.animationFrame(null);

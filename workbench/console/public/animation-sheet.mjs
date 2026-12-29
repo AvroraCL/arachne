@@ -138,13 +138,20 @@ export function mountSheet(ctx,s,groups){
   filter.oninput=()=>{s.filterTracks(filter.value.trim().toLowerCase());draw('filter');};list.onscroll=()=>draw();
   function status(){
     const {start,end,fps}=s.clip;
-    const time=s.missing||((s.frame-start)/fps).toFixed(2)+' s  /  '+((end-start+1)/fps).toFixed(2)+' s';
+    const delta=drag?.n!=null?drag.next-drag.n:0;
+    const moving=drag?.shift||delta!==0;
+    const time=moving?(drag.duplicate?'复制':'移动')+'  '+s.selection.size+' 项    '+(delta>0?'+':'')+
+      (drag.typed||delta)+' 帧':s.missing||((s.frame-start)/fps).toFixed(2)+' s  /  '+((end-start+1)/fps).toFixed(2)+' s';
     if(clock.textContent!==time)clock.textContent=time;
     clock.classList.toggle('missing',!!s.missing);
-    const hint=valueMode?'拖动关键帧调整帧号和数值':graph?'选中区间起点，设为贝塞尔后拖动手柄':'';
-    if(help.dataset.hint!==hint){
-      help.dataset.hint=hint;help.replaceChildren();
-      for(const [key,meaning] of [['空格','播放'],['I','插帧']]){
+    const hint=moving||s.playing?'':valueMode?'拖动关键帧调整帧号和数值':graph?'选中区间起点，设为贝塞尔后拖动手柄':'';
+    const mode=drag?.typed==='-'?'partial':drag?.shift?'shift':moving?'move':s.playing?'play':s.selection.size?'selected':'idle';
+    footer.classList.toggle('motion-shifting',!!drag?.shift);
+    if(help.dataset.hint!==mode+hint){
+      help.dataset.hint=mode+hint;help.replaceChildren();
+      const pairs=mode==='partial'?[['0–9','输入帧数'],['Esc','取消']]:drag?.shift?[['Enter','确认'],['Esc','取消']]:moving?[['Esc','取消']]:
+        s.playing?[['空格','暂停'],['Esc','回到起点']]:s.selection.size?[['G','移动'],['Shift+D','复制']]:[['空格','播放'],['I','插帧']];
+      for(const [key,meaning] of pairs){
         const pair=el('span','');pair.append(el('kbd','',key),meaning);help.append(pair);
       }
       if(hint)help.append(el('span','motion-curve-tip',hint));
@@ -159,6 +166,11 @@ export function mountSheet(ctx,s,groups){
     g.beginPath();g.moveTo(x1,y1);g.lineTo(x2,y2);g.lineWidth=width;g.strokeStyle=color;g.stroke();
   }
   function text(value,x,y,color='#c6c7cb'){g.fillStyle=color;g.fillText(value,x,y);}
+  function keyDiamond(px,py,marked){
+    if(!marked||!drag?.shift||drag.next===drag.n)return diamond(px,py,marked);
+    g.globalAlpha=drag.duplicate?1:.32;diamond(px,py,false);g.globalAlpha=1;
+    diamond(px+(drag.next-drag.n)*span,py,true);
+  }
   function diamond(px,py,active,ctx=g){
     ctx.save();ctx.translate(px,py);ctx.rotate(Math.PI/4);
     ctx.fillStyle='#191919';ctx.fillRect(-5,-5,10,10);
@@ -193,7 +205,7 @@ export function mountSheet(ctx,s,groups){
         }
       }
       if(!visible(a.frame))continue;
-      diamond(x0,low,selected(t,a.frame));points.push({t,key:a,px:x0,py:low,n:a.frame});
+      keyDiamond(x0,low,selected(t,a.frame));points.push({t,key:a,px:x0,py:low,n:a.frame});
     }
     g.restore();
   }
@@ -238,8 +250,8 @@ export function mountSheet(ctx,s,groups){
           handles.push({px:hx,py:hy,side,baseX:px,baseY:py,scalar,width});
         }
       }
-      const moving=drag?.n===k.frame;
-      diamond(moving?x(drag.next):px,moving&&drag.value!=null?y(drag.value):py,
+      const moving=drag?.n===k.frame&&!drag.shift;
+      keyDiamond(moving?x(drag.next):px,moving&&drag.value!=null?y(drag.value):py,
         selected(t,k.frame)||s.selection.has(keyId(t,k.frame,component)));
     }
   }
@@ -317,7 +329,8 @@ export function mountSheet(ctx,s,groups){
   }
   function cancelDrag(){
     const old=drag;drag=null;canvas.style.cursor='crosshair';
-    if(old&&canvas.hasPointerCapture(old.pointer))canvas.releasePointerCapture(old.pointer);
+    old?.shift?.abort();
+    if(old?.pointer!=null&&canvas.hasPointerCapture(old.pointer))canvas.releasePointerCapture(old.pointer);
   }
   function abortDrag(){
     if(waves.active){waves.cancel(true);return true;}
@@ -333,6 +346,54 @@ export function mountSheet(ctx,s,groups){
     return true;
   }
   const unregisterCancel=s.onCancelGesture(abortDrag);
+  const unregisterKeys=s.onSheetKey(timeKeys);
+  // Shift+D owns a temporary offset, never the copy/paste buffer. Bind
+  // pointer events only until confirmation, cancellation or view teardown.
+  let pointerX;
+  function finishShift(){
+    if(drag.typed==='-')return;
+    const offset=drag.next-drag.n,duplicate=drag.duplicate;
+    const commit=offset&&!changedTarget();
+    cancelDrag();draw();
+    if(commit)s.batchEdit({offset,duplicate});
+  }
+  function timeKeys(e,area){
+    if(drag&&!drag.shift&&['Delete','Backspace'].includes(e.key))return true;
+    if(!drag?.shift){
+      const key=e.key.toLowerCase(),duplicate=key==='d'&&e.shiftKey;
+      if(e.ctrlKey||e.metaKey||e.altKey||(!duplicate&&(key!=='g'||e.shiftKey))||!area?.contains(canvas))return false;
+      if(e.repeat||drag||waves.active||!s.selection.size||!span)return true;
+      s.stop();canvas.focus({preventScroll:true});hover=null;
+      const shift=new AbortController(),opts={signal:shift.signal,capture:true};
+      const n=JSON.parse(s.selection.values().next().value)[2];
+      drag={n,next:n,duplicate,shift,typed:'',origin:dragOrigin(),x:pointerX};
+      canvas.style.cursor='ew-resize';
+      window.addEventListener('pointermove',event=>{
+        if(!drag?.shift||drag.typed)return;
+        drag.x??=event.clientX;
+        const frame=n+Math.round((event.clientX-drag.x)/span);
+        const next=snapFrame(frame,s.clip,event.altKey?'off':s.snap,s.frame,9/span);
+        if(next!==drag.next){drag.next=next;draw();}
+      },opts);
+      window.addEventListener('pointerdown',event=>{
+        const inside=event.target===canvas;
+        if(inside){event.preventDefault();event.stopImmediatePropagation();}
+        if(inside&&event.button===0)finishShift();
+        else{cancelMenu=inside&&event.button===2;abortDrag();}
+      },opts);
+      draw();return true;
+    }
+    if(e.key==='Enter'||e.key===' '){finishShift();return true;}
+    if(e.ctrlKey||e.metaKey||e.altKey)return true;
+    const typed=drag.typed;
+    if(/^\d$/.test(e.key)&&typed.replace('-','').length<6)drag.typed+=e.key;
+    else if(e.key==='-')drag.typed=typed.startsWith('-')?typed.slice(1):'-'+typed;
+    else if(e.key==='Backspace')drag.typed=typed.slice(0,-1);
+    else if(e.key==='ArrowLeft'||e.key==='ArrowRight')
+      drag.typed=String(drag.next-drag.n+(e.key==='ArrowLeft'?-1:1));
+    else return true;
+    drag.next=drag.n+(Number(drag.typed)||0);draw();return true;
+  }
   window.addEventListener('blur',abortDrag);
   // A second mouse button during pointer capture emits mousedown but no
   // second pointerdown. Cancel before either button is released.
@@ -365,7 +426,7 @@ export function mountSheet(ctx,s,groups){
     left=graph?Math.min(76,w*.25):0;
     span=(w-left)/(range.end-range.start);
     waves.draw({graph,w,span,range,reason});syncList(reason==='all');handles=[];points=[];
-    const here=drag?.n!=null?drag.next:s.frame;
+    const here=drag?.n!=null&&!drag.shift?drag.next:s.frame;
     rect(0,0,w,h,'#212122');
     g.save();g.beginPath();g.rect(0,top,w,h-top);g.clip();
     if(!graph)rows((t,y,i)=>{
@@ -405,10 +466,10 @@ export function mountSheet(ctx,s,groups){
         if(!visible(k.frame))continue;
         const px=x(k.frame);points.push({px,py,n:k.frame,key:k,t,axis:t.axis});
         const marked=selected(t,k.frame);
-        if(marked&&drag?.n!=null&&drag.next!==drag.n){
+        if(marked&&drag?.n!=null&&!drag.shift&&drag.next!==drag.n){
           g.globalAlpha=.32;diamond(px,py,false);g.globalAlpha=1;
           diamond(x(k.frame+drag.next-drag.n),py,true);
-        }else diamond(px,py,marked);
+        }else keyDiamond(px,py,marked);
       }
     });
     if(hover!=null&&!drag&&!s.playing&&visible(hover)&&hover!==s.frame){
@@ -449,6 +510,14 @@ export function mountSheet(ctx,s,groups){
   canvas.onkeydown=e=>{if(e.key==='Home'){e.preventDefault();fit();}};
   plot.onauxclick=e=>{if(e.button===1)e.preventDefault();};
   const hit=(p,px,py)=>Math.hypot(px-p.px,py-p.py)<=8;
+  function nearest(items,px,py){
+    let best,distance=64;
+    for(const p of items){
+      const d=(p.px-px)**2+(p.py-py)**2;
+      if(d<=distance){best=p;distance=d;}
+    }
+    return best;
+  }
   plot.addEventListener('pointerdown',e=>{
     cancelMenu=false;
     if(e.button!==1||!range||drag||waves.active||s.exporting)return;
@@ -512,10 +581,10 @@ export function mountSheet(ctx,s,groups){
         same(o.action,target)&&(o.lane||0)===target.lane&&px>=x(o.start)&&px<x(o.start+o.length*o.repeat));
       if(strip){drag={pointer,strip,start:strip.start,px};canvas.style.cursor='grabbing';return;}
     }
-    const handle=handles.find(p=>hit(p,px,py));
+    const handle=nearest(handles,px,py);
     if(handle){if(!s.track()?.locked)drag={pointer,...handle,origin:dragOrigin()};return;}
     const before={clip:s.clip,frame:s.frame,target:s.current,selection:s.selection};
-    const pt=py>=top&&points.find(p=>hit(p,px,py));
+    const pt=py>=top&&nearest(points,px,py);
     if(pt){
       if(pt.t.locked){s.seek(pt.n);return;}
       const id=keyId(pt.t,pt.n,pt.axis);
@@ -547,8 +616,9 @@ export function mountSheet(ctx,s,groups){
       if(drag?.path)drag.path[0][1]=s.frame;
     }
   };
-  canvas.onpointerleave=()=>{hover=null;if(!s.playing)draw();};
+  canvas.onpointerleave=()=>{pointerX=undefined;hover=null;if(!s.playing)draw();};
   canvas.onpointermove=e=>{
+    pointerX=e.clientX;
     if(!range||drag&&drag.pointer!==e.pointerId)return;
     if(!drag){
       const n=inverse(e.offsetX);
@@ -643,7 +713,7 @@ export function mountSheet(ctx,s,groups){
   canvas.onpointercancel=canvas.onlostpointercapture=e=>{if(drag?.pointer===e.pointerId)abortDrag();};
   const observer=new ResizeObserver(()=>draw('all'));observer.observe(canvas);
   return {component(i){component=i;draw();},mode(v){graph=v!=='sheet';valueMode=v==='graph';draw();},sync:draw,dispose(){
-    unregisterCancel();window.removeEventListener('blur',abortDrag);
+    unregisterKeys();unregisterCancel();window.removeEventListener('blur',abortDrag);
     cancelDrag();waves.dispose();observer.disconnect();
   }};
 }

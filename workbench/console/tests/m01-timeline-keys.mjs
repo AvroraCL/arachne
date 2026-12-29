@@ -5,12 +5,13 @@ import {withUVBrowser} from './m01-uv-browser.mjs';
 await withUVBrowser(async({base,project,page,until})=>{
   const url=base+'/api/projects/'+project;
   const read=async()=>await (await fetch(url)).json();
-  const keys=[1,12,39].map(frame=>({frame,values:[frame/100,0,0,0,0,0,1,1,1],interpolation:'linear'}));
+  const keys=[1,12,14,39].map(frame=>({frame,values:[frame/100,0,0,0,0,0,1,1,1],interpolation:'linear'}));
   const clip={start:1,end:120,fps:24,tracks:[{kind:'object',target:'*',keys}]};
   const res=await fetch(url+'/paint/commands',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
     body:JSON.stringify({revision:(await read()).revision,operations:[{op:'animation',clip}]})});
   if(!res.ok)throw Error(await res.text());
   const initial=await read();
+  await page.setViewportSize({width:768,height:920});
   await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
   await page.locator('[data-area-mode=animation]:enabled').click({timeout:45000});
   const sheet=page.locator('canvas.motion-sheet:visible').first();
@@ -31,7 +32,7 @@ await withUVBrowser(async({base,project,page,until})=>{
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   assert.deepEqual(writes,[],'Delete after deselection must not write');
   assert.equal((await read()).revision,initial.revision);
-  assert.deepEqual(seen,[12,39,12,120,1,2,1]);
+  assert.deepEqual(seen,[12,14,12,120,1,2,1]);
   await press('ArrowDown',12);
   await press('Space');
   await until(async()=>await frame()>12,'播放');
@@ -49,6 +50,8 @@ await withUVBrowser(async({base,project,page,until})=>{
   const toggle=page.locator('[data-flow="timeline.range"]').first();
   const fps=page.locator('[data-flow="timeline.fps"]').first();
   const output=page.locator('.motion-output:visible').first();
+  await page.setViewportSize({width:640,height:920});
+  await page.locator('[data-editor="timeline"] .area-header-page:visible').first().waitFor({timeout:5000});
   await page.setViewportSize({width:768,height:920});
   await toggle.waitFor({state:'visible'});
   await until(()=>output.evaluate(el=>{
@@ -66,14 +69,33 @@ await withUVBrowser(async({base,project,page,until})=>{
   assert.ok(await fps.isVisible());
   assert.equal((await read()).revision,initial.revision);
   console.log('PASS M-01 timeline navigation, cancel playback, pause, deselect, safe deletion and text focus');
+  await page.setViewportSize({width:768,height:920});
+  await toggle.waitFor({state:'visible'});
   const box=await sheet.boundingBox(),y=box.y+42;
   const x=n=>box.x+((n-1)/119+.06)/1.12*box.width;
   const frames=async()=>((await read()).paint.animation?.tracks||[]).flatMap(t=>t.keys.map(k=>k.frame));
   await sheet.hover();await sheet.focus();
   await press('a');
-  await page.mouse.click(x(12),y);
+  await page.mouse.click(x(14),y);
+  assert.equal(await frame(),14);
   await press('Delete');
   await until(async()=>writes.length&&(await read()).revision>initial.revision,'删除单一关键帧');
-  assert.deepEqual(await frames(),[1,39]);
+  assert.deepEqual(await frames(),[1,12,39]);
   console.log('PASS single click isolates the hit key before deletion');
+  const clock=page.locator('.motion-clock:visible').first();
+  await until(async()=>await page.locator('.motion-track small:visible').first().textContent()==='3','显示三个关键帧');
+  await press('a');await press('Shift+d');await press('5');
+  assert.match(await clock.textContent(),/复制.*\+5 帧/);
+  await press('Escape');
+  assert.equal(writes.length,1);
+  await press('Shift+d');await press('1');await press('0');await press('Enter');
+  await until(async()=>await page.locator('.motion-track small:visible').first().textContent()==='6','确认复制');
+  assert.deepEqual(await frames(),[1,11,12,22,39,49]);
+  await press('g');await press('-');await press('Enter');
+  assert.match(await clock.textContent(),/移动.*- 帧/);
+  assert.equal(writes.length,2);
+  await press('3');await press('Enter');
+  await until(async()=>writes.length===3&&(await frames()).includes(46),'移动副本');
+  assert.deepEqual(await frames(),[1,8,12,19,39,46]);
+  console.log('PASS M-01 duplicate preview, cancel and signed time shift');
 });

@@ -89,6 +89,8 @@
 @container(max-width:615px){
   .motion-help{display:none}
   .motion-zoom{margin-left:auto}
+  .motion-shifting .motion-zoom{display:none}
+  .motion-shifting .motion-help{display:flex}
 }
 @container(max-width:560px){
   #workspace .motion-bar button.motion-range-toggle:not([hidden]){gap:2px;padding-inline:3px}

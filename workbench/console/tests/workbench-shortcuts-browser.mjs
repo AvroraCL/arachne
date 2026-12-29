@@ -125,6 +125,14 @@ try{
   assert.deepEqual(await selectBox(0.7,2),[1]);
   assert.deepEqual(await selectBox(8,9.3,'Shift'),[1,9]);
   assert.deepEqual(await selectBox(0.7,2,process.platform==='darwin'?'Meta':'Control'),[9]);
+  await page.keyboard.press('Shift+d');
+  await page.keyboard.press('3');
+  assert.match(await page.locator('.motion-clock').textContent(),/复制.*\+3 帧/);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await page.evaluate(()=>[...session.selection].map(id=>JSON.parse(id)[2])),[9]);
+  await page.keyboard.press('g');
+  await page.keyboard.press('Delete');
+  await page.mouse.click(box.x+160,box.y+60,{button:'right'});
   assert.deepEqual(await page.evaluate(()=>commands.splice(0)),[]);
   // Cancelling a drag must restore the old cursor and selection, even if
   // clicking a different diamond initially moved the cursor to its frame.
