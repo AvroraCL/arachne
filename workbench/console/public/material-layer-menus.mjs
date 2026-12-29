@@ -8,7 +8,7 @@ import {maskEffectLabels,maskEffectName,maskEffectLimit,newMaskEffect} from './p
 import {createContextActions} from './area-chrome.mjs';
 import {layerParent,paintAnchorSources,hasMaterialMask as hasLayerMask} from './paint-layer-tree.mjs';
 import {markingLayer} from './marking-layer.mjs';
-import {effectIdAt,effectProp,colorFilterKinds,maskGeneratorKinds,colorEffectIcon,maskEffectIcon,layerEffectKinds,createStackEffect} from './material-stack-effects.mjs';
+import {effectIdAt,saveEffectEdit,effectProp,colorFilterKinds,maskGeneratorKinds,colorEffectIcon,maskEffectIcon,layerEffectKinds,createStackEffect} from './material-stack-effects.mjs';
 
 const $=id=>document.getElementById(id);
 
@@ -207,11 +207,10 @@ export function setupMaterialLayerMenus(ctx,{
         const prop=effectProp(session.paintTarget),effects=active[prop]||[];
         const idx=effects.findIndex((effect,i)=>effectIdAt(effect,i)===selectedEffectId());
         if(idx<0)return;
-        session.activeEffect=null;
-        return run(()=>command([{op:'update',id:active.id,patch:{[prop]:effects.filter((_,i)=>i!==idx)}}]));
+        return run(()=>saveEffectEdit(session,active.id,prop,selectedEffectId(),null,
+          ()=>command([{op:'update',id:active.id,patch:{[prop]:effects.filter((_,i)=>i!==idx)}}])));
       }
       if(session.paintTarget==='mask'&&hasLayerMask(active)){
-        session.activeEffect=null;
         return run(()=>command([{op:'removeMask',id:active.id}]));
       }
     }
@@ -345,10 +344,8 @@ export function setupMaterialLayerMenus(ctx,{
       null,
       color?colorFilterMenu(item,editable,guard):{label:'添加蒙版生成器 / 效果',icon:'wand',enabled:editable&&effects.length<maskEffectLimit,children:maskEffectMenuItems(item,editable,guard,origin)},
       null,
-      edit('删除效果','trash',()=>{
-        if(session.activeEffect?.layerId===item.id&&session.activeEffect.prop===prop&&session.activeEffect.effectId===effectId)session.activeEffect=null;
-        return applyEffects(effects.filter((_,i)=>i!==index));
-      },editable)
+      edit('删除效果','trash',()=>saveEffectEdit(session,item.id,prop,effectId,null,
+        ()=>applyEffects(effects.filter((_,i)=>i!==index))),editable)
     ]);
   }
   function openMaterialLayerMenu(event,id,rename=startLayerRename,view=layerPlacementView){

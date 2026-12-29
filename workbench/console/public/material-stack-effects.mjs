@@ -5,6 +5,18 @@ import {channelSpecs} from './paint-channels.mjs';
 export const effectIdAt=(effect,index)=>effect.id||'legacy-'+index;
 export const effectProp=target=>target==='mask'?'maskEffects':'layerEffects';
 
+// Update focus after the write succeeds, before run() renders the returned document.
+// A retry must keep targeting the same effect, even for position-based legacy IDs.
+export async function saveEffectEdit(session,layerId,prop,fromId,toId,save){
+  const {activeEffect,layerSelectionGeneration}=session;
+  const result=await save();
+  if(result&&session.layerSelectionGeneration===layerSelectionGeneration&&session.activeEffect===activeEffect&&
+     session.selected===layerId&&effectProp(session.paintTarget)===prop&&(activeEffect?.effectId??null)===fromId){
+    session.activeEffect=toId?{layerId,prop,effectId:toId}:null;
+  }
+  return result;
+}
+
 export const colorFilterKinds=['blur','directionalBlur','sharpen','dilate','erode'];
 export const colorAdjustments=['hsl','gradientMap','replaceColor'];
 const colorEffectKinds=['levels',...colorAdjustments,'fill','paint',...colorFilterKinds];

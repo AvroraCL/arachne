@@ -1,0 +1,53 @@
+// Retrying a rejected effect deletion must never remove its parent mask or layer.
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,until})=>{
+  const url=base+'/api/projects/'+project,read=async()=>await (await fetch(url)).json();
+  const effect={id:crypto.randomUUID(),kind:'invert',enabled:true,opacity:1};
+  const edit={op:'add',kind:'fill',patch:{name:'反相试样',maskEnabled:true,maskBase:.7,maskEffects:[effect]}};
+  const prepare=await fetch(url+'/paint/commands',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
+    body:JSON.stringify({revision:(await read()).revision,operations:[{op:'textureSet',name:'Signal',edit}]})});
+  if(!prepare.ok)throw Error(await prepare.text());
+  const prepared=await read();
+  const layer=doc=>doc.paint.textureSets.Signal.layers.at(-1);
+  await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
+  await page.locator('[data-area-mode=material]:enabled').click({timeout:45000});
+  await page.locator('.texture-set-row[aria-label="Signal"]:visible').click();
+  const select=page.locator('#layers [data-effect-id="'+effect.id+'"] .layer-effect-select');
+  await select.click();
+  const writes=[];
+  page.on('request',req=>{if(req.url()===url+'/paint/commands')writes.push(req.postDataJSON().operations);});
+  const rejectOnce=()=>page.route(url+'/paint/commands',route=>route.fulfill({status:400,json:{error:'模拟保存失败'}}),{times:1});
+  const copy=page.locator('.property-effect-ops button[aria-label^=复制]:visible').first();
+  await rejectOnce();
+  await copy.click();
+  await until(async()=>(await page.locator('#status').textContent()).includes('模拟保存失败'),'被拒绝的效果复制');
+  assert.match(await page.locator('#delete-material-layer').getAttribute('title'),/蒙版效果/);
+  assert.equal((await read()).revision,prepared.revision);
+  await select.click();
+  await rejectOnce();
+  await page.keyboard.press('Delete');
+  await until(async()=>(await page.locator('#status').textContent()).includes('模拟保存失败'),'被拒绝的效果删除');
+  assert.equal((await read()).revision,prepared.revision);
+  if(process.env.ARACHNE_LAYER_PROOFS)await page.screenshot({path:path.join(process.env.ARACHNE_LAYER_PROOFS,'effect-retry.png')});
+  await page.locator('#delete-material-layer').click();
+  const changed=await until(async()=>{const next=await read();return next.revision>prepared.revision&&next;},'重试删除');
+  assert.deepEqual(writes[2],writes[1]);
+  assert.deepEqual(writes[1][0].edit.patch,{maskEffects:[]});
+  assert.equal(layer(changed).maskBase,.7);
+  assert.equal(layer(changed).maskEffects?.length??0,0);
+  assert.deepEqual(changed.paint.layers,prepared.paint.layers);
+  await page.keyboard.press('Control+z');
+  await select.waitFor();
+  assert.deepEqual(layer(await read()),layer(prepared));
+  await select.click();
+  await copy.click();
+  const active=page.locator('#layers [data-active-effect]');
+  await until(async()=>await active.count()===1&&await active.getAttribute('data-effect-id')!==effect.id,'定位刚复制的效果');
+  const copied=layer(await read()).maskEffects;
+  assert.equal(copied.length,2);
+  assert.equal(await active.getAttribute('data-effect-id'),copied[1].id);
+  console.log('PASS M-01 retry rejected effect deletion, preserving the mask and undo');
+});

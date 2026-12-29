@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createStackEffect,effectIdAt,effectProp,filterChannels,layerEffectKinds} from '../public/material-stack-effects.mjs';
+import {saveEffectEdit,createStackEffect,effectIdAt,effectProp,filterChannels,layerEffectKinds} from '../public/material-stack-effects.mjs';
 
 test('effect selection distinguishes the mask from the layer and supports legacy rows',()=>{
   assert.equal(effectProp('mask'),'maskEffects');
@@ -28,4 +28,23 @@ test('new filters prefer the selected channel and fall back to the first enabled
   assert.notEqual(filter.id,fallback.id);
   assert.equal(createStackEffect('levels',layer,true,'height').channel,'roughness');
   assert.equal(createStackEffect('blur',layer,false,'height').channel,undefined);
+});
+
+test('effect focus changes only after a successful edit and follows later selections',async()=>{
+  const original={layerId:'a',prop:'maskEffects',effectId:'legacy-0'};
+  const session={layerSelectionGeneration:1,selected:'a',paintTarget:'mask',activeEffect:original};
+  const save=(id,command)=>saveEffectEdit(session,'a','maskEffects','legacy-0',id,command);
+  await assert.rejects(save(null,async()=>{throw Error('failed');}),/failed/);
+  assert.equal(session.activeEffect,original);
+  await save('copy',async()=>false);
+  assert.equal(session.activeEffect,original);
+  await save('copy',async()=>{session.layerSelectionGeneration++;return true;});
+  assert.equal(session.activeEffect,original);
+  const doc={revision:2};
+  assert.equal(await save('copy',async()=>doc),doc);
+  assert.deepEqual(session.activeEffect,{...original,effectId:'copy'});
+  await save(null,async()=>doc);
+  assert.equal(session.activeEffect.effectId,'copy','deleting a different effect leaves the selection alone');
+  await saveEffectEdit(session,'a','maskEffects','copy',null,async()=>doc);
+  assert.equal(session.activeEffect,null);
 });

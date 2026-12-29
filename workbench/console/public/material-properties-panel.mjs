@@ -8,7 +8,7 @@ import {workspaceIcons} from './workspace-icons.mjs';
 import {layerParent,layerChildren,paintAnchorSources,hasMaterialMask as hasLayerMask} from './paint-layer-tree.mjs';
 import {markingLayer,markKinds} from './marking-layer.mjs';
 import {materialLayerDrop} from './material-layer-drag.mjs';
-import {effectIdAt,colorEffectIcon,maskEffectIcon,layerEffectKinds} from './material-stack-effects.mjs';
+import {effectIdAt,saveEffectEdit,colorEffectIcon,maskEffectIcon,layerEffectKinds} from './material-stack-effects.mjs';
 import {createMaterialPropertyControls} from './material-property-controls.mjs';
 
 const $=id=>document.getElementById(id);
@@ -141,12 +141,11 @@ export function createMaterialProperties(ctx,stack,{
       opBtn('复制'+label,'copy',()=>{
         const id=crypto.randomUUID(),next=effects.slice();
         next.splice(focusedEffectIndex+1,0,{...structuredClone(effect),id});
-        session.activeEffect={layerId:l.id,effectId:id,prop};
-        return applyEffects(next);
+        return saveEffectEdit(session,l.id,prop,focusedEffectId,id,()=>applyEffects(next));
       },effects.length>=maskEffectLimit);
       opBtn('删除'+label,'trash',()=>{
-        session.activeEffect=null;
-        return applyEffects(effects.filter((_,i)=>i!==focusedEffectIndex));
+        return saveEffectEdit(session,l.id,prop,focusedEffectId,null,
+          ()=>applyEffects(effects.filter((_,i)=>i!==focusedEffectIndex)));
       });
       nav.append(back,enabledToggle,ops);
       form.append(nav);

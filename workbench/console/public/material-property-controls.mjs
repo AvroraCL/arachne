@@ -9,7 +9,7 @@ import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {scrubNumber} from './studio-fields.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 import {paintAnchorSources,hasMaterialMask as hasLayerMask} from './paint-layer-tree.mjs';
-import {effectIdAt,effectProp,colorFilterKinds,colorAdjustments,scalarChannels,maskGeneratorKinds,layerEffectKinds,filterChannels,createStackEffect} from './material-stack-effects.mjs';
+import {effectIdAt,saveEffectEdit,colorFilterKinds,colorAdjustments,scalarChannels,maskGeneratorKinds,layerEffectKinds,filterChannels,createStackEffect} from './material-stack-effects.mjs';
 
 const $=id=>document.getElementById(id);
 
@@ -303,9 +303,10 @@ export function createMaterialPropertyControls(ctx,stack,{liveContext,assetUrl,s
         }
         states[key+effect.id]=true;
         revealEffects(l.id);
-        if(l.id===session.selected&&effectProp(session.paintTarget)===prop)session.activeEffect={layerId:l.id,effectId:effect.id,prop};
-        if(!color&&kind==='paint'&&!hasLayerMask(l))return editTarget({maskEffects:[effect],maskBase:0,maskEnabled:true});
-        return applyEffects([...effects,effect]);
+        return saveEffectEdit(session,l.id,prop,null,effect.id,()=>{
+          if(!color&&kind==='paint'&&!hasLayerMask(l))return editTarget({maskEffects:[effect],maskBase:0,maskEnabled:true});
+          return applyEffects([...effects,effect]);
+        });
       },{choices:[['','添加效果'],...Object.entries(maskEffectLabels).filter(([kind])=>color?layerEffectKinds(l).includes(kind):!colorAdjustments.includes(kind))]});
       add.classList.add('mask-effects-add');add.firstChild.remove();header.append(add);
     }
