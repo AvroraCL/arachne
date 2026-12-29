@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, BufWriter};
+use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -119,14 +119,25 @@ pub(crate) fn image_orientation(tags: &ImageMetadata) -> u8 {
         .or_else(|| tags.xmp.as_deref().and_then(xmp_orientation)).unwrap_or(1)
 }
 
-fn write_image(path: &Path, image: &Image, color: ColorType, tags: ImageMetadata) -> Result<()> {
+// A failed conversion must not block a retry at the same destination.
+// Only remove files created by this invocation, after closing them on Windows.
+fn write_new(path: &Path, encode: impl FnOnce(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
+    let mut out = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path)?);
+    let result = encode(&mut out).and_then(|()| Ok(out.flush()?));
+    drop(out);
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result
+}
+
+fn write_image(output: impl Write, image: &Image, color: ColorType, tags: ImageMetadata) -> Result<()> {
     let orientation = image_orientation(&tags);
     let [width, height] = if (5..=8).contains(&orientation) { [image.size[1], image.size[0]] } else { image.size };
     let mut info = png::Info::with_size(width as u32, height as u32);
     info.color_type = color;
     info.icc_profile = tags.icc.filter(|icc| !icc.is_empty()).map(Cow::Owned);
     let channels = color.samples();
-    let output = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path)?);
     encode_scanlines(info, output, |stream| {
         let mut row = vec![0; width * channels];
         for y in 0..height {
@@ -164,8 +175,7 @@ fn convert(entry: &Entry, bytes: u64) -> Result<PathBuf> {
     if let Some(patch) = entry.patch {
         if extension != "png" { return Err(UNREADABLE.into()); }
         let input = BufReader::new(File::open(&entry.source)?);
-        let output = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(&entry.destination)?);
-        stroke_patch::expand(input, output, patch)?;
+        write_new(&entry.destination, |output| stroke_patch::expand(input, output, patch))?;
         return Ok(entry.destination.clone());
     }
     if extension == "png" {
@@ -191,7 +201,7 @@ fn convert(entry: &Entry, bytes: u64) -> Result<PathBuf> {
         _ => return Err(UNREADABLE.into()),
     };
     drop(source);
-    write_image(&entry.destination, &image, color, tags)?;
+    write_new(&entry.destination, |output| write_image(output, &image, color, tags))?;
     Ok(entry.destination.clone())
 }
 
@@ -314,6 +324,30 @@ mod tests {
     use super::*;
     use crate::document_png::glb_png_rgba;
     use image_webp::{ColorType as WebpColor, WebPEncoder};
+
+    #[test]
+    fn failed_conversion_can_retry_without_removing_an_existing_destination() {
+        let folder = std::env::temp_dir().join(format!("arachne-patch-map-{}", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        let mut entry = Entry {
+            name: "sample.png".into(), source: folder.join("source.png"),
+            destination: folder.join("normalized.png"), patch: Some([2, 2, 0]),
+        };
+        let mut info = png::Info::with_size(1, 1);
+        info.color_type = ColorType::Rgba;
+        let bytes = crate::document_png::encode(info, false, |_| &[1, 2, 3, 4]).unwrap();
+        fs::write(&entry.source, &bytes).unwrap();
+        let size = bytes.len() as u64;
+        assert!(convert(&entry, size).is_err());
+        assert!(!entry.destination.exists());
+        entry.patch = Some([2, 1, 0]);
+        convert(&entry, size).unwrap();
+        let saved = fs::read(&entry.destination).unwrap();
+        assert_eq!(glb_png_rgba(&saved).unwrap().1[1], [1, 2, 3, 4]);
+        assert!(convert(&entry, size).is_err());
+        assert_eq!(fs::read(&entry.destination).unwrap(), saved);
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn small_png_requires_all_scanlines_even_with_valid_chunk_checksums() {
