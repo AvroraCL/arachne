@@ -2948,8 +2948,13 @@ export function createExposure(width,height,blur,temporal){
       checkFrame(rgba,true);
       if(!Number.isFinite(strength))throw Error('跨帧降噪强度无效');
       if(!blur)pixels().set(rgba);
-      kernel.exposure_finish(handle,strength,reset);
-      rgba.set(pixels());
+      if(kernel.exposure_resolve){
+        const output=kernel.exposure_resolve(handle,strength,reset);
+        if(blur||(!reset&&strength>0))rgba.set(new Uint8Array(kernel.memory.buffer,output,length));
+      }else{
+        kernel.exposure_finish(handle,strength,reset);
+        rgba.set(pixels());
+      }
     },
     dispose(){if(handle)kernel.exposure_free(handle);handle=0;}
   };
