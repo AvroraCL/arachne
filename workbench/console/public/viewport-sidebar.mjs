@@ -9,6 +9,7 @@ import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
 import {cameraGuideSelect,cameraGuideIcon} from './render-camera-frame.mjs';
 import {mountViewportPlugins} from './plugin-viewport.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
+import {adjustmentKeys,relativeMotion} from './adjustment-gesture.mjs';
 
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
 
@@ -133,33 +134,36 @@ function createScrubField({label,unit='',decimals=4,step=.01,min=-Infinity,max=I
     if(disabled||editing||event.button!==0||event.target===input)return;
     event.preventDefault();
     event.stopPropagation();
-    drag={pointer:event.pointerId,startX:event.clientX,startValue:Number.isFinite(current)?current:0,lastValue:current,moved:false};
+    if(drag)return;
+    drag={pointer:event.pointerId,startX:event.clientX,startValue:Number.isFinite(current)?current:0,lastValue:current,moved:false,
+      motion:relativeMotion(event),release:adjustmentKeys(row,commit=>finishDrag(commit),{rightCancel:true})};
     row.setPointerCapture(event.pointerId);
   });
   row.addEventListener('pointermove',event=>{
     if(!drag||event.pointerId!==drag.pointer)return;
-    const dx=event.clientX-drag.startX;
-    if(!drag.moved&&Math.abs(dx)<3)return;
+    const {dx}=drag.motion(event);
+    if(!drag.moved&&Math.abs(event.clientX-drag.startX)<3)return;
     drag.moved=true;
     row.setAttribute('data-dragging','');
-    const precision=event.shiftKey?.1:1;
-    const next=clamp(drag.startValue+dx*step*precision);
+    const next=clamp(drag.startValue+dx*step);
     drag.lastValue=next;
     renderValue(next);
   });
-  const finishDrag=event=>{
-    if(!drag||event.pointerId!==drag.pointer)return;
+  function finishDrag(commit,click=false){
+    if(!drag)return;
     const done=drag;drag=null;
+    done.release();
     row.removeAttribute('data-dragging');
     if(row.hasPointerCapture(done.pointer))row.releasePointerCapture(done.pointer);
-    if(event.type==='pointercancel'){renderValue(current);return;}
-    if(!done.moved){enterEdit();return;}
+    if(!commit||disabled){renderValue(current);return;}
+    if(!done.moved){if(click)enterEdit();return;}
     if(Number.isFinite(done.lastValue)&&Math.abs(done.lastValue-done.startValue)>1e-7){
       commitValue(done.lastValue);
     }else renderValue(current);
-  };
-  row.addEventListener('pointerup',finishDrag);
-  row.addEventListener('pointercancel',finishDrag);
+  }
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])row.addEventListener(type,event=>{
+    if(drag?.pointer===event.pointerId)finishDrag(type==='pointerup',true);
+  });
   row.addEventListener('keydown',event=>{
     if(disabled||editing)return;
     if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();enterEdit();}
@@ -172,8 +176,10 @@ function createScrubField({label,unit='',decimals=4,step=.01,min=-Infinity,max=I
 
   return {
     el:row,
+    cancel(){finishDrag(false);exitEdit(false);},
     set(value,{isDisabled=false}={}){
       disabled=!!isDisabled;
+      if(disabled||!Object.is(current,value))this.cancel();
       row.toggleAttribute('data-disabled',disabled);
       row.setAttribute('aria-disabled',String(disabled));
       row.tabIndex=disabled?-1:0;
@@ -503,8 +509,13 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
     if(changed)onChange?.();
   }
 
+  const fields=[...posGroup.fields,...rotGroup.fields,...scaleGroup.fields,...cursorGroup.fields,viewFocalField];
+  let editTarget;
   function sync(){
     const t=currentTarget();
+    const owner=JSON.stringify([project.document?.id,t?.kind,t?.id,t?.object?.id,rotationOrder]);
+    if(editTarget!==owner||!open||settings.compact)for(const field of fields)field.cancel();
+    editTarget=owner;
     pages.get('item').button.hidden=!t;
     sidebar.sync(open);
     if(!open||settings.compact)return;
@@ -611,6 +622,6 @@ export function createViewportSidebar({stage,areaId,project,bridge,viewport,stat
     isOpen:()=>open,
     sync,
     getState:()=>({sidebarOpen:open,sidebarWidth:settings.width,sidebarTab:settings.tab,sidebarCompact:settings.compact,rotationOrder}),
-    dispose(){unmountPlugins();sidebar.dispose();}
+    dispose(){for(const field of fields)field.cancel();unmountPlugins();sidebar.dispose();}
   };
 }
