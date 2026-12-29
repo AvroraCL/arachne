@@ -577,6 +577,7 @@ export function registerAreaEditors(registry,bridge){
     }
     let previewingMesh=false;
     const meshHooks={request:(origin,body)=>bridge.editMesh(origin,body,doc=>{
+        if(body.operation&&!body.preview)remember(body.operation,doc);
         if(body.operation?.type==='loop'&&mode==='edit')chooseElement('edge');
         modeler.reselectMesh(doc);
       }),
@@ -607,7 +608,7 @@ export function registerAreaEditors(registry,bridge){
       const result=await meshHooks.request(origin,{operation});
       if(!disposed)redoPanel.show(operation,result);
     }
-    const redoPanel=createMeshRedo(stage,signal,{...meshHooks,origin:project.origin,remember},adjustLast);
+    const redoPanel=createMeshRedo(stage,signal,{...meshHooks,origin:project.origin},adjustLast);
     const meshGesture=createMeshInteraction({...meshHooks,onApplied:redoPanel.show,tools:ctx.tools,view,origin:project.origin,
       hoverEdge:event=>modeler.hoverEdge(event),frame:op=>modeler.gestureFrame(op),
       onAction(action){if(action!==meshAction){meshAction=action;syncActionHints();}},
@@ -2029,6 +2030,7 @@ export function registerAreaEditors(registry,bridge){
         marks.clear();modelSource=doc.source.reviewSource;
         rememberView();
         const savedView=projectViews.read(doc.id);
+        if(projectId!==doc.id)previousMesh=null;
         const wasEmpty=projectId===doc.id&&view.dataset.meshes==='0';
         const hadMeshes=projectId===doc.id&&Number(view.dataset.meshes)>0;
         surfaceToRestore=savedView?.surface;
@@ -2137,8 +2139,11 @@ export function registerAreaEditors(registry,bridge){
         event.preventDefault();event.stopPropagation();if(!event.repeat)adjustLast();return;
       }
       if(mode==='edit'&&event.target.matches('canvas')&&!modeler.isDragging()){
-        if(event.shiftKey&&!mod&&!event.altKey&&key==='r'&&previousMesh?.id===project.document?.id){
-          event.preventDefault();event.stopPropagation();if(!event.repeat)void repeatMesh().catch(ctx.error);return;
+        if(event.shiftKey&&!mod&&!event.altKey&&key==='r'){
+          event.preventDefault();event.stopPropagation();
+          if(!previousMesh||previousMesh.id!==project.document?.id)status.textContent='还没有可重复的挤出、内插或倒角操作';
+          else if(!event.repeat)void repeatMesh().catch(ctx.error);
+          return;
         }
         const opType=mod&&event.shiftKey&&!event.altKey&&event.code==='KeyB'?'vertexBevel':
           !mod&&!event.shiftKey&&event.altKey&&event.code==='KeyE'?'extrude':null;

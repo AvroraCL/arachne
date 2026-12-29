@@ -706,3 +706,25 @@ test('automatic quad copy rejects a branching sheet with no closed pairing',asyn
     [[0,0,0],[1,0,0],[0,1,0],[0,-1,0],[0,0,1]][i],[0,0]]));
   assert.throws(()=>planMeshFaces({mode:'autoPairs',faces,selected:[0,1,2],nextVertex:5}),/非流形/);
 });
+
+test('锁轴挤出使用世界方向，翻转薄板的封闭体仍朝外',async()=>{
+  const sheet=execFileSync(paintToolsExecutable(),['primitive-glb','plane','薄板']);
+  const {doc,bin}=unpack(sheet);
+  const n=[...part(sheet).faces.values()][0][0].n;
+  const axis=Math.abs(n.y)>.9?'Z':'Y';
+  doc.nodes[0].rotation=[1,0,0,0];
+  doc.nodes[0].scale=[1,2,3];
+  const bytes=writer(doc,bin).finish();
+  for(const mm of [-10,10]){
+    const result=await edit(bytes,{type:'extrude',axis,triangles:[0],mm});
+    const mesh=part(result.bytes);
+    assert.ok(volume(mesh)>0);
+    const world=worldMatrix(doc,0);
+    const positions=[...mesh.faces.values()].flatMap(f=>f.map(c=>c.p.clone().applyMatrix4(world)));
+    const heights=positions.map(p=>axis==='Z'?p.y:-p.z);
+    near(Math.max(...heights),Math.max(0,mm/1000));
+    near(Math.min(...heights),Math.min(0,mm/1000));
+  }
+  await assert.rejects(edit(bytes,{type:'extrude',triangles:[0],axis:'X',mm:10}),/平行/);
+  await assert.rejects(edit(bytes,{type:'extrude',triangles:[0],axis:'invalid',mm:10}),/挤出轴/);
+});
