@@ -1,7 +1,7 @@
 //! Decode immutable project PNG assets into small, aspect-correct previews.
 
 use crate::bicubic_resize::{fit_square, lanczos_rgba, premultiply, unpremultiply, windows, Kernel, Window};
-use crate::document_png::{encode, open_png_with_alpha, open_raster, rgba8, RasterReader};
+use crate::document_png::{encode, encode_scanlines, open_png_with_alpha, open_raster, rgba8, RasterReader};
 use png::{BitDepth, ColorType, DecodingError, Info};
 use std::borrow::Cow;
 use std::fs::File;
@@ -11,17 +11,20 @@ use std::path::Path;
 const SIDE: usize = 128;
 type Pixel = [u8; 4];
 
-fn rows(png: &mut RasterReader, height: usize, mut row: impl FnMut(usize, &[u8])) -> Result<(), DecodingError> {
+fn rows(
+    png: &mut RasterReader, height: usize,
+    mut row: impl FnMut(usize, &[u8]) -> Result<(), DecodingError>,
+) -> Result<(), DecodingError> {
     let missing = || Error::new(ErrorKind::UnexpectedEof, "素材 PNG 像素数据不完整");
     if png.info().interlaced {
         let mut frame = vec![0; png.output_buffer_size().ok_or_else(missing)?];
         let stride = png.next_frame(&mut frame)?.line_size;
         for (y, bytes) in frame.chunks_exact(stride).enumerate() {
-            row(y, bytes);
+            row(y, bytes)?;
         }
     } else {
         for y in 0..height {
-            row(y, png.next_row()?.ok_or_else(missing)?.data());
+            row(y, png.next_row()?.ok_or_else(missing)?.data())?;
         }
     }
     png.finish()
@@ -71,6 +74,7 @@ fn nearest(
         if ys.next_if_eq(&y).is_some() {
             pixels.extend(xs.iter().map(|&x| pixel(format, data, x)));
         }
+        Ok(())
     })?;
     Ok(pixels)
 }
@@ -108,6 +112,7 @@ fn reduce(
                 std::mem::take(sum).map(|total| ((u64::from(total + count / 2) * multiplier) >> 24) as u8)
             }));
         }
+        Ok(())
     })?;
     Ok(output)
 }
@@ -150,6 +155,7 @@ fn gray16(png: &mut RasterReader, [width, height]: [usize; 2], target: [usize; 2
                 *total += f64::from(v) * weight;
             }
         }
+        Ok(())
     })?;
     let gray = |v: u16| {
         let v = v.min(255) as u8;
@@ -181,33 +187,54 @@ pub fn asset_color_page(path: &Path, side: usize) -> Result<Vec<u8>, Box<dyn std
     }
     let [w, h] = [width.min(side), height.min(side)];
     let format = png.output_color_type();
-    let mut output = Vec::with_capacity(w * h * 3);
-    let mut sums = vec![[0.; 3]; w];
-    let table = &*SRGB_BYTES;
-    let total = (width * height) as f64 * 255.;
-    rows(&mut png, height, |y, row| {
-        // Reverse the vertical footprint to visit destinations for this
-        // scanline, including a second row when a pixel crosses a boundary.
-        for (oy, wy) in texture_footprint(y, h, height) {
-            for (ox, sum) in sums.iter_mut().enumerate() {
-                for (x, wx) in texture_footprint(ox, width, w) {
-                    let sample = pixel(format, row, x);
-                    let weight = wx * wy * 255.;
-                    for c in 0..3 {
-                        sum[c] += f64::from(table[sample[c] as usize]) * weight;
-                    }
-                }
-            }
-            if (oy + 1) * height <= (y + 1) * h {
-                for sum in &mut sums {
-                    output.extend(std::mem::take(sum).map(|v| SRGB_QUANTIZATION.byte((v / total) as f32)));
-                }
-            }
-        }
-    })?;
+    let mut output = Vec::new();
     let mut info = Info::with_size(w as u32, h as u32);
     info.color_type = ColorType::Rgb;
-    Ok(encode(info, false, |y| &output[y * w * 3..(y + 1) * w * 3])?)
+    encode_scanlines(info, &mut output, |stream| {
+        let mut line = vec![[0_u8; 3]; w];
+        if [w, h] == [width, height] {
+            // No averaging: keep the original RGB, including fully hidden color.
+            return rows(&mut png, height, |_, row| {
+                if format == (ColorType::Rgb, BitDepth::Eight) {
+                    stream.write_all(row)?;
+                } else {
+                    for (x, rgb) in line.iter_mut().enumerate() {
+                        let [r, g, b, _] = pixel(format, row, x);
+                        *rgb = [r, g, b];
+                    }
+                    stream.write_all(line.as_flattened())?;
+                }
+                Ok(())
+            }).map_err(Error::other);
+        }
+        let mut sums = vec![[0.; 3]; w];
+        let table = &*SRGB_BYTES;
+        let total = (width * height) as f64 * 255.;
+        // The horizontal coverage is identical on every row.
+        let columns: Vec<_> = (0..w).map(|ox| texture_footprint(ox, width, w).collect::<Vec<_>>()).collect();
+        rows(&mut png, height, |y, row| {
+            // A scanline can contribute to two output rows.
+            for (oy, wy) in texture_footprint(y, h, height) {
+                for (column, sum) in columns.iter().zip(&mut sums) {
+                    for &(x, wx) in column {
+                        let sample = pixel(format, row, x);
+                        let weight = wx * wy * 255.;
+                        for c in 0..3 {
+                            sum[c] += f64::from(table[sample[c] as usize]) * weight;
+                        }
+                    }
+                }
+                if (oy + 1) * height <= (y + 1) * h {
+                    for (rgb, sum) in line.iter_mut().zip(&mut sums) {
+                        *rgb = std::mem::take(sum).map(|v| SRGB_QUANTIZATION.byte((v / total) as f32));
+                    }
+                    stream.write_all(line.as_flattened())?;
+                }
+            }
+            Ok(())
+        }).map_err(Error::other)
+    })?;
+    Ok(output)
 }
 
 pub fn asset_thumbnail(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {

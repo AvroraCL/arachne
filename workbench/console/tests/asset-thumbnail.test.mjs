@@ -66,12 +66,21 @@ with tempfile.TemporaryDirectory() as folder:
     source=Image.new('RGBA',(3,1))
     source.putdata([(255,0,128,0),(0,0,128,1),(0,255,128,255)])
     source.save(bars)
-    def tint(edge):
-        return subprocess.run([sys.argv[1],'asset-thumbnail',bars,'--color',str(edge)],capture_output=True)
+    def tint(edge,path=bars):
+        return subprocess.run([sys.argv[1],'asset-thumbnail',path,'--color',str(edge)],capture_output=True)
     assert not tint(0).stdout and not tint(4097).stdout
     for edge,result in [(1,[(156,156,128)]),(2,[(213,0,128),(0,213,128)]),(3,[(255,0,128),(0,0,128),(0,255,128)])]:
         with Image.open(io.BytesIO(tint(edge).stdout)) as visible:
             assert visible.size==(edge,1) and list(visible.getdata())==result
+    # Cross both destination axes and verify every output scanline.
+    squares=root/'分数覆盖.png'
+    tiles=Image.new('RGB',(3,3))
+    tiles.putdata([(255,0,0),(0,0,0),(0,255,0)]*2+[(0,0,255)]*3)
+    tiles.save(squares)
+    with Image.open(io.BytesIO(tint(3,squares).stdout)) as visible:
+        assert visible.tobytes()==tiles.tobytes()
+    with Image.open(io.BytesIO(tint(2,squares).stdout)) as visible:
+        assert list(visible.getdata())==[(213,0,0),(0,213,0),(130,0,213),(0,130,213)]
 
     indexed=Image.fromarray(rng.integers(0,4,(183,913),np.uint8)).convert('P')
     indexed.putpalette([255,0,0,0,255,0,0,0,255,255,255,255])
@@ -130,5 +139,8 @@ with tempfile.TemporaryDirectory() as folder:
     damaged.write_bytes(interlaced.read_bytes()[:-20])
     result=thumbnail(damaged)
     assert result.returncode and not result.stdout
+    for edge in (64,4096):
+        result=tint(edge,damaged)
+        assert result.returncode and not result.stdout
 `,paintToolsPath()],{cwd:new URL('..',import.meta.url),stdio:'pipe'});
 });
