@@ -3,7 +3,7 @@ export const unavailableStrokeJournal='此窗口无法写入恢复草稿。请�
 export function createStrokeDraftJournal(key){
   let unavailable=false;
   const encodedOperations=new WeakMap();
-  function encode({target,expected,pending}){
+  function encode({target,expected,pending,material}){
     const entries=pending.map(({operation,requestId,attempted})=>{
       // The queue only journals submitted operations. Their coordinates stay
       // fixed while the request's attempted flag and expected revision change.
@@ -14,7 +14,8 @@ export function createStrokeDraftJournal(key){
       }
       return `{"operation":${content},"requestId":${JSON.stringify(requestId)},"attempted":${attempted}}`;
     });
-    return `{"target":${JSON.stringify(target)},"expected":${expected},"pending":[${entries.join(',')}]}`;
+    const slot=material===undefined?'':`,"material":${JSON.stringify(material)}`;
+    return `{"target":${JSON.stringify(target)},"expected":${expected},"pending":[${entries.join(',')}]${slot}}`;
   }
   return {
     read(id){try{return JSON.parse(sessionStorage.getItem(key(id)));}catch{return null;}},
