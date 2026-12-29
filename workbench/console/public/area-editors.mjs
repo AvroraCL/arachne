@@ -1255,7 +1255,7 @@ export function registerAreaEditors(registry,bridge){
       display:displayMode=>bridge.editMesh(project.origin(),{preview:true,displayMode}),
       refine:operation=>bridge.editMesh(project.origin(),{operation},doc=>modeler.reselectMesh(doc)),
       weld:(operation,revision)=>bridge.editMesh(project.origin(),{operation,weldStart:revision}),
-      snapping:snapping.read,proportional:proportional.read,rememberRadius:proportional.remember,trackPointer:({clientX,clientY})=>{lastPointer={clientX,clientY};},
+      snapping:snapping.read,toggleTransformSnap:snapping.toggleTransform,proportional:proportional.read,rememberRadius:proportional.remember,trackPointer:({clientX,clientY})=>{lastPointer={clientX,clientY};},
       read:()=>project.document,rotationOrder:()=>sidebar?.getState().sidebarEulerOrder,save:(modeling,rev,id)=>bridge.saveModel(modeling,{id,revision:rev}),travel:direction=>project.travel(direction)});
     bindGesture(stage,'viewport.transform',async(value,play,signal,issue)=>{
       if(mode!=='object')setMode('object');

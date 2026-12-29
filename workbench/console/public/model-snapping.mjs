@@ -39,9 +39,13 @@ export function createModelSnapping({saved,onChange,onTarget,error,focus}){
     magnet.title=label+' · Shift + Tab · Ctrl 临时切换'+(state.target!=='increment'?' · G 后按 B 指定基点':'');
     options.title='吸附设置 · '+label+' · '+fields.map(([key,,,,,fmt])=>fmt(state[key])).join(' / ');
   }
+  function toggleTransform(){
+    state.enabled=!state.enabled;update();onChange();
+    return state.enabled;
+  }
   function toggle(){
     if(magnet.disabled)return;
-    state.enabled=!state.enabled;update();onChange();focus();
+    toggleTransform();focus();
   }
   function choose(target){
     state.target=target;state.enabled=true;
@@ -65,7 +69,7 @@ export function createModelSnapping({saved,onChange,onTarget,error,focus}){
     ];
   }
   update();
-  return {root,toggle,items,read:()=>({...state}),close:menu.close,dispose:menu.dispose,
+  return {root,toggle,toggleTransform,items,read:()=>({...state}),close:menu.close,dispose:menu.dispose,
     sync(visible,busy){
       root.hidden=!visible;
       magnet.disabled=options.disabled=busy;

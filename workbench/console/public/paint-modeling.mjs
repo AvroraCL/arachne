@@ -1596,6 +1596,14 @@ export function createPaintModeling(report, project = {}) {
       if(key==='escape'||(event.metaKey||event.ctrlKey)&&key==='z'){stop(event);cancelTransform();return;}
       const confirm=key==='enter'||key===' ';
       if(gesture.pickingBase){stop(event);if(confirm&&!event.repeat)chooseSnapBase();return;}
+      // Shift+Tab steps back through typed components. With no numeric
+      // entry, Blender uses it to toggle snapping for the ongoing transform.
+      if(key==='tab'&&event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&
+         event.target===context.canvas&&!session.enteringNumber&&project.toggleTransformSnap){
+        stop(event);
+        if(!event.repeat){session.setSnapping(project.toggleTransformSnap(),event);updateKeyboardTransform();}
+        return;
+      }
       if(key==='b'&&!event.repeat&&session.target){stop(event);beginSnapBase(session.target);return;}
       if(confirm){stop(event);if(session.result())finishTransform();else updateKeyboardTransform();return;}
       if(!event.metaKey&&(!event.ctrlKey||['control','shift'].includes(key))&&session.key(event)){

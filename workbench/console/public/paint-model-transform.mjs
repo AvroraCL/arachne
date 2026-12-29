@@ -37,15 +37,17 @@ export function createModelTransform({tool,pivot,orientation='global',localFrame
   const view=camera.clone();view.updateMatrixWorld(true);
   const state=createModelTransformKernel(tool,view,pivot,rect,pointer,worldAxes,localFrame,orientation==='local',snap?.[tool]);
   const target=tool==='translate'&&snap?.target!=='increment'&&Object.hasOwn(snapLabels,snap?.target)?snap.target:null;
-  let engaged=!!snap?.enabled;
+  let enabled=!!snap?.enabled,engaged=enabled;
   const toggle=event=>{
-    engaged=!!snap?.enabled!==!!(event.ctrlKey||event.metaKey);
+    engaged=enabled!==!!(event.ctrlKey||event.metaKey);
     if(target&&!engaged)state.snap(null);
     return engaged&&!target;
   };
   state.modifiers(false,engaged&&!target);
   return {tool,
     get target(){return target&&engaged&&state.describe().entry==null?target:null;},
+    get enteringNumber(){return state.describe().entry!=null;},
+    setSnapping(value,event){enabled=value;state.modifiers(event.shiftKey,toggle(event));},
     snap:state.snap,rebase:state.rebase,
     key:event=>state.key(event.key.toLowerCase(),event.shiftKey),
     move:event=>state.move(event.clientX,event.clientY,event.shiftKey,toggle(event)),
