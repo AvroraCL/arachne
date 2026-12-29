@@ -237,13 +237,14 @@ function select(mesh,box){
   const pinned=new Set(),selected=new Set();
   for(const t of triangles)if(!t.every(i=>inside[i]))for(const i of t)pinned.add(ids[i]);
   for(const [id,rows] of members)if(!pinned.has(id))for(const i of rows)selected.add(i);
-  const faces=triangles.reduce((n,t)=>n+Number(t.some(i=>selected.has(i))),0);
-  return {selected,faces,pinned:inside.filter(Boolean).length-selected.size};
+  // With a fixed box only these faces can contain an edited vertex.
+  const incident=triangles.filter(t=>t.some(i=>selected.has(i)));
+  return {selected,incident,faces:incident.length,pinned:inside.filter(Boolean).length-selected.size};
 }
-function transform(mesh,anchor,box,selected,{space,shift,turn,scale,lift}){
+function transform(mesh,anchor,box,selected,{space,shift,turn,scale,lift},incident=mesh.triangles){
   check([shift,turn,scale].every(v=>vector(v))&&scale.every(x=>x>0)&&
     Number.isFinite(lift)&&['local','world'].includes(space),'parameters');
-  const {positions,points,matrix,triangles}=mesh,local=space==='local';
+  const {positions,points,matrix}=mesh,local=space==='local';
   const normal=matrix.inverse(mul(anchor.basis[2],lift*.001));
   const delta=mul(shift,.001),next=points.slice(),moves=[],changed=new Set();
   for(const i of selected){
@@ -261,7 +262,7 @@ function transform(mesh,anchor,box,selected,{space,shift,turn,scale,lift}){
     changed.add(i);
   }
   let faces=0;
-  for(const t of triangles){
+  for(const t of incident){
     if(!t.some(i=>changed.has(i)))continue;
     check(t.every(i=>box.inside(points[i])&&box.inside(next[i])),'outside');
     check(length3(normalOf(t,next))>mesh.span**2*1e-14,'degenerate');
@@ -512,17 +513,20 @@ function resetBox(){
   $('show').checked=true;
   clearEdit();update();
 }
-function update(){
-  proof=plan=box=selection=null;
+function update(reuseBox=false){
+  proof=plan=null;
+  if(!reuseBox)box=selection=null;
   redraw();
   if(!mesh)return status('choose');
   if(!anchor)return status('pick');
   try{
-    box=makeBox(anchor,{size:values('size'),offset:values('offset'),tilt:values('tilt')});
-    selection=select(mesh,box);
+    if(!selection){
+      box=makeBox(anchor,{size:values('size'),offset:values('offset'),tilt:values('tilt')});
+      selection=select(mesh,box);
+    }
     if(!selection.selected.size)return status('empty');
     plan=transform(mesh,anchor,box,selection.selected,{space:$('space').value,
-      shift:values('shift'),turn:values('turn'),scale:values('scale'),lift:$('lift').valueAsNumber});
+      shift:values('shift'),turn:values('turn'),scale:values('scale'),lift:$('lift').valueAsNumber},selection.incident);
     status(plan.moves.length?'draft':'idle',plan.moves.length?'draft':'');
   }catch(e){failure(e);}
 }
@@ -611,10 +615,10 @@ $('objects').onchange=$('primitive').oninput=unload;
 $('lang').onclick=()=>{en=!en;translate();};
 $('boxTab').onclick=()=>tab(false);
 $('editTab').onclick=()=>tab(true);
-$('clear').onclick=()=>{clearEdit();update();};
+$('clear').onclick=()=>{clearEdit();update(true);};
 $('reset').onclick=resetBox;
 $('cancel').onclick=()=>{anchor=null;tab(false);resetBox();status('cancelled','cancelled');};
-document.querySelector('aside').oninput=e=>e.target===$('show')?redraw():update();
+document.querySelector('aside').oninput=e=>e.target===$('show')?redraw():update($('edit').contains(e.target));
 $('preview').onclick=()=>run(preview);
 $('apply').onclick=()=>run(apply);
 unload();translate();setBusy(true);
