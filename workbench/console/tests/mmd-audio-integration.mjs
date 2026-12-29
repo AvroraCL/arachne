@@ -7,7 +7,7 @@ import {promisify} from 'node:util';
 import path from 'node:path';
 import sharp from 'sharp';
 
-function plane(textured=false){
+function plane(textured=false,invalid=''){
   const bytes=[];
   const b=(...a)=>bytes.push(...a);
   const i=n=>{const a=Buffer.alloc(4);a.writeInt32LE(n);b(...a);};
@@ -16,10 +16,11 @@ function plane(textured=false){
   b(...Buffer.from('PMX '));f(2);b(8,1,0,1,1,1,1,1,1);
   str('Plane');str('Plane');str('');str('');
   i(4);for(const [x,y] of [[0,0],[1,0],[1,1],[0,1]]){
-    f(x,y,0,0,0,1,x,y);b(0,0);f(1);
+    f(invalid==='position'?NaN:x,y,0,0,0,invalid==='normal'?Infinity:1,
+      invalid==='uv'?-Infinity:x,y);b(0,0);f(1);
   }
   i(6);b(0,1,2,0,2,3);i(textured?1:0);if(textured)str('color.png');
-  i(1);str('White');str('White');f(1,1,1,1,0,0,0,1,0,0,0);b(1);
+  i(1);str('White');str('White');f(invalid==='material'?NaN:1,1,1,1,0,0,0,1,0,0,0);b(1);
   f(0,0,0,1,1);b(textured?0:255,255,0,1,0);str('');i(6);
   i(1);str('root');str('root');f(0,0,0);b(255);i(0);b(0,0);f(0,1,0);
   i(0);i(0);i(0);i(0);
@@ -33,6 +34,14 @@ await withUVBrowser(async({data,page,base,project,errors})=>{
   await page.locator('#open-settings:enabled').waitFor({timeout:45000});
   const audio=pulse(),model=plane(),dialog=page.locator('#mmd-import');
   const endpoint=base+'/api/projects/mmd';
+  for(const [field,reason] of [['position','顶点坐标'],['normal','顶点法线'],['uv','UV 坐标'],['material','材质颜色']]){
+    const invalid=new FormData();
+    invalid.append('model',new Blob([plane(false,field)]),'broken.pmx');
+    const response=await fetch(endpoint+'?physics=0',{method:'POST',headers:{Origin:base,'X-Arachne-MMD':'1'},body:invalid});
+    const {error}=await response.json();
+    assert.equal(response.status,400,error);
+    assert.ok(error.includes(reason),error);
+  }
   let track;
   const png=await sharp({create:{width:8,height:8,channels:3,background:'#7acaff'}}).png().toBuffer();
   for(const [packed,textured] of [[true,false],[true,true],[false,true]]){

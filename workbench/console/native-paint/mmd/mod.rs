@@ -39,6 +39,14 @@ fn label(text: &str, id: usize) -> String {
     }
 }
 
+fn check_samples(values: &[f32], field: &'static str) -> Result<()> {
+    if values.iter().all(|v| v.is_finite()) {
+        Ok(())
+    } else {
+        Err(format!("PMX {field}含有无效数值").into())
+    }
+}
+
 // The workbench numbers vertices consecutively across material primitives.
 // Reindex each part once and scatter the same weights and morphs to seam copies.
 fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<usize>)> {
@@ -70,6 +78,15 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
             .materials
             .get(group.material_index)
             .ok_or("PMX 材质索引无效")?;
+        // serde_json represents non-finite numbers as null. Passing those
+        // through typed arrays in the GLB writer silently produces zeroes.
+        check_samples(&mat.diffuse, "材质颜色")?;
+        check_samples(&mat.specular, "材质高光")?;
+        check_samples(&[mat.specular_power], "材质高光强度")?;
+        check_samples(&mat.edge_color, "描边颜色")?;
+        if mat.flags.edge {
+            check_samples(&[mat.edge_size], "描边宽度")?;
+        }
         let mut factors=vec![];
         let (mut head,mut hair)=(0.,0.);
         let mut local = std::collections::HashMap::new();
@@ -97,6 +114,9 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
                     let k = local.len();
                     local.insert(i, k);
                     copies[i].push(offset + k);
+                    check_samples(&g.positions[i * 3..i * 3 + 3], "顶点坐标")?;
+                    check_samples(&g.normals[i * 3..i * 3 + 3], "顶点法线")?;
+                    check_samples(&g.uvs[i * 2..i * 2 + 2], "UV 坐标")?;
                     positions.extend(glb(g.positions[i * 3..i * 3 + 3].try_into()?));
                     let normal = &g.normals[i * 3..i * 3 + 3];
                     normals.extend([normal[0], normal[1], -normal[2]]);
@@ -167,6 +187,8 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
             if head.distance(tail) < 1e-6 {
                 tail = head + Vec3::Z * SCALE
             }
+            check_samples(&head.to_array(), "骨骼起点")?;
+            check_samples(&tail.to_array(), "骨骼终点")?;
             bones.push(json!({"id":format!("mmd-{i}"),"name":label(&b.name,i),"object":"MMD","parent":parent,
  "head":head.to_array(),"tail":tail.to_array(),"weight":0,"weights":weights[i]}));
             done[i] = true;
@@ -180,6 +202,7 @@ fn mesh(model: &PmxParsedModel) -> Result<(Value, Vec<Value>, Vec<Value>, Vec<us
     for (i, m) in model.morphs.iter().enumerate() {
         let mut deltas = BTreeMap::new();
         for d in &m.vertex_offsets {
+            check_samples(&d.position, "表情顶点偏移")?;
             for &k in copies
                 .get(d.vertex_index as usize)
                 .ok_or("PMX 表情顶点不存在")?
