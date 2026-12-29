@@ -305,6 +305,13 @@ test('Rust model marquee preserves clipping, authored polygons and their boundar
   geometry.setIndex([0,1,2]);
   const matrix=new Matrix4();
   const middle=[-.1,-.1,.1,.1];
+  const lasso={path:[-1,-1,1,-1,1,0],bounds:[-1,-1,1,0]};
+  assert.deepEqual([...marquee(geometry,null,'face',matrix,lasso)],[0]);
+  const circle={path:[0,0],bounds:middle,rx:.1,ry:.1};
+  assert.equal(marquee(geometry,null,'object',matrix,circle),true);
+  assert.deepEqual([...marquee(geometry,null,'edge',matrix,circle)],[0,0,0]);
+  const sweep={path:[-.8,0,.8,0],bounds:[-.9,-.1,.9,.1],rx:.1,ry:.1};
+  assert.deepEqual([...marquee(geometry,null,'edge',matrix,sweep)],[0,1,1]);
   assert.deepEqual([...marquee(geometry,null,'vertex',matrix,middle)],[0,0,0,0]);
   assert.deepEqual([...marquee(geometry,null,'edge',matrix,middle)],[0,0,0]);
   assert.deepEqual([...marquee(geometry,null,'edge',matrix,[-.1,-1,.1,-.95])],[1,0,0]);

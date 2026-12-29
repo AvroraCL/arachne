@@ -319,7 +319,7 @@ export function registerAreaEditors(registry,bridge){
     }
     function syncActionHints(){
       const action=meshAction||(rightGesture?.kind==='brush'?'adjust':picking?'sample':
-        inModeling()?modelAction(mode,modelState,marquee.isArmed()):mode);
+        inModeling()?marquee.kind()==='circle'?'circleSelect':marquee.kind()==='lasso'?'lassoSelect':modelAction(mode,modelState,marquee.isArmed()):mode);
       if(ctx.root.dataset.statusAction===action)return;
       ctx.root.dataset.statusAction=action;
       setShortcutHints(shortcutHints,actionHints(action));
@@ -349,6 +349,36 @@ export function registerAreaEditors(registry,bridge){
     });
     const cursorMenu=createContextActions('三维游标',ctx.error);
     const selectionMenu=createContextActions('建模选择',ctx.error,'model-command-list');
+    let selectionShape='box',holdTimer,held=false;
+    const shapeTools=[['box','框选','boxTool','B'],['circle','圆形刷选','circle','C'],['lasso','套索选择','lasso','']];
+    const selectTool=modelTools.rail.querySelector('[data-value=select]');
+    const shapeMenu=createContextActions('选择工具',ctx.error);
+    function openShapes(e){
+      e.preventDefault();clearTimeout(holdTimer);
+      const rect=selectTool.getBoundingClientRect();
+      shapeMenu.open({clientX:rect.right,clientY:rect.top},null,shapeTools.map(([kind,label,icon,shortcut])=>({
+        label,icon,shortcut,checked:kind===selectionShape,run:()=>{
+          selectionShape=kind;selectTool.innerHTML=workspaceIcons[icon];
+          selectTool.setAttribute('aria-label',label+'工具');selectTool.title=label+'工具（长按切换）';
+          activateTool('select');
+        }
+      })));
+    }
+    selectTool.title='框选工具（长按切换）';
+    selectTool.addEventListener('contextmenu',e=>{e.preventDefault();e.stopPropagation();if(!e.target.matches(':active')&&!shapeMenu.isOpen()&&!e.buttons)openShapes(e);},{signal});
+    selectTool.addEventListener('pointerup',e=>{if(e.button===2)openShapes(e);},{signal});
+    selectTool.addEventListener('pointerdown',e=>{
+      held=false;
+      if(e.button===0)holdTimer=setTimeout(()=>{held=true;openShapes(e);},330);
+    },{signal});
+    selectTool.addEventListener('click',e=>{
+      if(!held||!e.detail)return;
+      held=false;e.stopImmediatePropagation();
+      // Some browsers dismiss an auto popover on the release of the original press.
+      if(!shapeMenu.isOpen())openShapes(e);
+    },{capture:true,signal});
+    for(const type of ['pointerleave','pointerup','pointercancel'])selectTool.addEventListener(type,()=>clearTimeout(holdTimer),{signal});
+    signal.addEventListener('abort',()=>{clearTimeout(holdTimer);shapeMenu.dispose();},{once:true});
     const viewportMenu=createContextActions('视口操作',ctx.error);
     const meshMenu=createContextActions('建模操作',ctx.error,'model-command-list');
     const viewMenu=createContextActions('视图',ctx.error,'model-command-list');
@@ -1273,10 +1303,10 @@ export function registerAreaEditors(registry,bridge){
     }
     function showModelStatus(){
       syncActionHints();
-      status.textContent=marquee.isArmed()?'拖动框选，Shift 或中键减选，Esc 取消':
+      status.textContent=marquee.isArmed()?({box:'拖动框选',circle:'滚轮调整半径',lasso:'拖动套索'}[marquee.kind()]+'，Shift 或中键减选，Esc 退出'):
         (modelState?.summary||'')+(modelState?.localActive?'　局部视图':'');
     }
-    const marquee=createViewportMarquee({host:view,button:boxSelect,canStart:canBoxSelect,
+    const marquee=createViewportMarquee({host:view,button:boxSelect,canStart:canBoxSelect,shape:()=>selectionShape,
       activeOperation:()=>inModeling()&&viewportTool==='select'&&view.dataset.renderPhase!=='paused'&&!focusGesture.armed()&&!regionGesture.armed()?boxOperation:null,
       pick:event=>{if(!pickSceneOrModel(event))modeler.pick(event);},select:(rect,action)=>{if(project.sceneElement)project.selectSceneElement?.(null,'viewport');modeler.boxSelect(rect,action);},onChange:showModelStatus,signal});
     function frameSceneObjects(ids){
@@ -1629,7 +1659,7 @@ export function registerAreaEditors(registry,bridge){
         {label:'全选',icon:'marquee',shortcut:'A',run:apply(()=>modeler.selectAll())},
         {label:'取消选择',icon:'close',shortcut:'Alt A',run:apply(()=>modeler.selectAll(false))},
         {label:'反选',icon:'invert',shortcut:'Ctrl I',run:apply(()=>modeler.invertSelection())},
-        null,{label:'框选',icon:'boxTool',shortcut:'B',run:apply(()=>{if(!marquee.isArmed())marquee.toggle();})},null,
+        null,...shapeTools.map(([kind,label,icon,shortcut])=>({label,icon,shortcut,run:apply(()=>{if(!marquee.isArmed())marquee.toggle(kind,lastPointer);})})),null,
         edit?{label:'选择关联',icon:'shader',shortcut:'Ctrl L',enabled:!!modelState.elementCount,run:apply(()=>modeler.selectLinked())}
           :{label:'按名称选择',icon:'search',run:openNameSelection},
         ...(!edit||selectedElement==='face'?[{label:edit?'选择同材质面':'选择同材质物体',icon:'material',shortcut:'Shift G',
@@ -2039,7 +2069,7 @@ export function registerAreaEditors(registry,bridge){
       }
       if(key==='escape'&&marks.cancel()){event.preventDefault();event.stopPropagation();return;}
       if(marquee.isArmed()){
-        if(key==='escape'||key==='b'&&!event.repeat)marquee.cancel();
+        if(['escape','enter','b','c'].includes(key)&&!event.repeat)marquee.cancel();
         event.preventDefault();event.stopPropagation();return;
       }
       if(inModeling()&&key==='t'&&!mod&&!event.altKey&&!event.shiftKey&&!modeler.isDragging()){
@@ -2121,7 +2151,7 @@ export function registerAreaEditors(registry,bridge){
       else if(mode==='edit'&&!event.altKey&&key==='l'){
         if(!event.repeat&&(mod&&!event.shiftKey?modeler.selectLinked():!mod&&lastPointer&&modeler.selectLinked(lastPointer,event.shiftKey)))event.preventDefault();
       }
-      else if(inModeling()&&!mod&&!event.altKey&&!event.shiftKey&&key==='b'){if(!event.repeat&&marquee.toggle())event.preventDefault();}
+      else if(inModeling()&&!mod&&!event.altKey&&!event.shiftKey&&['b','c'].includes(key)){if(!event.repeat&&marquee.toggle(key==='c'?'circle':'box',lastPointer)){event.preventDefault();event.stopPropagation();}}
       else if(mode==='object'&&!mod&&event.code==='KeyH'){
         if(event.altKey?modeler.revealHidden():event.shiftKey?modeler.hideUnselected():modeler.hideSelection())event.preventDefault();
       }

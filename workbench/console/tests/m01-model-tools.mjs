@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,until})=>{
+  await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
+  await page.locator('[data-area-mode=modeling]:enabled').click({timeout:45000});
+  const area=page.locator('.editor-area[data-editor=viewport]:visible').first();
+  const view=area.locator('.editor-viewport[data-state=ready]'),canvas=view.locator('canvas').first();
+  const ready=area.getByRole('button',{name:'建模选择',exact:true});
+  const count=async()=>Number(await view.getAttribute('data-element-count'));
+  const key=k=>page.keyboard.press(k);
+  await canvas.waitFor({timeout:45000});await canvas.click();await canvas.press('Tab');
+  await until(()=>ready.isEnabled(),'读取拓扑');
+  await key('1');await key('Alt+a');await canvas.hover();await canvas.press('c');
+  const cursor=view.locator('.editor-model-marquee');
+  await cursor.waitFor({timeout:3000});
+  const width=(await cursor.boundingBox()).width;
+  await page.mouse.wheel(0,-100);
+  await until(async()=> (await cursor.boundingBox())?.width>width,'圈选半径');
+  await canvas.click();assert.ok(await count()>0);
+  await key('Escape');await key('Alt+a');
+  const group=area.locator('.model-tool-rail [data-value=select]');
+  await group.click({delay:440});
+  await page.getByRole('menuitem',{name:/套索选择/}).click({timeout:3000});
+  const {x,y,width:w,height:h}=await canvas.boundingBox();
+  const move=(u,v)=>page.mouse.move(x+w*u,y+h*v);
+  await move(.2,.2);await page.mouse.down();
+  await move(.8,.2);await move(.8,.8);await move(.2,.8);await page.mouse.up();
+  assert.ok(await count()>0);
+  await group.click({button:'right'});
+  await page.getByRole('menuitem',{name:/框选/}).click({timeout:3000});
+  console.log('PASS M-01 circle radius and lasso via tool group');
+});

@@ -201,9 +201,11 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     const matrixAt=spriteAt,rectAt=matrixAt+16*8,spanAt=rectAt+4*8,positionAt=spanAt+24;
     const projectedAt=positionAt+Math.ceil(positionBytes/4)*4,elementsAt=projectedAt+count*2*4;
     const offsetsAt=elementsAt+elementCount*4,hitsAt=offsetsAt+offsetCount*4;
-    const bytes=scratch(hitsAt+hitCount);
+    const path=rect.path??[],pathAt=Math.ceil((hitsAt+hitCount)/8)*8;
+    const bytes=scratch(pathAt+path.length*8);
     new Float64Array(memory.buffer,matrixAt,16).set(matrix.elements);
-    new Float64Array(memory.buffer,rectAt,4).set(rect);
+    new Float64Array(memory.buffer,rectAt,4).set(rect.bounds??rect);
+    if(path.length)new Float64Array(memory.buffer,pathAt,path.length).set(path);
     if(format){
       const {array,stride,offset,bits,normalized}=format;
       new Int32Array(memory.buffer,spanAt,6).set([0,count,stride,offset,bits,Number(normalized)]);
@@ -219,7 +221,7 @@ export function bindMoveKernel({memory,__heap_base,blend_overlay_band,blend_move
     if(elements)new Uint32Array(memory.buffer,elementsAt,elementCount).set(elements);
     if(faceOffsets)new Uint32Array(memory.buffer,offsetsAt,offsetCount).set(faceOffsets);
     query_model_marquee(positionAt,count,format?spanAt:0,matrixAt,rectAt,marqueeMode[operation],Boolean(index),
-      Boolean(edges||faceOffsets),elementsAt,elementCount,offsetsAt,offsetCount,projectedAt,hitsAt,hitCount);
+      Boolean(edges||faceOffsets),elementsAt,elementCount,offsetsAt,offsetCount,projectedAt,hitsAt,hitCount,pathAt,path.length>>1,rect.rx??0,rect.ry??0);
     return operation==='object'?bytes[hitsAt]===1:bytes.slice(hitsAt,hitsAt+hitCount);
   }
   function buffer(end,transfer){
