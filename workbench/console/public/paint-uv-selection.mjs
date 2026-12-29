@@ -24,6 +24,18 @@ function hairlineBounds(region,state){
   if(Math.min(bounds[2]-bounds[0],bounds[3]-bounds[1])<1/resolution)return bounds;
 }
 
+// Test thin gestures in output pixels. Keep the actual contour separate
+// from the padded editing-grid rectangle required by saved commands.
+function finishedShape(region,state){
+  const {rect,polygon}=region;
+  if(selectionHasShape(rect,polygon))return region;
+  if(!nativeBoard(state))return null;
+  const [x,y]=selectionPixelAxes(state);
+  const width=(rect[2]-rect[0])*x,height=(rect[3]-rect[1])*y;
+  if(!selectionHasShape([0,0,(width+1e-7)/resolution,(height+1e-7)/resolution],polygon))return null;
+  return transformUVSelection(region,{offset:[0,0],scale:[1,1],angle:0,pivot:[0,0]},state.canvasRect,true);
+}
+
 function moveVector(region,offset,state){
   if(!hairlineBounds(region,state))return offsetUVSelection(region,offset);
   return transformUVSelection(region,{offset,scale:[1,1],angle:0,pivot:[0,0]},state.canvasRect,true);
@@ -381,7 +393,9 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     }
     if(!activate())return false;
     const target=boundary?{...state,image:null}:state;
-    draft={owner:target,region:target.image?{rect:selectionImageBounds(target.image)}:selected,boundary,
+    const extent=boundary&&hairlineBounds(selected,state);
+    draft={owner:target,region:target.image?{rect:selectionImageBounds(target.image)}:
+      extent?{...selected,rect:extent}:selected,boundary,
       selectionTool:tool,offset:[0,0],scale:[1,1],angle:0,copy:false};
     tool='transform';
     render();
@@ -574,10 +588,12 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
   function finishTrace(){
     if(!trace||trace.points.length<3)return false;
     const {points,before,origin,combination}=trace,rect=uvBounds(points);
-    if(!selectionHasShape(rect))return false;
-    trace=null;
-    try{combine(before.region,{rect,polygon:points},combination,origin);}
-    catch(error){assign(before.region,before.owner);onError(error);}
+    try{
+      const shape=finishedShape({rect,polygon:points},origin);
+      if(!shape)return false;
+      trace=null;
+      combine(before.region,shape,combination,origin);
+    }catch(error){trace=null;assign(before.region,before.owner);onError(error);}
     render();
     return true;
   }
@@ -677,16 +693,15 @@ export function createUVSelection({pane,canvas,startLayerTransform,context,isHan
     }
     gesture=null;
     if(['rect','ellipse','lasso'].includes(previous.kind)){
-      const {before,combination:mode}=previous,{rect,polygon}=region;
-      if(event.type!=='pointerup'){
-        assign(before.region,before.owner);
-      }else if(!selectionHasShape(rect,polygon)){
-        assign(before.region,before.owner);
-        if(mode==='replace')clear(true);
-      }else{
-        try{combine(before.region,region,mode,owner);}
-        catch(error){assign(before.region,before.owner);onError(error);}
-      }
+      const {before,combination:mode}=previous;
+      try{
+        const shape=event.type==='pointerup'&&finishedShape(region,owner);
+        if(shape)combine(before.region,shape,mode,owner);
+        else{
+          assign(before.region,before.owner);
+          if(event.type==='pointerup'&&mode==='replace')clear(true);
+        }
+      }catch(error){assign(before.region,before.owner);onError(error);}
       render();
     }else if(previous.kind==='move-selection'){
       const {before,start}=previous;
