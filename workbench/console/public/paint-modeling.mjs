@@ -1,3 +1,4 @@
+import {createMotionGuide} from './model-motion-guide.mjs';
 import {mixedPick} from './model-mixed-pick.mjs';
 import {gestureFrame} from './mesh-gesture-frame.mjs';
 import {bindCage} from './model-subdivision-cage.mjs';
@@ -1491,6 +1492,7 @@ export function createPaintModeling(report, project = {}) {
     if(!gesture?.keyboard)return;
     if(gesture.frame!=null){cancelAnimationFrame(gesture.frame);gesture.frame=null;}
     const session=gesture.keyboard;
+    gesture.motionGuide(gesture.pointer??gesture.initialPointer);
     if(gesture.pickingBase){
       gesture.candidate=snapper().find(gesture.pointer,gesture.pickingBase,true);
       gesture.snapper.show(gesture.candidate,true);
@@ -1596,6 +1598,11 @@ export function createPaintModeling(report, project = {}) {
     gesture.center=selectionCenter();gesture.guides=[];gesture.initialPointer=pointer;
     gesture.keyboard=createModelTransform({tool:next,pivot:gesture.center,snap:project.snapping?.(),orientation,localFrame:gesture.localFrame??modelOrientation(object,'local'),camera:context.getCamera(),rect,pointer});
     const events=gesture.events=new AbortController(),signal=events.signal;
+    const guide=createMotionGuide(context.canvas.parentElement,signal);
+    gesture.motionGuide=point=>{
+      const pivot=(gesture.base??gesture.center).clone().project(context.getCamera());
+      guide(next,{cx:rect.left+(1+pivot.x)*rect.width/2,cy:rect.top+(1-pivot.y)*rect.height/2},point);
+    };
     gizmo.detach();gizmo.enabled=false;context.canvas.focus({preventScroll:true});
     const stop=event=>{event.preventDefault();event.stopImmediatePropagation();};
     window.addEventListener('pointermove',event=>{stop(event);
