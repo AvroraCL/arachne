@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {packSelection,unpackSelection,unpackEditSelection,sameEditOwners,updateHiddenEditOwners} from '../public/model-selection-history.mjs';
+import {packSelection,unpackSelection,unpackEditSelection,remapPeerSelection,sameEditOwners,updateHiddenEditOwners} from '../public/model-selection-history.mjs';
 
 test('dense UV picks survive history beyond 64k and preserve the active ID',()=>{
   const ids=Array.from({length:100000},(_,i)=>i+200);
@@ -57,4 +57,21 @@ test('edit membership rejects missing, reordered, reparented or renamed scene ob
   for(const changed of [{label:'Lens'},{parentId:null},{id:2}]){
     assert.equal(sameEditOwners(original,[original[0],{...original[1],...changed}]),false);
   }
+});
+
+test('hidden peers can move slots but never reuse picks on matching counts with changed topology',()=>{
+  const part={mesh:4,vertices:[4,6,8],polygons:[7],indices:Uint16Array.of(0,1,2)};
+  const next={...structuredClone(part),mesh:5};
+  const sparse=Uint32Array.of(4,2,7,0);
+  assert.deepEqual(remapPeerSelection(sparse,[part],[next]),Uint32Array.of(5,2,7,0));
+  assert.equal(sparse[0],4);
+  const dense=packSelection([4,0,0,0,4,0,1,0,4,0,2,0],4);
+  const moved=remapPeerSelection(dense,[part],[next]);
+  assert.deepEqual(unpackSelection(moved),Uint32Array.of(5,0,0,0,5,0,1,0,5,0,2,0));
+  assert.equal(dense.runs[0],4);
+  for(const change of [{vertices:[4,8,6]},{polygons:[2]},{indices:Uint16Array.of(1,0,2)},{vertices:null}]){
+    assert.equal(remapPeerSelection(sparse,[part],[{...next,...change}]),null);
+  }
+  assert.equal(remapPeerSelection(sparse,[part],[]),null);
+  assert.equal(remapPeerSelection(sparse,[next],[part]),null);
 });

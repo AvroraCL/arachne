@@ -77,3 +77,27 @@ export function sameEditOwners(before,after){
   return before.length===after.length&&before.every(({id,label,parentId},i)=>
     id===after[i].id&&label===after[i].label&&parentId===after[i].parentId);
 }
+
+// Rebuilding a different owner's material slots can shift global mesh indices.
+// Match local primitive order and all topology IDs before moving any picks.
+export function remapPeerSelection(snapshot,before,after){
+  if(!snapshot||!before.length||before.length!==after.length)return null;
+  const same=(a,b)=>a===b||a!=null&&a.length===b?.length&&a.every((v,i)=>v===b[i]);
+  const index=new Map();
+  for(let i=0;i<before.length;i++){
+    const part=before[i],next=after[i];
+    if(!part.vertices||!part.polygons||!same(part.vertices,next.vertices)||
+      !same(part.polygons,next.polygons)||!same(part.indices,next.indices))return null;
+    index.set(part.mesh,next.mesh);
+  }
+  const rows=snapshot.runs??snapshot,stride=snapshot.runs?5:4;
+  let result=rows;
+  for(let i=0;i<rows.length;i+=stride){
+    const next=index.get(rows[i]);
+    if(next==null)return null;
+    if(next===rows[i])continue;
+    if(result===rows)result=rows.slice();
+    result[i]=next;
+  }
+  return snapshot.runs?{...snapshot,runs:result}:result;
+}

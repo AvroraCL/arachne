@@ -1,4 +1,4 @@
-import {packSelection,unpackSelection,unpackEditSelection,sameEditOwners,updateHiddenEditOwners} from './model-selection-history.mjs';
+import {packSelection,unpackSelection,unpackEditSelection,remapPeerSelection,sameEditOwners,updateHiddenEditOwners} from './model-selection-history.mjs';
 import {mixedPick} from './model-mixed-pick.mjs';
 import {gestureFrame} from './mesh-gesture-frame.mjs';
 import {bindCage} from './model-subdivision-cage.mjs';
@@ -105,6 +105,30 @@ export function createPaintModeling(report, project = {}) {
     for(const part of parts){rows.set(part,start);start+=part.length;}
     return rows;
   }
+  function peerParts(node){
+    const parts=[];
+    node.traverse(mesh=>{
+      if(!mesh.isMesh||ownerOf(mesh)!==node)return;
+      const data=topologyMeta?.[mesh.userData.original.userData.modelingPrimitive];
+      parts.push({mesh:mesh.userData.modelingMesh,indices:mesh.geometry.index?.array,
+        vertices:data?.vertices,polygons:data?.polygons});
+    });
+    return parts;
+  }
+  function hiddenPeers(checkTopology=false){
+    return Array.from(hiddenEditOwners,node=>{
+      const rows=lastEdit.get(node);
+      return {id:node.userData.modelingId,rows,parts:checkTopology&&rows?peerParts(node):null};
+    });
+  }
+  function restorePeers(peers){
+    for(const {id,rows,parts} of peers??[]){
+      const node=objects.get(id);
+      if(!node||!isSelectable(node)||isVisible(node))continue;
+      hiddenEditOwners.add(node);
+      lastEdit.set(node,parts?remapPeerSelection(rows,parts,peerParts(node)):rows);
+    }
+  }
   function selectionLayout(){
     return JSON.stringify(meshes.map(mesh=>[ownerOf(mesh)?.userData.modelingId,
       mesh.userData.original.userData.modelingPrimitive,mesh.geometry.attributes.position?.count,mesh.geometry.index?.count]));
@@ -121,7 +145,7 @@ export function createPaintModeling(report, project = {}) {
     const hidden=hiddenObjectIds();
     const rows=packSelection(mode==='edit'?selected.packed():rememberedEditRows(),4);
     selections.delete(key);
-    selections.set(key,{ids:selectedObjectIds(),id:object?.userData.modelingId,element,rows,hidden,layout,editMode:editModeSnapshot()});
+    selections.set(key,{ids:selectedObjectIds(),id:object?.userData.modelingId,element,rows,hidden,peers:hiddenPeers(),layout,editMode:editModeSnapshot()});
     if(selections.size>16)selections.delete(selections.keys().next().value);
   }
   function recallElements(){
@@ -268,6 +292,7 @@ export function createPaintModeling(report, project = {}) {
       if (mode==='edit') {
         selected.clear();
         if(restoreSelection&&restoreSelection.projectId===currentProject&&restoreSelection.revision===project.read?.()?.revision){
+          restorePeers(restoreSelection.editOwners?.peers);
           const primary=objects.get(restoreSelection.node);
           const restored=restoreSelection.parts??[restoreSelection];
           if(primary){
@@ -305,7 +330,7 @@ export function createPaintModeling(report, project = {}) {
           }
           if(restoreSelection.isolatedUV)error='UV 已满，新增面已分配独立材质';
           else if(restoreSelection.temporaryUV)error='UV 已满，新增面使用临时重叠 UV，绘制前请重新展开';
-        }else recallElements();
+        }else{restorePeers(pendingElements?.peers);recallElements();}
         restoreSelection=null;pendingElements=null;
         updateSelection();
       } else {context.request();notify();}
@@ -2078,7 +2103,7 @@ export function createPaintModeling(report, project = {}) {
     reselectMesh(doc){
       const result=doc.meshSelection;
       const editOwners=active&&mode==='edit'&&!result?.object&&result?.added!=='object'
-        ?{items:sceneItems,ids:selectedObjectIds(),hidden:hiddenObjectIds()}:null;
+        ?{items:sceneItems,ids:selectedObjectIds(),hidden:hiddenObjectIds(),peers:hiddenPeers(true)}:null;
       restoreSelection={...result,editOwners,editMode:editModeSnapshot(),isolatedUV:doc.isolatedUV,
         temporaryUV:doc.temporaryUV,projectId:doc.id,revision:doc.revision};
     },
