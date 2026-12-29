@@ -63,6 +63,7 @@ export function createMaterialLayerEditor(ctx,bridge){
   let revealedDrop=null;
   const placementView={
     filterText:()=>search.value,
+    visibleLayerIds:()=>new Set(views.keys()),
     openFolder:folderId=>{if(!disposed&&collapsedByProject.get(activeProject).delete(folderId))changed();},
     revealPlaced:placed=>{
       if(disposed)return;

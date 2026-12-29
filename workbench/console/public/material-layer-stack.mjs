@@ -204,6 +204,7 @@ export function setupMaterialLayerStack(ctx,{
   }
   const layerPlacementView={
     filterText:()=>layerSearch.value,
+    visibleLayerIds:()=>new Set([...$('layers').querySelectorAll('.layer-row')].map(row=>row.dataset.layerId)),
     openFolder:id=>{if(session.collapsedFolders.delete(id)){saveCollapsedFolders();renderLayers();}},
     revealPlaced:revealPlacedLayer
   };

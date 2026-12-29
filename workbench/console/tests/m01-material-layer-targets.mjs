@@ -12,7 +12,7 @@ await withUVBrowser(async({base,project,page,until})=>{
       {op:'add',kind:'fill',patch:{name:'样本丙'}}
     ]})});
   if(!prepare.ok)throw Error(await prepare.text());
-  const prepared=await read(),[a,b]=['样本甲','样本乙'].map(name=>prepared.paint.layers.find(l=>l.name===name));
+  const prepared=await read(),[a,b,c]=['样本甲','样本乙','样本丙'].map(name=>prepared.paint.layers.find(l=>l.name===name));
   await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
   await page.locator('[data-area-mode=material]:enabled').click({timeout:45000});
   const row=l=>page.locator('#layers [data-layer-id="'+l.id+'"]');
@@ -48,4 +48,44 @@ await withUVBrowser(async({base,project,page,until})=>{
   assert.deepEqual((await read()).paint.layers,hidden.paint.layers);
   await search.press('Escape');
   console.log('PASS M-01 filtered visibility retains the hidden selection without targeting it for deletion');
+
+  await label(a).click();
+  await page.locator('#toggle-layer-search').click();
+  await search.fill(c.name);
+  await label(c).click({modifiers:[process.platform==='darwin'?'Meta':'Control']});
+  assert.equal(await page.locator('#layers .layer-select[aria-pressed=true]').count(),1);
+  await snapshot('partial-multiple');
+  const count=writes.length;
+  await page.keyboard.press('Delete');await idle();
+  assert.match(await page.locator('#status').textContent(),/1 个所选图层未显示/);
+  await snapshot('partial-warning');
+  assert.equal(writes.length,count,'Delete cannot silently remove selected layers outside the current filter');
+  await page.locator('#delete-material-layer').click();await idle();
+  assert.equal(writes.length,count,'the toolbar button must respect the same filtered selection');
+  await label(c).click({button:'right'});
+  const remove=page.getByRole('menuitem',{name:'删除所选图层',exact:true});
+  assert.ok(await remove.isDisabled());assert.match(await remove.getAttribute('title'),/清除搜索/);
+  await page.keyboard.press('Escape');
+  await search.press('Escape');
+  assert.equal(await page.locator('#layers .layer-select[aria-pressed=true]').count(),2);
+  await label(c).focus();await page.keyboard.press('Delete');
+  await row(c).waitFor({state:'detached'});
+  assert.equal(writes.length,count+1);
+  assert.deepEqual(writes.at(-1),[{op:'remove',ids:[a.id,c.id]}]);
+  await page.keyboard.press('Control+z');await row(c).waitFor();
+  assert.deepEqual((await read()).paint.layers,hidden.paint.layers);
+  console.log('PASS M-01 filtered multi-selection protects hidden layers until the full selection is shown');
+
+  const side=page.locator('[data-area-id=side-bottom]');
+  await side.getByRole('button',{name:'编辑器类型',exact:true}).click();
+  await page.getByRole('option',{name:'材质图层',exact:true}).click();
+  const sideLabel=l=>side.locator('[data-material-layer-id="'+l.id+'"] .editor-layer-name');
+  await sideLabel(a).click();
+  await side.locator('input[type=search]').fill(c.name);
+  await sideLabel(c).click({modifiers:[process.platform==='darwin'?'Meta':'Control']});
+  assert.equal(await page.locator('#layers .layer-select[aria-pressed=true]').count(),2);
+  await page.keyboard.press('Delete');await idle();
+  assert.equal(writes.length,count+1,'the alternate list must use its own filter');
+  await snapshot('side-filtered');
+  console.log('PASS M-01 secondary layer list checks its own filter');
 });

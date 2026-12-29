@@ -189,8 +189,16 @@ export function setupMaterialLayerMenus(ctx,{
     if(!items.length||items.some(lockOwner))return;
     return run(()=>command([{op:'remove',ids}]));
   }
-  function deleteCurrentMaterialTarget(){
+  function hiddenSelection(view,ids){
+    if(!view?.filterText().trim())return '';
+    const shown=view.visibleLayerIds();
+    const count=ids.filter(id=>!shown.has(id)).length;
+    return count?'有 '+count+' 个所选图层未显示，清除搜索后再删除':'';
+  }
+  function deleteCurrentMaterialTarget(view=layerPlacementView){
     if(!session.doc||session.busy||!session.selection.size||maskEditor.isOpen()||surfaceTools.isEditing()||uvSelection.isTransforming())return;
+    const warning=hiddenSelection(view,[...session.selection]);
+    if(warning){$('status').textContent=warning;return;}
     const active=session.selection.size===1?layer():null;
     if(active&&!lockOwner(active)){
       if(selectedEffectId()){
@@ -229,16 +237,16 @@ export function setupMaterialLayerMenus(ctx,{
     }
     handleDeleteKey(event,focusedTarget(event.target));
   });
-  function handleDeleteKey(event,canDelete=true){
+  function handleDeleteKey(event,canDelete=true,view=layerPlacementView){
     if(event.key!=='Delete'&&event.key!=='Backspace')return;
     if(event.defaultPrevented||compositionKey(event)||event.metaKey||event.ctrlKey||event.altKey||event.shiftKey||
        event.target.closest('input,select,textarea,.custom-select,[contenteditable]'))return;
     event.preventDefault();event.stopPropagation();
-    if(canDelete&&!event.repeat)void deleteCurrentMaterialTarget();
+    if(canDelete&&!event.repeat)void deleteCurrentMaterialTarget(view);
   }
   // Additional material editors are mounted outside the primary layer tree.
   document.addEventListener('keydown',event=>{
-    if(event.target.matches?.('[data-material-layer-id] .editor-layer-name[aria-pressed=true]'))handleDeleteKey(event);
+    if(event.target.matches?.('[data-material-layer-id] .editor-layer-name[aria-pressed=true]'))handleDeleteKey(event,true,session.areaSystem?.layerPlacementView());
   });
 
   const materialLayerMenu=createContextActions('材质图层操作',error=>void run(()=>{throw error;}));
@@ -454,8 +462,11 @@ export function setupMaterialLayerMenus(ctx,{
         if(copied)actions.push(name('粘贴蒙版（来自「'+copied.name+'」）','paste',()=>pasteLayerMask(single,origin),editable));
       }
     }
-    actions.push(null,edit(single?.kind==='group'?'解散文件夹':(items.length>1?'删除所选图层':'删除图层'),'trash',
-      ()=>command([{op:'remove',ids}]),canDelete,'Delete'));
+    const warning=hiddenSelection(view,ids);
+    const remove=edit(single?.kind==='group'?'解散文件夹':(items.length>1?'删除所选图层':'删除图层'),'trash',
+      ()=>command([{op:'remove',ids}]),canDelete&&!warning,'Delete');
+    if(warning)remove.title=remove.reason=warning;
+    actions.push(null,remove);
     return actions;
   }
   $('layers').addEventListener('contextmenu',event=>{
