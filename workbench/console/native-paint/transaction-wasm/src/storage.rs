@@ -96,19 +96,25 @@ pub fn workspace_layout(workspace: &Path) -> Result<serde_json::Value, Box<dyn s
 pub fn run(root: &Path) -> io::Result<()> {
     let mut request = Vec::new();
     io::stdin().lock().read_to_end(&mut request)?;
-    write_reply(call(root, &request))
+    let reply = call(root, &request);
+    drop(request);
+    write_reply(io::stdout().lock(), reply, false)
 }
 
 pub fn run_worker() -> io::Result<()> {
-    let mut stdin = io::stdin().lock();
-    let mut stdout = io::stdout().lock();
+    serve(io::stdin().lock(), io::stdout().lock())
+}
+
+fn serve(mut stdin: impl Read, mut stdout: impl Write) -> io::Result<()> {
     let mut header = [0u8; 4];
     loop {
-        match stdin.read_exact(&mut header) {
+        // EOF is clean only between frames. Don't acknowledge a partial header.
+        match stdin.read_exact(&mut header[..1]) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(error) => return Err(error),
         }
+        stdin.read_exact(&mut header[1..])?;
         let folder_len = u32::from_be_bytes(header) as usize;
         if folder_len == 0 || folder_len > 64 * 1024 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid folder length"));
@@ -126,13 +132,9 @@ pub fn run_worker() -> io::Result<()> {
         let mut payload = vec![0u8; payload_len];
         stdin.read_exact(&mut payload)?;
 
-        let reply = format_reply(call(Path::new(&folder), &payload))?;
-        let reply_len: u32 = reply
-            .len()
-            .try_into()
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "reply too large"))?;
-        stdout.write_all(&reply_len.to_be_bytes())?;
-        stdout.write_all(&reply)?;
+        let reply = call(Path::new(&folder), &payload);
+        drop(payload);
+        write_reply(&mut stdout, reply, true)?;
         stdout.flush()?;
     }
 }
@@ -183,23 +185,31 @@ pub fn publish_project(root: &Path, stage: &str, project: &[u8]) -> io::Result<(
     Ok(())
 }
 
-fn format_reply(result: Result<Option<Vec<u8>>, StorageError>) -> io::Result<Vec<u8>> {
-    match result {
-        Ok(Some(value)) => {
-            let mut out = Vec::with_capacity(value.len() + 2);
-            out.push(b'[');
-            out.extend_from_slice(&value);
-            out.push(b']');
-            Ok(out)
-        }
-        Ok(None) => Ok(b"[]".to_vec()),
-        Err(error) => serde_json::to_vec(&error).map_err(Into::into),
+// Keep the existing [value], [] and {error} wire forms without copying a
+// full project snapshot just to surround it with two array delimiters.
+fn write_reply(
+    mut output: impl Write,
+    result: Result<Option<Vec<u8>>, StorageError>,
+    framed: bool,
+) -> io::Result<()> {
+    let (body, wrap) = match result {
+        Ok(value) => (value.unwrap_or_default(), true),
+        Err(error) => (serde_json::to_vec(&error)?, false),
+    };
+    if framed {
+        let len = body.len().checked_add(if wrap { 2 } else { 0 })
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "reply too large"))?;
+        output.write_all(&len.to_be_bytes())?;
     }
-}
-
-fn write_reply(result: Result<Option<Vec<u8>>, StorageError>) -> io::Result<()> {
-    let mut output = io::stdout().lock();
-    output.write_all(&format_reply(result)?)
+    if wrap {
+        output.write_all(b"[")?;
+    }
+    output.write_all(&body)?;
+    if wrap {
+        output.write_all(b"]")?;
+    }
+    Ok(())
 }
 
 #[path = "job_memory.rs"]
@@ -256,5 +266,46 @@ fn execute(action: &str, args: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
             files::append_operation(revision, time, fields).map(|()| flag(true))
         }
         _ => Err(Failure::Invalid),
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    #[test]
+    fn worker_eof_only_between_frames() {
+        // An invalid request gets an error reply without touching the filesystem.
+        let frame = b"\0\0\0\x01.\0\0\0\x01?";
+        for end in 1..frame.len() {
+            let mut output = Vec::new();
+            let error = serve(&frame[..end], &mut output).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+            assert!(output.is_empty());
+        }
+        let mut output = Vec::new();
+        serve(&frame.repeat(2)[..], &mut output).unwrap();
+        let error = serde_json::to_vec(&StorageError::invalid()).unwrap();
+        let mut expected = (error.len() as u32).to_be_bytes().to_vec();
+        expected.extend(error);
+        assert_eq!(output, expected.repeat(2));
+    }
+
+    #[test]
+    fn worker_lengths_include_brackets_and_count_utf8_bytes() {
+        for (body, expected) in [(Some("\"工程\""), "[\"工程\"]"), (None, "[]")] {
+            for framed in [false, true] {
+                let mut output = Vec::new();
+                let value = body.map(|s| s.as_bytes().to_vec());
+                write_reply(&mut output, Ok(value), framed).unwrap();
+                let bytes = if framed {
+                    assert_eq!(output[..4], (expected.len() as u32).to_be_bytes());
+                    &output[4..]
+                } else {
+                    &output[..]
+                };
+                assert_eq!(bytes, expected.as_bytes());
+            }
+        }
     }
 }
