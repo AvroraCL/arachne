@@ -48,7 +48,7 @@ export function createSession(project,getView,error,previewPending){
   let frame=1,playOrigin=1,clip=blankClip(),current={kind:'camera',target:'view'},draft=null;
   let mode='orbit',parent='',pose=[],id,revision,playing=false,loop=studio.loop,raf=0,deadline=0,disposed=false;
   let exportSide=512;
-  let generation=0,playback=0,controller,exporting=false,cancelled=false,writing=false,previousView,focus='',missing='';
+  let generation=0,playback=0,controller,exporting=false,cancelled=false,writing,previousView,focus='',missing='';
   let auto=studio.autoKey,tool='',trail=false,batch,paintKey='',resolved,windowAt,live,rest,readyTargets;
   let selection=new Set(),clipboard=[],preCut,posePreview=null;
   let joints=new Set(),snap=studio.frameSnap;
@@ -216,9 +216,12 @@ export function createSession(project,getView,error,previewPending){
     }catch(e){if(e.name!=='AbortError')throw e;}
   }
   const preview=()=>display().catch(e=>{stop();error(e);});
-  function seek(n,reason='frame'){
+  function seek(n,reason='frame',preserveDraft=false){
+    const pending=preserveDraft?{draft,rest,parent,mode}:null;
     frame=Math.round(Math.min(clip.end,Math.max(clip.start,n)));
-    sample();preview();tell(reason);
+    sample();
+    if(pending&&!track()?.locked)({draft,rest,parent,mode}=pending);
+    preview();tell(reason);
   }
   function select(kind,target,extend=false){
     if(exporting)return;
@@ -237,26 +240,49 @@ export function createSession(project,getView,error,previewPending){
       live?.close();clip=d.paint.animation??blankClip();batch=resolved=readyTargets=null;
       if(!writing||id!==d.id)selection=new Set();
       if(id!==d.id){
+        writing=null;
         soundIndex=0;
         frame=clip.start;current=clip.tracks.length?{kind:clip.tracks[0].kind,target:clip.tracks[0].target}:{kind:'camera',target:'view'};
         focus='';preCut=null;clipboard=[];tool='';joints.clear();
         if(['bone','ik'].includes(current.kind))joints.add(current.target);
       }
-      id=d.id;revision=d.revision;seek(frame,'all');
+      id=d.id;revision=d.revision;
+      // A newer parameter edit belongs to the artist, not to an older save.
+      seek(frame,'all',!!writing&&!!draft&&draft!==writing.draft);
     }else if(previousView!==getView()&&!exporting){preview();tell();}
   }
-  async function write(next,at=frame,selectionAfter){
-    if(writing||exporting)return;
-    const before=selection;
-    stop();writing=true;
+  function busyWrite(){
+    if(!writing)return false;
+    error(Error('正在保存动画，请稍后重试'));return true;
+  }
+  async function write(next,at=frame,selectionAfter,{insert=false}={}){
+    if(exporting)return;
+    const prior=writing;
+    if(prior&&!(insert&&prior.insert&&prior.id===id)){busyWrite();return false;}
+    stop();
     if(next.preview&&(next.preview[0]<next.start||next.preview[1]>next.end))next={...next,preview:undefined};
+    const request={id,frame,current,selection,draft,insert,next};
     try{
-      const result=await project.commands([animationCommand(doc()?.paint.animation,next)],project.origin());
-      if(!disposed&&result?.id===id){
-        if(selectionAfter&&selection===before)selection=selectionAfter;
-        sync();seek(at,'all');return true;
+      const previous=prior?prior.next:doc()?.paint.animation;
+      request.job=project.commands([animationCommand(previous,next)],project.origin(),{after:prior?.job});
+      writing=request;
+      tell('saving');
+      const result=await request.job;
+      if(!disposed&&result?.id===id&&request.id===id&&result.revision===doc()?.revision){
+        if(writing===request&&selectionAfter&&selection===request.selection)selection=selectionAfter;
+        sync();
+        if(writing===request&&frame===request.frame&&current===request.current&&!draft&&
+           (at!==frame||selectionAfter))seek(at,'all');
+        return true;
       }
-    }catch(e){error(e);seek(frame,'all');}finally{writing=false;}
+    }catch(e){
+      if(!disposed&&id===request.id&&(!writing||writing===request)){
+        error(e);
+        if(!draft)seek(frame,'all');
+      }
+    }finally{
+      if(writing===request){writing=null;tell('saved');}
+    }
   }
   function protect(t=track()){
     if(!t?.locked)return false;
@@ -272,12 +298,15 @@ export function createSession(project,getView,error,previewPending){
     const v=current.kind==='camera'&&!draft?packCamera(camera()):(source&&baseRows([source])[0]?.values)??values();
     const ease=key()?.ease;
     const k={frame,values:v,interpolation:mode,...(ease?{ease}:{}),...(key()?.curves?{curves:key().curves}:{})};
+    // Rapid insertions build from the last submitted key, even if the user
+    // has moved the playhead before the server returns its revision.
+    const sourceClip=writing?.insert&&writing.id===id?writing.next:clip;
     if(Array.isArray(channels)){
-      const next=channelKey(clip,current,k,channels,rest||track()?.rest||initial());
+      const next=channelKey(sourceClip,current,k,channels,rest||track()?.rest||initial());
       const t=next.tracks.find(t=>same(t,current));
       if(parent)t.parent=parent;
-      write(next);
-    }else write(keyed(clip,current,k,parent));
+      return write(next,frame,undefined,{insert:true});
+    }else return write(keyed(sourceClip,current,k,parent),frame,undefined,{insert:true});
   }
   function changeKey(patch){
     if(!key()||protect())return;
@@ -338,6 +367,7 @@ export function createSession(project,getView,error,previewPending){
   async function output(type,width,height,progress,options={},directory){
     if(disposed)throw Error('动画会话已关闭');
     if(exporting)throw Error('正在导出动画，请等待当前任务结束');
+    if(writing)throw Error('请等待动画修改保存后再导出');
     stop();
     const view=getView();
     if(!view)throw Error('请等待三维视口载入');
@@ -450,7 +480,7 @@ export function createSession(project,getView,error,previewPending){
   function batchEdit(opts,ids=selection){
     try{
       if(!ids.size&&!opts.clipboard)return;
-      if(writing||exporting)return;
+      if(exporting||busyWrite())return;
       const {next,selected}=editSelectedKeys(clip,ids,opts);
       return write(next,opts.at??frame,selected);
     }catch(e){error(e);}
@@ -550,6 +580,7 @@ export function createSession(project,getView,error,previewPending){
     toggleAuto(){auto=!auto;tell('tool');},
     toggleTrail(){trail=!trail;preview();tell('tool');},
     get selection(){return selection;},
+    get saving(){return !!writing;},
     setSelection(set){selection=set;tell('selection');},
     selectAll(){selection=new Set(clip.tracks.filter(t=>!t.locked).flatMap(t=>t.keys.map(k=>keyId(t,k.frame))));tell('selection');},
     copy(ids=selection){if(ids.size)clipboard=splitKeys(clip,ids,true).picked;},

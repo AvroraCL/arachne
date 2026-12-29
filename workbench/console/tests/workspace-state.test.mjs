@@ -219,6 +219,40 @@ test('queued edits reject stale origins and queued undo never travels into anoth
   const queued=state.travel('undo');state.publish({id:'b',revision:0,paint:{}});await assert.rejects(queued,/切换/);assert.equal(state.document.id,'b');assert.equal(state.document.revision,0);
 });
 
+test('dependent edits precede Undo and stop on failure, intervening changes or a new visit',async()=>{
+  for(const scenario of ['undo','network','intervening','reopen']){
+    const gate=Promise.withResolvers(),started=Promise.withResolvers(),events=[];
+    const doc=revision=>({id:'a',revision,paint:{}});
+    const state=createProjectState({draft(){},write:async(_ops,origin)=>{
+      events.push(['save',origin.revision]);
+      if(origin.revision===4){
+        started.resolve();await gate.promise;
+        if(scenario==='network')throw Error('connection failed');
+      }
+      return doc(origin.revision+1);
+    },travel:async(direction,origin)=>{events.push([direction,origin.revision]);return doc(origin.revision+1);}});
+    state.publish(doc(4));
+    const first=state.commands([{op:'animation'}]);
+    await started.promise;
+    const second=state.commands([{op:'animationPatch'}],state.origin(),{after:first});
+    if(scenario==='undo'){
+      const undo=state.travel('undo');
+      gate.resolve();
+      await Promise.all([first,second,undo]);
+      assert.deepEqual(events,[['save',4],['save',5],['undo',6]]);
+    }else{
+      if(scenario==='intervening')state.publish(doc(6));
+      if(scenario==='reopen'){state.publish({...doc(0),id:'b'});state.publish(doc(5));}
+      const result=Promise.allSettled([first,second]);
+      gate.resolve();
+      const [one,two]=await result;
+      if(scenario==='network')assert.equal(one.status,'rejected');
+      assert.equal(two.status,'rejected',scenario);
+      assert.deepEqual(events,[['save',4]],scenario);
+    }
+  }
+});
+
 test('an image panel edit waits for stroke receipts and rejects unrelated revisions',async()=>{
   for(const [receipts,expected] of [[[5,6],true],[[6],false]]){
     const gate=Promise.withResolvers(),writes=[];

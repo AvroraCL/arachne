@@ -90,4 +90,52 @@ await withUVBrowser(async({base,project,page,until})=>{
   assert.deepEqual(writes,[],'a filtered-out graph has no editable keys');
   assert.equal((await read()).revision,revision);
   console.log('M-01 graph: sparse axes, paste, toolbar, I, filtered Delete and key navigation preserved the camera');
+
+  await field.fill('');await focus();
+  const delayed=async work=>{
+    const gate=Promise.withResolvers();
+    let waiting=false;
+    await page.route('**/paint/commands*',async route=>{
+      const response=await route.fetch();
+      waiting=true;
+      await gate.promise;
+      await route.fulfill({response});
+    },{times:1});
+    try{
+      await press('ArrowRight');await press('i');
+      await until(()=>waiting,'首个插帧请求');
+      await press('ArrowRight');await press('ArrowRight');await press('i');
+      assert.match(await area.locator('.motion-clock').textContent(),/正在保存动画/);
+      await work();
+    }finally{gate.resolve();}
+  };
+  const xValue=page.locator('input[data-flow="motion.object.0"]:visible').first();
+  await delayed(async()=>{
+    await press('ArrowRight');
+    await xValue.dblclick();
+    const edit=page.locator('.workspace-range-editor:visible');
+    await edit.fill('5.5');await edit.press('Enter');
+    await focus();
+    assert.equal(await xValue.inputValue(),'5.5');
+  });
+  const after=async count=>{
+    revision+=count;
+    await until(async()=>!((await area.locator('.motion-clock').textContent()).includes('正在保存'))&&
+      (await read()).revision>=revision,'延迟操作已确认');
+    const p=await read();
+    assert.equal(p.revision,revision);
+    assert.deepEqual(p.paint.animation.tracks[1],initial.paint.animation.tracks[1]);
+    return p.paint.animation.tracks[0].keys;
+  };
+  const saved=await after(2);
+  assert.deepEqual(saved.filter(k=>k.frame===3||k.frame===5).map(k=>k.channels),[[0],[0]]);
+  assert.equal(await current.inputValue(),'6');
+  assert.equal(await xValue.inputValue(),'5.5','an older receipt cannot erase a newer draft');
+  await press('i');
+  assert.equal((await after(1)).find(k=>k.frame===6).values[0],5.5);
+  await delayed(()=>press('Control+z'));
+  const undone=await after(3);
+  assert.ok(undone.some(k=>k.frame===7));
+  assert.ok(!undone.some(k=>k.frame===9));
+  console.log('PASS M-01 delayed key insertion, navigation, draft value and immediate undo');
 });

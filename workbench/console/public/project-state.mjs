@@ -132,7 +132,7 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
       draft(operation||null);return true;
     },
     acceptExternalDraft:acceptDraft,
-    async commands(operations,origin,{rebase=false}={}){
+    async commands(operations,origin,{rebase=false,after}={}){
       origin={...(origin??this.origin())};
       const material=doc?.source?.material;
       let source=revision(origin);
@@ -150,7 +150,14 @@ export function createProjectState({write,travel,draft,selectLayer,selectResourc
         }
       }
       return enqueue(async()=>{
-        if(rebase&&!origin.strokeRequestId&&doc&&doc.id===origin.id&&project.visit()===visit&&doc.revision>origin.revision){
+        if(after){
+          // A dependent edit is already in the queue ahead of a subsequent
+          // Undo. Advance only to its exact predecessor, never past other work.
+          const prior=await after;
+          if(!prior||origin.id!==prior.id||doc?.id!==prior.id||doc.revision!==prior.revision)
+            throw Error('上一条修改已变化，请重新编辑');
+          origin.revision=prior.revision;source=revision(origin);
+        }else if(rebase&&!origin.strokeRequestId&&doc&&doc.id===origin.id&&project.visit()===visit&&doc.revision>origin.revision){
           origin.revision=doc.revision;source=revision(origin);
         }
         if(project.apply({action:'write',origin:source,visit})===null)throw Error('工程修订已变化，请重新编辑');

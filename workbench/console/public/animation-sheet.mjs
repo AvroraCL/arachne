@@ -176,7 +176,7 @@ export function mountSheet(ctx,s,groups){
     const moving=drag?.shift||delta!==0||drag?.value!=null;
     const time=drag?.conflict||(moving?(drag.duplicate?'复制':'移动')+'  '+count+' 项    '+(delta>0?'+':'')+
       (drag.typed||delta)+' 帧'+(drag.value==null?'':'    数值 '+Number(drag.value.toFixed(5))):
-      s.missing||((s.frame-start)/fps).toFixed(2)+' s  /  '+((end-start+1)/fps).toFixed(2)+' s');
+      s.saving?'正在保存动画':s.missing||((s.frame-start)/fps).toFixed(2)+' s  /  '+((end-start+1)/fps).toFixed(2)+' s');
     if(clock.textContent!==time)clock.textContent=time;
     clock.classList.toggle('missing',!!(drag?.conflict||s.missing));
     const hint=moving||s.playing?'':valueMode?'拖动关键帧调整帧号和数值':graph?'选中区间起点，设为贝塞尔后拖动手柄':'';
@@ -468,6 +468,7 @@ export function mountSheet(ctx,s,groups){
     if(cancelMenu||abortDrag()){e.preventDefault();e.stopPropagation();cancelMenu=false;}
   };
   function draw(reason){
+    if((reason==='saving'||reason==='saved')&&range){status();return;}
     if(drag&&(reason==='escape'||changedTarget()))cancelDrag();
     const layered=s.playing&&!graph&&!drag;
     if(layered&&reason==='frame'&&!cursor.hidden&&visible(s.frame)&&cursorScale===(devicePixelRatio||1)){
