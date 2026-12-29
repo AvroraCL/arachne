@@ -2988,8 +2988,26 @@ export function createImagePanel(type,ctx){
   let menuTarget=null,reorder=null,dropRow=null;
   let stackDocument='',renaming=null,bar=null,disposed=false;
   let selectedRows=new Set(),selectionAnchor=null,selectionContext='',renderedRows=[];
-  const collapsedGroups=new Set((Array.isArray(ctx.state?.collapsedImageGroups)?ctx.state.collapsedImageGroups:[])
-    .filter(value=>typeof value==='string').slice(-256));
+  // Layer IDs are local to one board. Migrate the former unscoped list
+  // once, when the first board is actually available.
+  const groupFolds=new Map();
+  let collapsedGroups=new Set(),legacyFolds=[];
+  for(const entry of Array.isArray(ctx.state?.collapsedImageGroups)?ctx.state.collapsedImageGroups.slice(-256):[]){
+    if(typeof entry==='string')legacyFolds.push(entry);
+    else if(Array.isArray(entry)&&entry.length===3&&entry.every(v=>typeof v==='string')){
+      const [id,board,group]=entry;
+      boardFolds(id,board).add(group);
+    }
+  }
+  function boardFolds(id,board){
+    const key=JSON.stringify([id,board]);
+    if(!groupFolds.has(key))groupFolds.set(key,{id,board,groups:new Set()});
+    return groupFolds.get(key).groups;
+  }
+  function savedFolds(){
+    return legacyFolds.concat([...groupFolds.values()].flatMap(({id,board,groups})=>
+      [...groups].map(group=>[id,board,group]))).slice(-256);
+  }
   const selectionKey=(origin,layerId=origin.layerId,target=origin.target)=>JSON.stringify([origin.id,origin.documentId,layerId,target]);
   function setRowSelection(ids,active,anchor=active){
     const origin=imageSelectionOrigin(project);
@@ -3999,6 +4017,13 @@ export function createImagePanel(type,ctx){
   function sync(event){
     if(disposed)return;
     const doc=project.document;if(!doc)return;const image=currentDocument(project),layer=currentLayer(project),c=project.imageContext;
+    if(type==='layers'&&image){
+      collapsedGroups=boardFolds(doc.id,c.documentId);
+      if(legacyFolds.length){
+        for(const id of legacyFolds)collapsedGroups.add(id);
+        legacyFolds=[];
+      }
+    }
     const reveal=type==='layers'&&layer&&event?.kind==='imageSelection'&&event.reveal;
     if(reveal){
       let revealed=false;
@@ -4282,7 +4307,7 @@ export function createImagePanel(type,ctx){
   return {
     sync,kind:type==='layers'?'imageLayers':'imageProperties',domain:'image',
     editCommand:name=>name==='selectAll'&&type==='layers'?selectAllRows():undefined,
-    getState:()=>toggle?{layerFilterOpen:filterOpen,layerQuery:search.value,layerKind:kind.value,collapsedImageGroups:[...collapsedGroups].slice(-256)}:{curveChannel},
+    getState:()=>toggle?{layerFilterOpen:filterOpen,layerQuery:search.value,layerKind:kind.value,collapsedImageGroups:savedFolds()}:{curveChannel},
     isEditing:()=>!!renaming||!!reorder||!!adjustmentEditing||!!groupDialog?.open,
     activate(){project.setEditorDomain('image');},
     dispose(){
