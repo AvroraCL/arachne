@@ -1570,12 +1570,39 @@ export function createDocumentEditor(ctx,bridge){
   }
   front.oninput=()=>{bridge.setColor(colorTarget(),'foreground',front.value);syncColors();};back.oninput=()=>{bridge.setColor(colorTarget(),'background',back.value);syncColors();};
   function colorKey(key){bridge.colorKey(key,colorTarget());syncColors();painter.render();}
+  function temporaryHand(){return space||nav&&!nav.rotation&&!nav.scrub&&mode!=='orbit';}
+  function toolHints(transforming){
+    if(nav){
+      if(nav.rotation)return [['Esc','取消旋转'],['Shift','每 15° 吸附']];
+      if(nav.scrub)return [['Esc','取消缩放'],['左右拖动','缩放']];
+      return [['Esc','取消平移'],['滚轮','缩放']];
+    }
+    if(space||mode==='orbit'&&!transforming)return [['拖动','平移'],['滚轮','缩放'],['Home','适应画布']];
+    if(layoutTransform)return [['Enter','应用'],['Esc','取消'],['Shift',layoutLinked?'自由缩放':'等比缩放'],['Alt','中心缩放'],['右键','变换菜单']];
+    if(transforming)return [['Enter','确认'],['Esc','取消'],['Shift','等比']];
+    const size=['[ / ]','笔刷大小'];
+    switch(mode){
+      case 'zoom':return [['左右拖动','缩放'],['Alt+单击','缩小'],['单击','放大']];
+      case 'rotateView':return [['拖动','旋转视图'],['Shift','每 15° 吸附']];
+      case 'pen':return penTool?.hints()??[];
+      case 'refineEdge':return edgeTool?.hints()??[];
+      case 'clone':case 'heal':return [['Alt+单击','设置取样点'],size];
+      case 'spot':return [size,['拖动','修复污点']];
+      case 'sample':return [['单击','取样前景色'],['X','交换前背景色']];
+      case 'paint':case 'mask':return [size,...(mode==='paint'?[['Alt','吸色']]:[]),['X','交换前背景色']];
+      case 'move':return [...(colorTarget()==='mask'?[]:[['Alt+拖动','复制']]),['Shift','限制方向'],['Esc','取消']];
+      default:return [['B','画笔'],['M','选区'],['V','移动'],['X','交换前背景色']];
+    }
+  }
+  function syncToolHints(transforming=selection?.isTransforming()){
+    setShortcutHints(shortcutHints,toolHints(transforming||layoutTransform));
+  }
   function syncToolName(transforming=selection?.isTransforming(),boundary=selection?.isTransformingBoundary()){
     transforming||=layoutTransform;
     const layer=currentLayer(project);
     const moveName=colorTarget()!=='mask'?'移动图层':layer?.maskLinked===false?'移动蒙版':'移动图层和蒙版';
     moveButton.title=colorTarget()==='mask'?moveName+' (V)，点击链条切换联动':'移动图层 · V · Alt 拖动或方向键复制 · Shift 加选或限制方向 · 双击文字编辑';
-    const caption=space?'临时抓手':transforming?(boundary?'变换选区边界':'自由变换'):{zoom:'缩放',orbit:'抓手',rotateView:'旋转视图',move:moveName,warp:'图层变形',paint:elements['brush-erase'].checked?'橡皮擦':'画笔',mask:elements['brush-erase'].checked?'蒙版橡皮擦':'蒙版画笔',select:selectionNames[selectionShape],sample:'取样',refineEdge:'局部修边',pen:'钢笔',text:'文字',gradient:'渐变',bucket:'油漆桶',clone:'仿制图章',heal:'修复画笔',spot:'污点修复画笔',shape:'形状'}[mode];
+    const caption=temporaryHand()?'临时抓手':transforming?(boundary?'变换选区边界':'自由变换'):{zoom:'缩放',orbit:'抓手',rotateView:'旋转视图',move:moveName,warp:'图层变形',paint:elements['brush-erase'].checked?'橡皮擦':'画笔',mask:elements['brush-erase'].checked?'蒙版橡皮擦':'蒙版画笔',select:selectionNames[selectionShape],sample:'取样',refineEdge:'局部修边',pen:'钢笔',text:'文字',gradient:'渐变',bucket:'油漆桶',clone:'仿制图章',heal:'修复画笔',spot:'污点修复画笔',shape:'形状'}[mode];
     editTarget.hidden=!layer;
     if(layer){
       const label=project.imageContext?.target==='mask'?'蒙版':
@@ -1584,23 +1611,12 @@ export function createDocumentEditor(ctx,bridge){
       if(targetKind.textContent!==label)targetKind.textContent=label;
       editTarget.title=layer.name+' · '+label;
     }
-    if(shortcutHints){
-      const brushMode=['paint','mask','clone','heal','spot'].includes(mode);
-      const hints=layoutTransform
-        ?[['Enter','应用'],['Esc','取消'],['Shift',layoutLinked?'自由缩放':'等比缩放'],['Alt','中心缩放'],['右键','变换菜单']]
-        :transforming
-        ?[['Enter','确认'],['Esc','取消'],['Shift','等比']]
-        :brushMode
-          ?[['[ / ]','笔刷大小'],['Alt','吸色'],['X','前背景色']]
-          :mode==='move'&&colorTarget()!=='mask'
-            ?[['Alt+拖动','复制'],['Shift','限制方向'],['Esc','取消']]
-            :[['B','画笔'],['M','选区'],['V','变换'],['X','前背景色']];
-      setShortcutHints(shortcutHints,hints);
-    }
+    syncToolHints(transforming);
     if(ctx.root.dataset.statusTool!==caption)ctx.root.dataset.statusTool=caption;
     if(toolName.textContent===caption)return;
+    const hand=toolName.textContent==='临时抓手'||caption==='临时抓手';
     toolName.textContent=caption;
-    parameters.scrollLeft=0;
+    if(!hand)parameters.scrollLeft=0;
     syncParameterEdges();
   }
   function setMode(next){
@@ -1808,7 +1824,7 @@ export function createDocumentEditor(ctx,bridge){
       nav.rotation={center,start:pointerAngle(event,center),nearCenter:Math.hypot(event.clientX-center[0],event.clientY-center[1])<20};
       compass.hidden=false;layout();
     }
-    painter.refreshUVCursor();stage.setPointerCapture(event.pointerId);event.preventDefault();event.stopImmediatePropagation();
+    syncToolName();painter.refreshUVCursor();stage.setPointerCapture(event.pointerId);event.preventDefault();event.stopImmediatePropagation();
   },{capture:true,signal});
   function updateNavigation(event){
     if(nav.scrub){
@@ -1840,7 +1856,7 @@ export function createDocumentEditor(ctx,bridge){
     nav=null;compass.hidden=true;
     if(cancel){({zoom,pan,angle}=initial);layout();}
     if(selection.hasSelection())selection.render();
-    painter.refreshUVCursor();
+    syncToolName();painter.refreshUVCursor();
     if(stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
     return true;
   }
@@ -2201,7 +2217,7 @@ export function createDocumentEditor(ctx,bridge){
     event.preventDefault();event.stopImmediatePropagation();
     void canvasText.commit().then(ok=>{if(ok&&!disposed&&button.isConnected)button.click();});
   },{capture:true,signal});
-  penTool=createDrawingPenTool({stage,canvas,parameters,signal,context:()=>{
+  penTool=createDrawingPenTool({stage,canvas,parameters,signal,onHintsChange:syncToolHints,context:()=>{
     const image=currentDocument(project),origin=imageSelectionOrigin(project);
     return {origin,layer:editableImageLayer(project),layers:image?.layers,owner:image?[origin.id,origin.documentId]:null,paths:image?.paths??[],
       enabled:!!image&&!pendingImageEdit&&!bridge.busy()&&!space&&!nav&&!canvasText.isEditing()&&!selection.isTransforming()};
@@ -2211,7 +2227,7 @@ export function createDocumentEditor(ctx,bridge){
     remove:(origin,id)=>commandAt(project,origin,{action:'deletePath',patch:{id}}),
     select:selection.fromPath,onError:ctx.error,onChange:()=>{sync();ctx.onChange();}
   });
-  edgeTool=createImageEdgeTool({stage,canvas,parameters,signal,settings:state.edgeRefine,context:()=>{
+  edgeTool=createImageEdgeTool({stage,canvas,parameters,signal,onHintsChange:syncToolHints,settings:state.edgeRefine,context:()=>{
     const layer=editableImageLayer(project),image=currentDocument(project),origin=imageSelectionOrigin(project);
     const usable=!!image&&!bridge.busy()&&!pendingImageEdit&&!space&&!nav&&!strokeQueue.size&&!selection.isTransforming();
     const source=layer&&['image','pixel','shape'].includes(layer.kind)?{layerId:layer.id,origin,region:selection.snapshot()}:null;

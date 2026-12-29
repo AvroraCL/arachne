@@ -8,7 +8,7 @@ const modifier=event=>event.metaKey||event.ctrlKey;
 const emptyView={id:'',name:'',selected:null,building:false,closed:false,count:0};
 const emptyPaths=[];
 
-export function createImagePenTool({stage,canvas,parameters,signal,context,save,remove,select,onError,onChange}){
+export function createImagePenTool({stage,canvas,parameters,signal,context,save,remove,select,onError,onChange,onHintsChange}){
   const tools=el('div','editor-toolbar document-pen-options'),notice=el('output','document-pen-notice');
   const saved=el('select');saved.setAttribute('aria-label','钢笔路径');
   const name=el('input');name.type='text';name.maxLength=100;name.placeholder='路径名称';name.setAttribute('aria-label','路径名称');
@@ -86,8 +86,8 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
     store.disabled=!usable||!count||!!drag;
     convert.disabled=selectionMode.disabled=!usable||!closed||!!drag;
     syncSelectMenu(saved);syncSelectMenu(selectionMode);
-    notice.textContent=lastError||(closed?'拖动锚点或方向柄修整轮廓':building?
-      '点起点或 Enter 闭合 · ⌘ / Ctrl + Enter 保留开放路径':'单击加点 · 拖动拉出曲线');
+    notice.textContent=lastError||(closed?'拖动锚点或方向柄修整轮廓':building&&count>=2?
+      '点起点或 Enter 闭合 · Esc 保留开放路径':count&&!building?'拖动锚点修整 · 单击空白新建路径':'单击加点 · 拖动拉出曲线');
     if(!count)return;
     const at=canvasCoordinates(canvas).toLocal(stage.getBoundingClientRect());
     const {anchors,controls,directions,curves}=pen.guide(count,selected);
@@ -167,7 +167,7 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
     lastError='';
     if(result==='drag'){
       drag={pointer:event.pointerId,client:[event.clientX,event.clientY]};
-      stage.setPointerCapture(event.pointerId);
+      stage.setPointerCapture(event.pointerId);onHintsChange?.();
     }
     stage.focus({preventScroll:true});
     event.preventDefault();event.stopImmediatePropagation();layout();
@@ -205,5 +205,12 @@ export function createImagePenTool({stage,canvas,parameters,signal,context,save,
     if(['Delete','Backspace'].includes(event.key)&&!modifier(event))return change('removeAnchor');
     return false;
   }
-  return {layout,setActive,key,cancelDrag,travel,isEditing:()=>!!drag||writing};
+  function hints(){
+    if(drag)return [['Esc','取消本次操作']];
+    if(view.closed)return [['Enter','转为选区'],['拖动','调整锚点'],['Alt','单独调整方向柄']];
+    if(view.building)return [...(view.count>=2?[['Enter','闭合路径']]:[['单击','添加锚点']]),['Esc','保留开放路径'],['Shift','限制方向']];
+    if(view.count)return [['单击空白','新建路径'],['拖动','调整锚点'],...(view.count>=2?[['Enter','闭合路径']]:[])];
+    return [['单击','添加锚点'],['拖动','拉出曲线']];
+  }
+  return {layout,setActive,key,cancelDrag,travel,hints,isEditing:()=>!!drag||writing};
 }

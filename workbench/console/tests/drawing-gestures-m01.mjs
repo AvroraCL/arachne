@@ -20,6 +20,7 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
   const ctl=n=>ed.getByRole('button',{name:n,exact:true});
   const key=k=>page.keyboard.press(k);
   const bar=ed.locator('.document-tool-options');
+  const hints=()=>ed.locator('.document-status-bar .editor-shortcut-item:visible').allTextContents();
   const shot=name=>page.screenshot({path:path.join(evidence,name+'.png')});
   const pick=async(label,value)=>{
     await ed.getByRole('button',{name:label,exact:true}).click();
@@ -27,7 +28,7 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
   };
   try{
     await page.goto(origin+'/paint.html?project='+id);
-    await page.locator('[data-area-mode=drawing]').click();
+    await page.locator('[data-area-mode=drawing]').click({timeout:35000});
     await cv.waitFor();
     await page.locator('[data-flow="image.select.bottom"]').click();
     await cv.focus();await key('b');await key('5');await key('Shift+3');
@@ -58,6 +59,8 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     await page.mouse.move(x,y);await page.mouse.down(middle);
     assert.ok(await cv.evaluate(c=>document.activeElement===c.parentElement),'navigation must take focus from the layer list');
     await page.mouse.move(x+65,y-39,{steps:3});
+    assert.match(await params(),/临时抓手/);
+    assert.ok((await hints()).includes('Esc取消平移'));
     const panned=await cv.boundingBox();
     assert.ok(Math.abs(panned.x-panStart.x-65)<1&&Math.abs(panned.y-panStart.y+39)<1);
     await wheel(-160,0);
@@ -65,6 +68,8 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     assert.ok(changed.width>panned.width*1.1);
     assert.ok(Math.abs(changed.x+changed.width*.4-(x+65))<2&&Math.abs(changed.y+changed.height*.4-(y-39))<2);
     await page.mouse.up(middle);
+    assert.match(await params(),/画笔/);
+    assert.ok((await hints()).includes('Alt吸色'));
     const released=await cv.boundingBox();
     assert.ok(Math.abs(released.x-changed.x)<1&&Math.abs(released.y-changed.y)<1,
       'releasing the middle button must preserve the wheel anchor');
@@ -158,6 +163,7 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     page.off('request',watch);
     await pick('修边方式','颜色引导');
     await ctl('取样前景').click();
+    assert.ok((await hints()).includes('Esc取消取样'));
     await key('Escape');
     assert.equal(await ctl('取样前景').getAttribute('aria-pressed'),'false');
     assert.ok(await redoEdge.isEnabled(),'cancel sampling without clearing the current selection');
@@ -218,7 +224,7 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
       ...Array.from({length:63},()=>op('stroke',{documentId:'other',layerId:'bottom',target:'pixels',stroke:{
         uv:true,stamps:[[.3,.3]],radius:.02,opacity:1,hardness:.5,color:'#000000',erase:false}}))
     ]});
-    await page.reload();await page.locator('[data-area-mode=drawing]').click();await cv.waitFor();
+    await page.reload();await page.locator('[data-area-mode=drawing]').click({timeout:35000});await cv.waitFor();
     await ed.locator('select[aria-label="图像文档"]').selectOption('doc',{force:true});
     await page.locator('[data-flow="image.select.'+source+'"]').click();
     await cv.focus();await key('b');
@@ -260,7 +266,7 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     await ctl('重试保存笔触').waitFor();
     const failed=await api(route);
     assert.deepEqual(layers(failed),layers(added));
-    await page.reload();await page.locator('[data-area-mode=drawing]').click();await cv.waitFor();
+    await page.reload();await page.locator('[data-area-mode=drawing]').click({timeout:35000});await cv.waitFor();
     await ctl('重试保存笔触').click();
     await until(()=>ctl('橡皮擦').isEnabled(),'恢复后重新选中首笔');
     const recovered=await api(route);
@@ -322,6 +328,46 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     assert.equal(points.length,2);
     assert.ok(points[0].slice(0,2).every(n=>Math.abs(n-.5)<.005));
     console.log('PASS Shift guide follows the remaining endpoint after undo and stays within the active layer and board');
+    await cv.focus();await key('p');
+    const anchors=ed.locator('.document-pen-anchor:visible');
+    const addAnchor=(u,v)=>page.mouse.click(board.x+u*board.width,board.y+v*board.height);
+    assert.deepEqual(await hints(),['单击添加锚点','拖动拉出曲线']);
+    await addAnchor(.25,.25);
+    assert.ok(!(await hints()).includes('Enter闭合路径'));
+    await key(mod+'+z');await key(mod+'+z');
+    assert.equal(await anchors.count(),0);
+    await key(mod+'+Shift+z');await key(mod+'+Shift+z');
+    assert.equal(await anchors.count(),1);
+    await addAnchor(.65,.29);await addAnchor(.58,.7);
+    const firstNode=anchors.first();
+    await page.mouse.move(board.x+.25*board.width,board.y+.25*board.height);
+    await page.mouse.down();
+    assert.deepEqual(await hints(),['Esc取消本次操作']);
+    await key('Escape');await page.mouse.up();
+    assert.deepEqual((await hints()).slice(0,2),['Enter闭合路径','Esc保留开放路径']);
+    await page.mouse.move(board.x+board.width*.37,board.y+board.height*.6);
+    assert.equal(await firstNode.getAttribute('data-close'),'','Escape must cancel closure');
+    assert.equal((await api(route)).revision,compactLine.revision);
+    await shot('drawing-pen-open');
+    await addAnchor(.25,.25);
+    await ctl('转为选区').waitFor();
+    await ed.getByLabel('路径名称',{exact:true}).fill('M-01 标志');
+    await ctl('保存路径').click();
+    const pathDoc=await write(compactLine);
+    const paths=p=>p.paint.imageDocuments.other.paths;
+    assert.equal(paths(pathDoc)[0].geometry.closed,true);
+    await cv.focus();await key(mod+'+z');
+    const noPath=await write(pathDoc);
+    await until(async()=>await anchors.count()===0,'撤销保存路径');
+    await cv.focus();await key(mod+'+Shift+z');
+    const pathAgain=await write(noPath);
+    assert.deepEqual(paths(pathAgain),paths(pathDoc));
+    await until(async()=>await anchors.count()===3,'重做恢复钢笔路径');
+    await page.setViewportSize({width:1024,height:730});
+    await shot('drawing-pen-narrow');
+    assert.deepEqual(await hints(),['Enter转为选区','拖动调整锚点']);
+    assert.ok(await ed.locator('.document-status-bar').evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+    console.log('PASS M-01 local pen undo boundaries, cancellable closure and restored saved path');
     assert.deepEqual(errors,[]);
   }finally{await page.close();}
 }

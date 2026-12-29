@@ -64,6 +64,7 @@ export function createDrawingPenTool(options){
       action.disabled=!selected||!!drag||!state.enabled||writing;
     }
     pen.setActive(active&&!editing);
+    if(active)options.onHintsChange?.();
     if(!editing){drawnKey=null;paths=[];overlay.replaceChildren();return;}
     stage.toggleAttribute('data-image-pen',true);
     const at=canvasCoordinates(canvas).toLocal(stage.getBoundingClientRect());
@@ -170,6 +171,11 @@ export function createDrawingPenTool(options){
     }
     return false;
   }
-  return {layout,key,cancelDrag,setActive(next){active=next;layout();},
+  function hints(){
+    if(!editing)return pen.hints();
+    if(drag)return [['Esc','取消拖动'],['Shift','限制方向']];
+    return [['拖动','调整节点'],['Alt','单独调整方向柄'],...(selected?[['Delete','删除节点']]:[])];
+  }
+  return {layout,key,cancelDrag,hints,setActive(next){active=next;layout();},
     travel:direction=>!editing&&pen.travel(direction),isEditing:()=>writing||!!drag||pen.isEditing()};
 }

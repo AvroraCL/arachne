@@ -231,7 +231,7 @@
   padding-inline:3px;font-size:12px;
 }
 @container (max-width:1220px){
-  .document-tool-options:has(.document-layout-options:not([hidden])){
+  .document-tool-options:has(:is(.document-layout-options,.document-pen-options):not([hidden])){
     gap:4px;padding-inline:5px;
     & .document-current-tool{min-width:0;width:auto;padding-inline-end:5px}
     & .document-edit-target{font-size:0;gap:0;padding-inline:5px}
@@ -292,6 +292,13 @@
   background:var(--gradient-preview),repeating-conic-gradient(#474747 0 25%,#626262 0 50%) 0/8px 8px
 }
 .document-status-bar{grid-row:3;grid-column:1/-1}
+@container (min-width:480px) and (max-width:740px){
+  .document-status-bar>.editor-shortcut-hints{display:inline-flex}
+  .document-status-bar .editor-shortcut-item:nth-child(n+3){display:none}
+}
+@container (max-width:580px){
+  .document-status-bar .editor-shortcut-item:nth-child(n+2){display:none}
+}
 .document-clipboard-notice{color:var(--chrome-text)}
 .document-clipboard-notice:empty{display:none}
 .document-empty{position:absolute;inset:0;display:flex;justify-content:center;align-items:center;flex-direction:column;gap:12px;color:#aaa;font-size:13px}

@@ -2,7 +2,7 @@ import {enhanceSelectMenu} from './paint-select.mjs';
 import {canvasCoordinates,canvasPoint} from './image-canvas-coordinates.mjs';
 import {createImageEdgeStroke,imageEdgeContains,planEdgeInspection} from './uv-selection-geometry.mjs';
 
-export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},context,apply,travel,loadMask,saveMask,onChange,onError}){
+export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},context,apply,travel,loadMask,saveMask,onChange,onError,onHintsChange}){
   const tools=document.createElement('div');tools.className='editor-toolbar document-edge-options';tools.hidden=true;
   const notice=document.createElement('span');notice.className='document-pen-notice';
   function number(label,min,max,value){
@@ -107,6 +107,7 @@ export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},
     radius.disabled=amount.disabled=!!gesture||sampling;
     undo.disabled=sampling||!!gesture||!state.canUndo;redo.disabled=sampling||!!gesture||!state.canRedo;
     cursorAvailable=!!available;
+    if(active)onHintsChange?.();
     drawGesture();
   }
   function drawGesture(){
@@ -178,5 +179,10 @@ export function createImageEdgeTool({stage,canvas,parameters,signal,settings={},
   stage.addEventListener('pointerleave',()=>{lastPointer=null;drawGesture();},{signal});
   for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,finish,{signal,capture:true});
   function setActive(value){active=value;if(!active){cancel();sample=null;}sync();}
-  return {sync,setActive,cancel,getState,isEditing:()=>!!gesture||sampling};
+  function hints(){
+    if(sample)return [['单击',sample==='foreground'?'取样前景':'取样背景'],['Esc','取消取样']];
+    if(gesture)return [['Esc','取消修边']];
+    return cursorAvailable?[['拖动','局部修边'],['滚轮','缩放']]:[['M','建立选区']];
+  }
+  return {sync,setActive,cancel,getState,hints,isEditing:()=>!!gesture||sampling};
 }
