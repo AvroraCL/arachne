@@ -2033,9 +2033,9 @@ export function createDocumentEditor(ctx,bridge){
     if(!canCut())return false;
     const origin=imageSelectionOrigin(project),region=selection.clip();
     clearClipboardNotice();cutting=true;sync();
-    status.textContent='正在剪切 4K 像素…';
+    status.textContent='正在剪切像素…';
     void run(async()=>{
-      const copied=await copyImagePixels(origin,region,{cut:true});
+      const copied=await copyImagePixels(origin,region,{cut:true,doc:currentDocument(project)});
       const current=imageSelectionOrigin(project);
       if(disposed)throw Error('原图层已变化，请重新剪切');
       await commandAt(project,origin,planClipboardEdit({action:'cut',origin,current,region}));
@@ -2100,8 +2100,8 @@ export function createDocumentEditor(ctx,bridge){
     if(!canCopy(merged))return false;
     const origin=imageSelectionOrigin(project),region=selection.clip()||{clip:documentClip(currentDocument(project))};
     clearClipboardNotice();copying=true;syncClipboard();
-    status.textContent=merged?'正在复制可见图层…':'正在复制 4K 像素…';
-    void copyImagePixels(origin,region,{merged}).then(({width,height})=>{
+    status.textContent=merged?'正在复制可见图层…':'正在复制像素…';
+    void copyImagePixels(origin,region,{merged,doc:currentDocument(project)}).then(({width,height})=>{
       reportClipboard(origin,`${merged?'已合并复制':'已复制'} ${width} × ${height} px`);
     }).catch(error=>{
       if(!disposed&&error.name!=='AbortError'){status.textContent=error.message;ctx.error(error);}
@@ -2186,7 +2186,8 @@ export function createDocumentEditor(ctx,bridge){
       if(disposed)return;
       let placement=position??{x:.5,y:.5};
       if(prepared.size&&placement.scale===undefined){
-        placement=imageClipboardPlacement(...prepared.size,[placement.x,placement.y],!pixelSize);
+        placement=imageClipboardPlacement(...prepared.size,position?[position.x,position.y]:undefined,
+          !pixelSize,pixelSize?currentDocument(project):undefined);
       }
       await bridge.importDocumentAsset(prepared.file,origin,layerId,{...placement,...insertion},prepared.format,pixelSize);
       if(!disposed)selectAddedLayer(project,origin,layerId);
@@ -2195,7 +2196,7 @@ export function createDocumentEditor(ctx,bridge){
   function pasteSelection(inPlace=false){
     const entry=copiedImage();
     if(!entry||!canPaste()||!canInsertImage(project))return false;
-    importFile(entry.file,imageClipboardPaste(entry,project.document.id,project.imageContext?.documentId,inPlace));
+    importFile(entry.file,imageClipboardPaste(entry,project.document.id,project.imageContext?.documentId,inPlace,currentDocument(project)));
     return true;
   }
   function pasteSystemImage(){

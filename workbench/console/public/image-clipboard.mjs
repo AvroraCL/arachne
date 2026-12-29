@@ -1,16 +1,24 @@
+import {documentClip,editingSide} from './image-document-size.mjs';
 import {clipboardPngGeometry,planClipboardEdit} from './uv-selection-geometry.mjs';
 
 export const clipboardImageLimit=24*1024*1024;
 const listeners=new Set();
 let clipboard=null,request=null;
 
-export function imageClipboardPlacement(width,height,center,fit=false){
-  return planClipboardEdit({action:'placement',width,height,center,fit});
+const nativeGrid=doc=>!!doc&&Math.max(doc.width,doc.height)>editingSide;
+function boardCenter(doc){
+  if(!doc)return;
+  const [x,y,x1,y1]=documentClip(doc);
+  return [(x+x1)/2,(y+y1)/2];
 }
 
-export function imageClipboardPaste({width,height,center,projectId,documentId},destinationProject,destinationDocument,inPlace){
+export function imageClipboardPlacement(width,height,center,fit=false,doc){
+  return planClipboardEdit({action:'placement',width,height,center:center??boardCenter(doc),fit,native:nativeGrid(doc)});
+}
+
+export function imageClipboardPaste({width,height,center,projectId,documentId},destinationProject,destinationDocument,inPlace,doc){
   return planClipboardEdit({action:'paste',image:{width,height,center,projectId,documentId},
-    projectId:destinationProject,documentId:destinationDocument,inPlace});
+    projectId:destinationProject,documentId:destinationDocument,inPlace,center:boardCenter(doc),native:nativeGrid(doc)});
 }
 
 export async function clipboardPngSize(file){
@@ -37,11 +45,11 @@ function writeDesktopImage(png,signal){
   });
 }
 
-export function copyImagePixels(origin,region,{merged=false,cut=false}={}){
+export function copyImagePixels(origin,region,{merged=false,cut=false,doc}={}){
   request?.abort();
   const controller=request=new AbortController();
   const copied=(async()=>{
-    const {body,center}=planClipboardEdit({action:'copy',origin,region,merged,cut});
+    const {body,center}=planClipboardEdit({action:'copy',origin,region,merged,cut,native:nativeGrid(doc)});
     const response=await fetch('/api/projects/'+origin.id+'/paint/image-clipboard',{
       method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,
       body:JSON.stringify(body)

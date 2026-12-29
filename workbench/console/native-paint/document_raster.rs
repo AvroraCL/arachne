@@ -220,11 +220,12 @@ pub(crate) fn render_document<T>(
 }
 
 pub(crate) fn clipboard_selection(
+    side: usize,
     rect: [f64; 4],
     shape: &SelectionShape,
     assets: &IndexMap<String, PathBuf>,
 ) -> Result<Selection> {
-    strokes::StrokeSources::new(assets).take_selection([EDITING_SIDE, EDITING_SIDE, 0, 0], rect, shape)
+    strokes::StrokeSources::new(assets).take_selection([side, side, 0, 0], rect, shape)
 }
 
 pub(crate) fn backdrop_mask_grid(

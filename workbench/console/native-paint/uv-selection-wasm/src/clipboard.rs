@@ -2,7 +2,7 @@
 
 use super::selection_command::{clipped_shape, vector, SHAPE_FIELDS};
 use crate::document_dimensions::{
-    selection_padded_bounds, selection_pixel_bounds, EDITING_SIDE, GRID,
+    selection_padded_bounds, selection_pixel_bounds, EDITING_SIDE,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -51,6 +51,8 @@ enum Request {
         region: Value,
         merged: bool,
         cut: bool,
+        #[serde(default)]
+        native: bool,
     },
     Cut {
         origin: Origin,
@@ -66,12 +68,17 @@ enum Request {
         height: u32,
         center: Option<Point>,
         fit: bool,
+        #[serde(default)]
+        native: bool,
     },
     Paste {
         image: CopiedImage,
         project_id: String,
         document_id: Option<String>,
         in_place: bool,
+        #[serde(default)]
+        native: bool,
+        center: Option<Point>,
     },
 }
 
@@ -87,20 +94,25 @@ fn region_fields(mut region: Value) -> Result<([f64; 4], Map<String, Value>), &'
     Ok((rect, fields))
 }
 
-fn center([left, top, right, bottom]: [f64; 4], feather: f64) -> Point {
-    let frame = [EDITING_SIDE, EDITING_SIDE, EDITING_SIDE, EDITING_SIDE, 0, 0];
+fn side(native: bool) -> usize {
+    if native { EDITING_SIDE * 2 } else { EDITING_SIDE }
+}
+
+fn center([left, top, right, bottom]: [f64; 4], feather: f64, native: bool) -> Point {
+    let side = side(native);
+    let frame = [side, side, side, side, 0, 0];
     let rect = [left, top, right, bottom];
     let [y0, y1, x0, x1] =
         selection_padded_bounds(frame, selection_pixel_bounds(frame, rect), feather);
     [
-        ((x0 + x1) as f64) / (2.0 * GRID),
-        ((2 * EDITING_SIDE - y0 - y1) as f64) / (2.0 * GRID),
+        ((x0 + x1) as f64) / (2 * side) as f64,
+        ((2 * side - y0 - y1) as f64) / (2 * side) as f64,
     ]
 }
 
-fn placement(width: u32, height: u32, center: Option<Point>, fit: bool) -> Value {
+fn placement(width: u32, height: u32, center: Option<Point>, fit: bool, native: bool) -> Value {
     let [x, y] = center.unwrap_or([0.5, 0.5]);
-    let scale = f64::from(width.max(height)) / GRID;
+    let scale = f64::from(width.max(height)) / side(native) as f64;
     json!({"x":x, "y":y, "scale":if fit { scale.min(1.0) } else { scale }})
 }
 
@@ -112,6 +124,7 @@ pub(super) fn plan(bytes: &[u8]) -> Result<Value, &'static str> {
             region,
             merged,
             cut,
+            native,
         } => {
             let (rect, mut body) = region_fields(region)?;
             if merged && cut {
@@ -122,6 +135,7 @@ pub(super) fn plan(bytes: &[u8]) -> Result<Value, &'static str> {
                 body.get("feather")
                     .and_then(Value::as_f64)
                     .unwrap_or_default(),
+                native,
             );
             body.insert("revision".into(), json!(origin.revision));
             body.insert("documentId".into(), json!(origin.document_id));
@@ -154,12 +168,15 @@ pub(super) fn plan(bytes: &[u8]) -> Result<Value, &'static str> {
             height,
             center,
             fit,
-        } => placement(width, height, center, fit),
+            native,
+        } => placement(width, height, center, fit, native),
         Request::Paste {
             image,
             project_id,
             document_id,
             in_place,
+            native,
+            center,
         } => {
             let original = in_place
                 || (image.project_id == project_id
@@ -167,8 +184,9 @@ pub(super) fn plan(bytes: &[u8]) -> Result<Value, &'static str> {
             placement(
                 image.width,
                 image.height,
-                original.then_some(image.center),
+                if original { Some(image.center) } else { center },
                 false,
+                native,
             )
         }
     })

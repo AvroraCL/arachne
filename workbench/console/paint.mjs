@@ -1323,7 +1323,8 @@ export function imageClipboardInput(doc,request){
   const plan=prepareImageSample(image.layers,{kind:'clipboard',target:layerId,targetSpecified:layerId!==undefined,merged,cut});
   const input=assembleImageInput(doc,documentId,image,plan);
   if(coverage!==undefined)input.assets[coverage]=imageSnapshotPath(doc,coverage,'选区覆盖图',true);
-  return {...input,clipboardRegion:{rect,...uvShapePayload(request)}};
+  return {...input,clipboardRegion:{rect,...uvShapePayload(request),
+    native:Math.max(image.width,image.height)>4096,wide:image.bitDepth===16}};
 }
 export async function imageExportInput(doc,request,{scratch,signal}={}){
   const {revision,documentId,imageChannel,maskLayerId,pngDepth,comp,...settings}=fields(request,['revision','documentId','outputSpace','outputProfile','proof','exr','imageChannel','maskLayerId','pngDepth','comp']);

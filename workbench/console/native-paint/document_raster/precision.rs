@@ -141,7 +141,56 @@ enum Delivery<'a> {
     Channel(usize),
     Exr(&'a ExrOutput, &'a std::path::Path),
     Placed(&'a mut Vec<Pixel>),
+    Clipboard(&'a Selection),
     Profile(&'a ProfileOutput, Option<&'a Proof>),
+}
+
+pub(crate) fn write_clipboard(
+    input: &mut DocumentInput, side: usize, crop: [usize; 4], mask: &Selection, wide: bool,
+    out: impl Write,
+) -> Result<()> {
+    // Clipboard rectangles (including feather margins) are in full-grid
+    // coordinates. Only the request snapshot is rebased, never the project.
+    let board = input.embedded_documents.get_mut(&input.image_document_id)
+        .and_then(Value::as_object_mut).ok_or("缺少图像文档")?;
+    board.insert("width".into(), side.into());
+    board.insert("height".into(), side.into());
+    board.remove("frame");
+    if !write_output(input, wide, None, Some(crop), Delivery::Clipboard(mask), out)? {
+        return Err("无法以原生精度复制选区".into());
+    }
+    Ok(())
+}
+
+// The packed samples are straight-alpha PNG bytes. Apply the selection
+// once, at its native density, to the last sample of each RGBA or gray pixel.
+fn mask_clipboard_rows(
+    rows: &mut [u8], y: usize, width: usize, bpp: usize, wide: bool, mask: &Selection,
+) -> bool {
+    let mut visible = false;
+    let [left, _, _, top] = mask.window();
+    for (row, line) in rows.chunks_exact_mut(width * bpp).enumerate() {
+        for (col, pixel) in line.chunks_exact_mut(bpp).enumerate() {
+            let coverage = mask.coverage(left + col, top - 1 - y - row);
+            let alpha = if wide {
+                u16::from_be_bytes([pixel[bpp - 2], pixel[bpp - 1]])
+            } else {
+                pixel[bpp - 1] as u16
+            };
+            let value = (alpha as f32 * coverage).round() as u16;
+            if value == 0 {
+                pixel.fill(0);
+            } else {
+                visible = true;
+                if wide {
+                    pixel[bpp - 2..].copy_from_slice(&value.to_be_bytes());
+                } else {
+                    pixel[bpp - 1] = value as u8;
+                }
+            }
+        }
+    }
+    visible
 }
 
 fn write_output(
@@ -444,7 +493,19 @@ fn write_prepared<'a>(
     let mut writer = png.write_header()?;
     let mut stream = writer.stream_writer()?;
     let mut converted = Vec::new();
+    let mut clipboard_rows = 0;
+    let mut visible = false;
     let mut write_rows = |rows: &[u8]| -> std::io::Result<()> {
+        if let Delivery::Clipboard(mask) = delivery {
+            for row in rows.chunks_exact(w * bpp) {
+                converted.clear();
+                converted.extend_from_slice(row);
+                visible |= mask_clipboard_rows(&mut converted, clipboard_rows, w, bpp, wide, mask);
+                stream.write_all(&converted)?;
+                clipboard_rows += 1;
+            }
+            return Ok(());
+        }
         if let Some(transform) = &conversion {
             converted.resize(w * if target_gray { 4 } else { 8 }, 0);
             for row in rows.chunks_exact(w * bpp) {
@@ -459,6 +520,9 @@ fn write_prepared<'a>(
     compose(&mut write_rows)?;
     stream.finish()?;
     writer.finish()?;
+    if matches!(delivery, Delivery::Clipboard(_)) && !visible {
+        return Err("选区内没有可复制的像素".into());
+    }
     Ok(true)
 }
 

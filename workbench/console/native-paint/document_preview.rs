@@ -94,6 +94,10 @@ struct BrushTile {
 #[derive(Deserialize)]
 struct ClipboardRegion {
     rect: [f64; 4],
+    #[serde(default)]
+    native: bool,
+    #[serde(default)]
+    wide: bool,
     #[serde(flatten)]
     shape: SelectionShape,
 }
@@ -310,12 +314,18 @@ fn render(mut request: Request, mut output: impl Write) -> Result<()> {
     } else if let Some(planes) = request.image_opacity_planes {
         output.write_all(&render_backdrop_planes(drawing, planes)?)?;
     } else if let Some(region) = request.clipboard_region {
-        let mask = clipboard_selection(region.rect, &region.shape, &drawing.assets)?;
+        let side = if region.native { EDITING_SIDE * 2 } else { EDITING_SIDE };
+        let mask = clipboard_selection(side, region.rect, &region.shape, &drawing.assets)?;
         let [left, right, bottom, top] = mask.window();
         if left == right || bottom == top {
             return Err("选区内没有可复制的像素".into());
         }
-        let crop = [left, EDITING_SIDE - top, right - left, top - bottom];
+        let crop = [left, side - top, right - left, top - bottom];
+        if region.native || region.wide {
+            return crate::document_raster::precision::write_clipboard(
+                drawing, side, crop, &mask, region.wide, output,
+            );
+        }
         render_document(
             &drawing.image_document_id,
             &drawing.embedded_documents,
