@@ -22,6 +22,14 @@ import {showArrangeDialog} from './arrange-dialog.mjs';
 import {createUVInspection} from './uv-inspection.mjs';
 import {registerEditorCommands} from './editor-commands.mjs';
 
+// One acknowledged UV write per workspace. Other UV editors keep their own
+// selections and only remap them across this exact source transition.
+const uvWrites=new WeakMap();
+const modelStamp=doc=>{
+  const file=doc?.source.reviewSource;
+  return [doc?.id,file,doc?.source.files?.[file]];
+};
+const layoutKey=(doc,name,set)=>JSON.stringify([...modelStamp(doc),name,set]);
 const modes=['顶点','边','面','岛'];
 const make=(tag,cls='',text='')=>{
   const el=document.createElement(tag);el.className=cls;el.textContent=text;return el;
@@ -348,11 +356,13 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     finally{if(version===searchVersion&&message===searching)message='';if(!signal.aborted)refresh();}
   }
   function writeUV(origin,operation){
-    const prior=restore;
+    const prior=restore,before=modelStamp(project.document);
     return bridge.editMesh(origin,{operation},doc=>{
       project.scene?.retainUVSelection?.(origin,doc);
-      if(prior&&doc.id===origin.id&&doc.revision===origin.revision+1)
+      if(prior&&doc.id===origin.id&&doc.revision===origin.revision+1){
         prior.target=layoutKey(doc,prior.name,prior.uvSet);
+        uvWrites.set(project,{before,after:modelStamp(doc),revision:doc.revision});
+      }
     });
   }
   function stitch(){
@@ -749,10 +759,6 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   // A stitched edge can have two distinct predecessors. Remember both
   // directions only for committed edits, keyed to the exact pair of layouts.
   const historySelections=new Map();
-  function layoutKey(doc,name,set){
-    const file=doc?.source.reviewSource;
-    return JSON.stringify([doc?.id,file,doc?.source.files?.[file],name,set]);
-  }
   function rememberUV(from,to,ids){
     const key=JSON.stringify([from,to,mode]);
     historySelections.delete(key);
@@ -773,7 +779,12 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     stitchSearch.cancel();
     if(transform)cancel();
     sourceKey=key;const ticket=++generation;
-    const prior=pending?restore:null;
+    let prior=pending?restore:null;
+    const write=uvWrites.get(project);
+    if(!pending&&!options.link&&mesh&&write&&write.revision===doc?.revision&&
+      previous===JSON.stringify([...write.before,name,uvSet])&&key===JSON.stringify([...write.after,name,uvSet])){
+      prior={mesh,ids:[...selected],mode,target:key};
+    }
     const transfer=atlasTransfer&&atlasTransfer.origin.id===doc?.id&&
       atlasTransfer.origin.revision+1===doc.revision&&atlasTransfer.set===uvSet&&atlasTransfer.material===name?atlasTransfer:null;
     atlasTransfer=null;
