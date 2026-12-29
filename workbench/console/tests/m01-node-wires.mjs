@@ -15,7 +15,7 @@ graph.nodes.push(makeNode('checker',50,490,'pattern'),makeNode('mapRange',355,49
 graph.links.push({from:{node:'pattern',port:'value'},to:{node:'stretch',port:'value'}});
 const grouped=editAppearance(graph,new Set(['pattern','stretch']),'group','纹理缩放');
 const prepared=await runPaintCommands(project,{revision:project.revision,operations:[{op:'shader',graph:grouped}]});
-await withTransferBrowser(tmp.path,project.id,async({page,serverRead})=>{
+await withTransferBrowser(tmp.path,project.id,async({page,serverRead,until})=>{
   const editor=page.locator('.editor-area[data-editor=shader]').first(),stage=editor.locator('.shader-stage');
   const snapshot=async name=>{
     if(process.env.ARACHNE_NODE_PROOFS)await editor.screenshot({path:path.join(process.env.ARACHNE_NODE_PROOFS,name+'.png')});
@@ -91,4 +91,33 @@ await withTransferBrowser(tmp.path,project.id,async({page,serverRead})=>{
   await end.click();
   assert.deepEqual(await selected(),[['stretch',false]],'a click still selects the socket owner');
   console.log('PASS M-01 cancelled reconnect, invalid drop and rejected save retain selection and active node');
+
+  const pbr=stage.locator('[data-node="pbr"] .shader-node-title');
+  for(const [where,destination] of [['toolbar',[box.x+box.width/2,box.y-12]],['title',await center(pbr)]]){
+    await page.mouse.move(ex,ey);await page.mouse.down();
+    await page.mouse.move(...destination,{steps:6});
+    assert.match(await editor.locator('.shader-error').textContent(),/松开取消/);
+    await snapshot('wire-drop-'+where);
+    await page.mouse.up();await idle();
+    assert.equal(writes.length,1,'dropping over '+where+' must not disconnect the original input');
+    assert.deepEqual((await serverRead()).paint.materialGraph,prepared.paint.materialGraph);
+  }
+
+  await page.mouse.move(...await center(port('output','in','surface')));await page.mouse.down();
+  await page.mouse.move(...blank,{steps:6});
+  assert.match(await editor.locator('.shader-error').textContent(),/不可断开/);
+  await page.mouse.up();await idle();
+  assert.equal(writes.length,1,'the output still requires a surface connection');
+  await page.mouse.move(ex,ey);await page.mouse.down();
+  await page.mouse.move(...blank,{steps:6});
+  assert.match(await editor.locator('.shader-error').textContent(),/松开将断开 1 条连线/);
+  await snapshot('wire-detach');
+  await page.mouse.up();
+  const detached=await until(async()=>{const doc=await serverRead();return doc.revision>prepared.revision&&doc;},'断开连线');
+  const original=prepared.paint.materialGraph;
+  assert.deepEqual(detached.paint.materialGraph.links,original.links.filter(l=>l.to.node!=='stretch'));
+  await editor.locator('.shader-add:enabled').waitFor();
+  await press('Control+z');
+  await until(async()=>JSON.stringify((await serverRead()).paint.materialGraph)===JSON.stringify(original),'撤销断开连线');
+  console.log('PASS M-01 drop on toolbar and node title cancels, blank detaches one branch, undo restores it');
 });

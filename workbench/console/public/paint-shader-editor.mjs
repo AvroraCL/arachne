@@ -880,20 +880,32 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     connectionHint(g);
   }
   function linkTarget(e){
-    const direct=document.elementFromPoint(e.clientX,e.clientY)?.closest('.shader-port');
-    if(direct&&world.contains(direct))return direct;
+    // Pointer capture delivers releases over toolbars and neighbouring editors too.
+    // Only clear canvas is an explicit request to detach the dragged branches.
+    const hit=document.elementFromPoint(e.clientX,e.clientY);
+    if(!hit||!stage.contains(hit))return {target:null,blank:false};
+    const direct=hit.closest('.shader-port');
+    if(direct&&world.contains(direct))return {target:direct,blank:false};
     const ports=[...world.querySelectorAll('.shader-port')];
     const index=nearestNodePort(ports.map(port=>port.getBoundingClientRect()),e.clientX,e.clientY);
-    return ports[index]??null;
+    const target=ports[index]??null;
+    return {target,blank:!target&&(hit===world||hit===stage)};
   }
   function previewLink(g,e){
     if(g.swap!==e.altKey){g.swap=e.altKey;linkTargets(g);}
-    const target=linkTarget(e),valid=target&&g.valid.has(target);
-    const state=valid?'valid':target?'invalid':'pending';
+    const {target,blank}=linkTarget(e),valid=target&&g.valid.has(target);
+    const detach=blank&&g.drag.detached.length;
+    if(detach&&g.canDetach===undefined){
+      try{dropMaterialLink(graph,g.drag,null,false,g.assets);g.canDetach=true;}
+      catch{g.canDetach=false;}
+    }
+    const state=valid?'valid':target?'invalid':!blank?'cancel':detach?'disconnect':'pending';
     if(stage.dataset.linkState!==state||g.hover!==target){
       stage.dataset.linkState=state;g.hover=target;
       if(valid)showError('松开连接 · '+target.getAttribute('aria-label'));
       else if(target)showError(Error('无法连接此插口 · 原连线将保留'));
+      else if(!blank)showError(g.drag.detached.length?'松开取消 · 原连线将保留':'松开取消连接');
+      else if(detach)showError(Error(g.canDetach?'松开将断开 '+detach+' 条连线 · Esc 取消':'此连接不可断开 · 原连线将保留'));
       else showError('拖到高亮插口 · Esc 取消');
     }
     for(const port of world.querySelectorAll('.shader-port')){port.toggleAttribute('data-link-target',port===target&&!!valid);port.toggleAttribute('data-link-invalid',port===target&&!valid);}
@@ -1084,7 +1096,8 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
       }
     }else if(['link','reverse-link','output-link'].includes(g.kind)){
       if(!g.moved&&Math.hypot(e.clientX-g.start.x,e.clientY-g.start.y)<=3){select([g.source]);return;}
-      const target=linkTarget(e);
+      const {target,blank}=linkTarget(e);
+      if(!target&&!blank){lines();return;}
       try{if(target&&(target.dataset.direction!==g.direction))throw Error('节点插口类型或方向不匹配');void saveLinks(dropMaterialLink(graph,g.drag,target?endpoint(target):null,e.altKey,g.assets),g.source);}catch(error){showError(error);lines();}
     }else if(wireStroke(g.kind)){
       showError('');
