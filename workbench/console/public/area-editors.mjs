@@ -120,6 +120,24 @@ function materialPreviewText(frame,inspection,preview,revision){
   return (pending?label:label+actual)+state;
 }
 
+// Moving to another editor leaves DOM focus on the old canvas or object
+// row. Never delete or duplicate that stale target. Explicit keyboard focus
+// still works when the mouse is parked elsewhere.
+function modelShortcutGuard(host,signal){
+  let left=false;
+  host.addEventListener('focusin',()=>{left=false;},{signal});
+  host.addEventListener('pointerleave',()=>{left=true;},{signal});
+  return event=>{
+    if(!left||event.altKey||event.target.closest('input,select,textarea,[contenteditable]'))return false;
+    const key=event.key.toLowerCase();
+    if(!['x','delete','backspace'].includes(key)&&!(event.shiftKey&&event.code==='KeyD'))return false;
+    const hovered=document.querySelector('.editor-area:hover');
+    if(!hovered||hovered.contains(event.target))return false;
+    event.preventDefault();event.stopPropagation();
+    return true;
+  };
+}
+
 // Scoped controls let the existing surface painter serve independent editor instances.
 export function registerAreaEditors(registry,bridge){
   const animation=registerAnimation(registry,bridge);
@@ -1949,6 +1967,7 @@ export function registerAreaEditors(registry,bridge){
       }),
       run:id=>id==='camera'?toggleProjectFrame():navigate(id)
     });
+    const staleModelShortcut=modelShortcutGuard(host,signal);
     function sidebarShortcut(event){
       if(!inModeling()||event.key.toLowerCase()!=='n'||event.defaultPrevented||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||
         event.target.closest('input,select,textarea,[contenteditable],.custom-select')||document.querySelector('dialog[open],.custom-select-menu')||
@@ -1960,6 +1979,7 @@ export function registerAreaEditors(registry,bridge){
     host.addEventListener('keydown',event=>{
       if(event.defaultPrevented||event.isComposing||event.target.closest('input,select,.custom-select,textarea,[contenteditable]'))return;
       const key=event.key.toLowerCase(),mod=event.metaKey||event.ctrlKey;
+      if(inModeling()&&staleModelShortcut(event))return;
       if(key==='f9'&&inModeling()&&!mod&&!modeler.isDragging()){
         event.preventDefault();event.stopPropagation();if(!event.repeat)adjustLast();return;
       }
@@ -3528,8 +3548,10 @@ function createSceneEditor(ctx,animation){
     for(const id of branches){if(expand)closed.delete(id);else closed.add(id);}
     changed();
   }
+  const staleOutlineShortcut=modelShortcutGuard(list);
   list.addEventListener('keydown',event=>{
-    const scene=project.scene;if(!scene||scene.dragging||event.metaKey||event.ctrlKey||event.isComposing)return;
+    if(event.defaultPrevented||event.isComposing||staleOutlineShortcut(event))return;
+    const scene=project.scene;if(!scene||scene.dragging||event.metaKey||event.ctrlKey)return;
     const row=event.target.closest('[data-scene-object-id]'),colRow=event.target.closest('[data-scene-collection-id]'),lightRow=event.target.closest('[data-scene-light-id]'),bookmarkRow=event.target.closest('[data-scene-camera-bookmark]');
     const id=row?Number(row.dataset.sceneObjectId):activeId(),keyName=event.key;
     const stop=()=>{event.preventDefault();event.stopPropagation();};
