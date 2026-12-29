@@ -1419,7 +1419,10 @@ export function createPaintModeling(report, project = {}) {
     if(gesture.keyboard&&!cancel)updateKeyboardTransform();
     const {targets,captured,delta,keyboard,events,guides=[],duplicate,recording} = gesture;
     const {orientation:space=orientation,angles}=keyboard?.describe()??{};
-    const frame={kind:tool,center:gesture.center??gesture.start,space,angles,basis:space==='local'?gesture.localFrame:worldAxes};
+    // Direct sidebar edits set an absolute property. They share the undo
+    // transaction but have no viewport pivot or repeatable G/R/S operation.
+    const frame=gesture.start&&{kind:tool,center:gesture.center??gesture.start,space,angles,
+      basis:space==='local'?gesture.localFrame:worldAxes};
     if(gesture.frame!=null)cancelAnimationFrame(gesture.frame);
     gesture.snapper?.dispose();
     gesture.wheel?.abort();
