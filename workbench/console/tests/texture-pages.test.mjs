@@ -64,6 +64,8 @@ test('UDIM uses glTF vertical origin, rejects duplicate files and respects the s
   assert.deepEqual(tileFiles([{name:'Set-1001.1024.512.png'},{name:'Set-1001.1012.1024.png'}]),[1024,1012]);
   assert.deepEqual(tileFiles([{name:'Set-1001.1024.1024.png'},{name:'Set-1001.1024.1012.png'}]),[1024,1012]);
   assert.throws(()=>tileFiles([file,file]));
+  assert.throws(()=>tileFiles([{name:'Model.1555.1001.png'},{name:'Model.1556.1001.png'}]),/重复的瓦片编号 · 1001/);
+  assert.throws(()=>tileFiles([{name:'Model.1555.1001.512.png'},{name:'Model.1556.1001.1024.png'}]),/重复的瓦片编号 · 1001/);
   assert.throws(()=>tileFiles([{name:'x11001.png'}]));
   assert.equal(proxySize(4096,4096,500),512);
   assert.equal(proxySize(4096,1024,2400),1024);

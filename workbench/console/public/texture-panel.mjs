@@ -287,7 +287,11 @@ export function texturePanel(root,project,bridge,visit){
   async function run(fn){
     if(locked||bridge.busy())return;
     locked=true;status.textContent='';sync(slot);
-    try{await fn();return true;}catch(e){status.textContent=e.name==='AbortError'?'已取消':e.message;return false;}
+    try{await fn();return true;}catch(e){
+      status.textContent=e.name==='AbortError'?'已取消':e.message;
+      if(!dead&&e.name!=='AbortError')status.scrollIntoView({block:'nearest'});
+      return false;
+    }
     finally{locked=false;abort=null;output.textContent='导出贴图';if(!dead)sync(slot);}
   }
   async function save(next){

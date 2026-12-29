@@ -74,11 +74,15 @@ export function tileFiles(files){
   const rows=files.map(file=>[...file.name.matchAll(/(?:^|[^0-9])([0-9]{3,4})(?=[^0-9]|$)/g)]
     .map(match=>Number(match[1])).reverse());
   const tile=n=>n>=1001&&n<=1999;
+  const explicit=n=>tile(n)&&!sizes.includes(n);
+  // Never reinterpret a repeated UDIM suffix as two model/version
+  // numbers farther to the left. Report the duplicate before uploading.
   const column=rows.length>1?rows[0].findIndex((_,i)=>
-    rows.every(row=>tile(row[i]))&&new Set(rows.map(row=>row[i])).size===rows.length):-1;
+    rows.every(row=>tile(row[i])&&!row.slice(0,i).some(explicit))&&
+    new Set(rows.map(row=>row[i])).size===rows.length):-1;
   const seen=new Set();
   return rows.map(row=>{
-    const n=column>=0?row[column]:row.find(value=>tile(value)&&!sizes.includes(value))??row.find(tile);
+    const n=column>=0?row[column]:row.find(explicit)??row.find(tile);
     if(!n)throw Error('文件名需含 UDIM 编号，例如 BaseColor.1001.png');
     if(seen.has(n))throw Error('重复的瓦片编号 · '+n);
     seen.add(n);return n;

@@ -48,6 +48,18 @@ await withUVBrowser(async({base,page,project,until})=>{
   }
   const a=await save('Porcelain'),b=await save('Signal');
   await slot('Porcelain');await tab('udim');
+  const before=await read();
+  await panel.locator('input[type=file]').first().setInputFiles(Object.values(b.files).map((data,i)=>({
+    name:'Model.'+(1555+i)+'.1001.'+(512<<i)+'.png',mimeType:'image/png',buffer:Buffer.from(data)
+  })));
+  const warning=panel.locator('output').filter({hasText:'重复的瓦片编号 · 1001'});
+  await warning.waitFor();
+  assert.ok(await warning.evaluate(node=>{
+    const box=node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(box.left+5,box.top+box.height/2));
+  }),'import warning is outside the visible panel');
+  assert.equal((await read()).revision,before.revision);
+  await shot('udim-duplicate');
   await panel.locator('input[type=file]').first().setInputFiles(Object.entries(b.files).map(([name,data])=>({
     name,mimeType:'image/png',buffer:Buffer.from(data)
   })));
