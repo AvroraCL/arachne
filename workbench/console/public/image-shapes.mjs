@@ -1,17 +1,28 @@
-import {brushGridScale,editingSide} from './image-document-size.mjs';
+import {documentFrame,editingSide} from './image-document-size.mjs';
 import {shapePixelSize} from './uv-selection-geometry.mjs';
 
 export const imageShapeKinds=[['rectangle','矩形'],['ellipse','椭圆']];
 
-export function imageShapeSize(layer){
-  const {width,height}=layer.shape;
-  return shapePixelSize(width,height,layer.scale,...layer.stretch);
+function pixelDensity(image){
+  if(!image)return [1,1];
+  const [,,w,h]=documentFrame(image);
+  return [image.width/w,image.height/h];
 }
 
-// The document frame can cover only part of the editing grid. A transformed
-// circular tip has area-equivalent diameter sqrt(|sx sy|) times the original.
+export function imageShapeSize(layer,image){
+  const {width,height}=layer.shape;
+  const [w,h]=shapePixelSize(width,height,layer.scale,...layer.stretch);
+  const [dx,dy]=pixelDensity(image);
+  if(dx===dy)return [w*dx,h*dy];
+  // An image resize can change the axes independently. Measure each
+  // transformed side along its own direction, not the axis-aligned box.
+  const angle=(layer.rotation??0)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+  return [w*Math.hypot(c*dx,s*dy),h*Math.hypot(s*dx,c*dy)];
+}
+
+// Area-equivalent diameter of the transformed circular pen tip.
 export function pathStrokeUnit(layer,image){
   const {width,height}=layer.shape;
-  const [sx,sy]=layer.stretch??[1,1];
-  return layer.scale*editingSide*Math.sqrt(Math.abs(sx*sy))/(Math.max(width,height)*brushGridScale(image));
+  const [sx,sy]=layer.stretch??[1,1],[dx,dy]=pixelDensity(image);
+  return layer.scale*editingSide*Math.sqrt(Math.abs(sx*sy)*dx*dy)/Math.max(width,height);
 }

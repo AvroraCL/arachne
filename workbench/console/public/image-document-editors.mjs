@@ -3979,11 +3979,11 @@ export function createImagePanel(type,ctx){
       const preview=type==='checkbox'?undefined:previewLayerPatch(layer,patch);
       return addControl(section,label,type,value,value=>write(patch(value)),{disabled,...attrs},preview);
     }
-    imageShapeSize(layer).forEach((size,index)=>{
-      const unit=size/Math.abs(layer.stretch[index]);
-      const field=control(index===0?'宽度':'高度','number',Number(size.toFixed(1)),value=>({
+    imageShapeSize(layer,currentDocument(project)).forEach((size,index)=>{
+      const unit=size/Math.abs(layer.stretch[index]),display=Number(size.toPrecision(8));
+      const field=control(index===0?'宽度':'高度','number',display,value=>({
         stretch:layer.stretch.map((n,i)=>i===index?Math.sign(n)*Math.max(.05,Math.min(8,value/unit)):n)
-      }),{min:Math.ceil(unit*.05*10)/10,max:Math.floor(unit*8*10)/10,step:'any'});
+      }),{min:Math.min(display,unit*.05),max:Math.max(display,unit*8),step:'any'});
       field.dataset.scrubSpeed=String(Math.max(1,unit/256));field.dataset.scrubSuffix=' px';
     });
     if(fillableShape(shape))control('填充','checkbox',shape.fill!==null,enabled=>style('fill',enabled?'#808080':null));

@@ -14,6 +14,14 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   const board=(id,name)=>edit(id,'create',{patch:{name,width,height,bitDepth:16}});
   const rectangle=(size,color)=>({kind:'rectangle',width:size,height:size,fill:color,stroke:null,strokeWidth:0,cornerRadius:0});
   const result=await post(url+'/paint/commands',{revision:(await read()).revision,operations:[
+    edit('resize','create',{patch:{name:'非等比缩放',width:512,height:256,bitDepth:16}}),
+    edit('resize','addLayer',{layerId:'turned',kind:'shape',patch:{
+      name:'旋转矩形',shape:rectangle(32,'#2d8dff'),scale:32/4096,rotation:90,stretch:[1,.5]}}),
+    edit('resize','addLayer',{layerId:'tip',kind:'shape',patch:{
+      name:'缩放描边',x:.48,scale:32/4096,
+      shape:{...rectangle(32,null),kind:'path',stroke:'#ef7722',strokeWidth:2,
+        geometry:{closed:false,anchors:[[.5,0],[.5,1]].map(point=>({point}))}}}}),
+    edit('resize','resizeImage',{patch:{width:256,height:512}}),
     board('source','原始矢量'),board('print','镜像送印'),board('paths','钢笔描边'),
     edit('paths','addLayer',{layerId:'outline',kind:'shape',patch:{
       name:'拉伸路径',scale:32/4096,stretch:[-8,.125],shape:{...rectangle(32,'#2d8dff'),kind:'path',
@@ -86,7 +94,40 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   assert.equal(penFile.suggestedFilename(),'钢笔描边.png');
   assert.ok(pathPNG.equals(await readFile(await penFile.path())));
   await page.screenshot({path:path.join(process.env.ARACHNE_WORKSPACE_SCREENSHOTS||data,'drawing-stretched-pen.png')});
-  const job=await (await post(url+'/paint/backup',{requestId:'shape-output',revision:before.revision})).json();
+  const field=name=>page.locator('.document-shape-properties input[aria-label="'+name+'"]:enabled');
+  const select=id=>page.locator('[data-flow="image.select.'+id+'"]');
+  const metrics=async()=>[Number(await field('宽度').inputValue()),Number(await field('高度').inputValue())];
+  const canvas=ed.getByLabel('图像文档画布',{exact:true});
+  await tab('非等比缩放').click();await select('turned').click();
+  assert.deepEqual(await metrics(),[64,8]);
+  await select('tip').click();
+  assert.deepEqual(await metrics(),[16,64]);
+  assert.equal(await field('描边宽度').inputValue(),'2');
+  await tab('钢笔描边').click();await select('outline').click();
+  assert.deepEqual(await metrics(),[512,8]);
+  await tab('镜像送印').click();await select('mark').click();
+  assert.deepEqual(await metrics(),[16,.25]);
+  await select('copy').click();
+  assert.deepEqual(await metrics(),[512,8]);
+  await field('宽度').fill('128');await field('宽度').press('Enter');
+  const changed=revision=>until(async()=>{
+    const doc=await read();return doc.revision===revision+1&&doc;
+  },'调整画板像素宽度');
+  const resized=await changed(before.revision);
+  assert.deepEqual(resized.paint.imageDocuments.print.layers[0].stretch,[-2,.125]);
+  assert.deepEqual(resized.paint.imageDocuments.source,before.paint.imageDocuments.source);
+  const row=await raster(await png(resized,'print'));
+  for(let x=-256;x<=256;x++){
+    assert.equal(alpha(row,x,0),x>=-64&&x<64?65535:0,'128 px mirror at '+x);
+  }
+  await until(async()=>Number(await field('宽度').inputValue())===128,'宽度面板回显');
+  await page.screenshot({path:path.join(process.env.ARACHNE_WORKSPACE_SCREENSHOTS||data,'drawing-board-pixel-size.png')});
+  await canvas.press(process.platform==='darwin'?'Meta+z':'Control+z');
+  const undone=await changed(resized.revision);
+  assert.deepEqual(undone.paint.imageDocuments,before.paint.imageDocuments);
+  assert.ok(source.equals(await png(undone,'print')));
+  console.log('PASS M-01 128 px numeric width stays 128 px after mirroring, export and undo');
+  const job=await (await post(url+'/paint/backup',{requestId:'shape-output',revision:undone.revision})).json();
   const saved=await until(async()=>{
     const state=await (await fetch(url+'/jobs/'+job.id)).json();
     if(state.status==='failed')throw Error(state.error);
