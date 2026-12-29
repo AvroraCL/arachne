@@ -57,23 +57,23 @@ pub(crate) fn encode_scanlines_with_level(
     rows: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
 ) -> Result<(), png::EncodingError> {
     let filter = if info.color_type == ColorType::Grayscale { Filter::Up } else { Filter::Adaptive };
-    encode_scanlines_filtered(info, output, filter, level, rows)
+    encode_scanlines_filtered(info, output, filter, DeflateCompression::Level(level), rows)
 }
 
 pub(crate) fn encode_filtered_scanlines(
     info: Info<'_>, output: impl Write, filter: Filter,
     rows: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
 ) -> Result<(), png::EncodingError> {
-    encode_scanlines_filtered(info, output, filter, 3, rows)
+    encode_scanlines_filtered(info, output, filter, DeflateCompression::Level(3), rows)
 }
 
-fn encode_scanlines_filtered(
-    info: Info<'_>, output: impl Write, filter: Filter, level: u8,
+pub(crate) fn encode_scanlines_filtered(
+    info: Info<'_>, output: impl Write, filter: Filter, compression: DeflateCompression,
     rows: impl FnOnce(&mut dyn Write) -> std::io::Result<()>,
 ) -> Result<(), png::EncodingError> {
     let mut encoder = Encoder::with_info(output, info)?;
     encoder.set_filter(filter);
-    encoder.set_deflate_compression(DeflateCompression::Level(level));
+    encoder.set_deflate_compression(compression);
     let mut png = encoder.write_header()?;
     let mut stream = png.stream_writer()?;
     rows(&mut stream)?;

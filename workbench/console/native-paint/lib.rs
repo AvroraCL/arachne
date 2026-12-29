@@ -459,6 +459,10 @@ mod source_material_mark;
 pub use source_material_mark::{prepare_source_material_mark, project_source_material_mark};
 mod transfer;
 mod tga_image;
+#[cfg(feature = "mmd")]
+mod mmd_texture;
+#[cfg(feature = "mmd")]
+pub use mmd_texture::convert_mmd_texture;
 mod uv_selection;
 
 #[cfg(not(target_arch = "wasm32"))]

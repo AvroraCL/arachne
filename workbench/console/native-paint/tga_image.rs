@@ -1,6 +1,6 @@
 //! Decode the TGA variants accepted by the material-map importer.
 
-use crate::document_png::encode_scanlines;
+use crate::document_png::encode_scanlines_filtered;
 use png::ColorType;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 
@@ -32,7 +32,7 @@ fn bgr(pixel: &[u8]) -> [u8; 4] {
 
 // The footer and optional v2 metadata are never part of the pixel stream.
 // Otherwise a truncated scanline can silently borrow bytes from the footer.
-fn raster_end(input: &mut (impl Read + Seek)) -> Result<(usize, bool)> {
+pub(crate) fn raster_end(input: &mut (impl Read + Seek)) -> Result<(usize, bool)> {
     let length =
         usize::try_from(input.seek(SeekFrom::End(0)).map_err(|_| INVALID)?).map_err(|_| INVALID)?;
     if length < 26 {
@@ -170,7 +170,16 @@ pub(crate) fn convert(
     mut input: impl Read + Seek,
     output: impl Write,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let (end, opaque) = raster_end(&mut input)?;
+    let layout = raster_end(&mut input)?;
+    convert_raster(input, output, layout, png::DeflateCompression::Level(3))
+}
+
+pub(crate) fn convert_raster(
+    mut input: impl Read + Seek,
+    output: impl Write,
+    (end, opaque): (usize, bool),
+    compression: png::DeflateCompression,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
     input.rewind()?;
     let mut header = [0; 18];
     input.read_exact(&mut header).map_err(|_| INVALID)?;
@@ -243,7 +252,12 @@ pub(crate) fn convert(
     let mut info = png::Info::with_size(width as u32, height as u32);
     info.color_type = color;
     let unit = usize::from(depth / 8);
-    encode_scanlines(info, output, |stream| {
+    let filter = if color == ColorType::Grayscale {
+        png::Filter::Up
+    } else {
+        png::Filter::Adaptive
+    };
+    encode_scanlines_filtered(info, output, filter, compression, |stream| {
         let mut raw = Vec::new();
         let mut rgba = vec![[0; 4]; width];
         let mut packed = vec![0; width * color.samples()];

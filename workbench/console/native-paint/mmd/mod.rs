@@ -244,23 +244,11 @@ fn write_import(dir: &Path, mesh: &impl serde::Serialize, clip: &impl serde::Ser
 
 pub fn texture(dir: &Path, index: &str, ext: &str) -> Result<()> {
     let i = index.parse::<usize>()?;
-    let format = match ext {
-        "bmp" => image::ImageFormat::Bmp,
-        "tga" => image::ImageFormat::Tga,
-        _ => return Err("无法识别贴图格式".into()),
-    };
-    let mut reader = image::ImageReader::with_format(
-        std::io::BufReader::new(fs::File::open(dir.join(format!("attachment-{i}")))?),
-        format,
-    );
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(512 * 1024 * 1024);
-    reader.limits(limits);
-    write_new(&dir.join(format!("decoded-{i}.png")), |file| {
-        Ok(reader.decode()?.write_to(file, image::ImageFormat::Png)?)
-    })
+    arachne_paint::convert_mmd_texture(
+        &dir.join(format!("attachment-{i}")),
+        &dir.join(format!("decoded-{i}.png")),
+        ext,
+    )
 }
 
 #[cfg(test)]
