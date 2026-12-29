@@ -16,7 +16,28 @@ export function deletionStep({operation:op,index:step,preview,beforeModifiers},c
     parts.some(p=>!index(p?.primitive)||!Array.isArray(p.selected)||!p.selected.length||
       p.selected.length>3000000||!p.selected.every(index)||mode==='edge'&&p.selected.length%2)||
     new Set(parts.map(p=>p.primitive)).size!==parts.length)throw Error('请重新选择要删除的网格元素');
-  return {type:op.type,node,mode,parts:parts.map(({primitive,selected})=>({primitive,selected}))};
+  if(op.keepEdges&&mode!=='face')throw Error('仅面删除需要面选区');
+  return {type:op.type,node,mode,...op.keepEdges===true&&{keepEdges:true},parts:parts.map(({primitive,selected})=>({primitive,selected}))};
+}
+
+// Keep the edges that lose their last incident polygon. Store local coordinates
+// on the owning node so shared instances and exported triangle buffers stay intact.
+function retainLooseEdges(node,mesh,removed){
+  const candidates=new Map();
+  function visit(face,add){
+    face.forEach((a,i)=>{
+      const b=face[(i+1)%face.length];
+      const key=a.id<b.id?a.id+':'+b.id:b.id+':'+a.id;
+      if(add)candidates.set(key,[a.p,b.p]);else candidates.delete(key);
+    });
+  }
+  for(const id of removed)visit(mesh.faces.get(id),true);
+  for(const [id,face] of mesh.faces)if(!removed.has(id))visit(face,false);
+  if(!candidates.size)return;
+  node.extras??={};
+  const edges=node.extras.arachneLooseEdges??=[];
+  if(!Array.isArray(edges)||edges.length%6)throw Error('保留边数据无效');
+  for(const [a,b] of candidates.values())edges.push(a.x,a.y,a.z,b.x,b.y,b.z);
 }
 
 // Keep transform nodes and their IDs intact. Children inherit exactly the same
@@ -24,11 +45,12 @@ export function deletionStep({operation:op,index:step,preview,beforeModifiers},c
 export function deleteMeshParts(op,{doc,changed,hidden,part,primitiveCount,indexSelection}){
   const {node,mode}=op;
   function validate(id){
-    if(doc.nodes[id]?.mesh==null||hidden.has(id))throw Error('物体已变化，请重新选择');
+    if((doc.nodes[id]?.mesh==null&&!doc.nodes[id]?.extras?.arachneLooseEdges?.length)||hidden.has(id))throw Error('物体已变化，请重新选择');
   }
-  function detach(id){
+  function detach(id,keep=false){
     validate(id);
     delete doc.nodes[id].mesh;
+    if(!keep&&doc.nodes[id].extras)delete doc.nodes[id].extras.arachneLooseEdges;
     for(const [key,item] of changed)if(item.node===id)changed.delete(key);
   }
   validate(node);
@@ -51,12 +73,13 @@ export function deleteMeshParts(op,{doc,changed,hidden,part,primitiveCount,index
   const removed=JSON.parse(result.stdout),empty=new Set();
   for(const [i,{primitive}] of op.parts.entries()){
     const mesh=part(node,primitive),keys=mode==='face'?null:Array.from(mesh.faces.keys());
+    if(op.keepEdges)retainLooseEdges(doc.nodes[node],mesh,new Set(removed[i]));
     for(const id of removed[i])mesh.faces.delete(keys?keys[id]:id);
     if(mesh.faces.size)indexSelection(mesh);
     else empty.add(primitive);
   }
   if(empty.size===count){
-    detach(node);
+    detach(node,!!doc.nodes[node].extras?.arachneLooseEdges?.length);
     return {object:true,deleted:true};
   }
   // Remove empty material slots, including slots added earlier in this replay.

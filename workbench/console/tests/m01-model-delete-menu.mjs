@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,until})=>{
+  await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
+  await page.locator('[data-area-mode=modeling]:enabled').click({timeout:45000});
+  const area=page.locator('.editor-area[data-editor=viewport]:visible').first();
+  const view=area.locator('.editor-viewport[data-state=ready]'),canvas=view.locator('canvas').first();
+  const ready=area.getByRole('button',{name:'建模选择',exact:true});
+  const key=k=>page.keyboard.press(k);
+  await canvas.waitFor({timeout:45000});await canvas.click();
+  await canvas.press('Tab');await until(()=>ready.isEnabled(),'进入编辑模式');
+  await key('3');await canvas.click();
+  const read=async()=> (await fetch(base+'/api/projects/'+project)).json();
+  const before=await read(),requests=[];
+  page.on('request',r=>{if(r.url().endsWith('/paint/mesh-edit'))requests.push(r.postDataJSON());});
+  await canvas.press('x');
+  const item=name=>page.getByRole('menuitem',{name,exact:true});
+  for(const name of ['顶点','边','面','仅面（保留边）','融并顶点','融并边'])await item(name).waitFor({timeout:4000});
+  await key('Escape');
+  assert.equal((await read()).revision,before.revision);
+  await canvas.hover();await canvas.press('x');await item('边').click();
+  await until(async()=> (await read()).revision===before.revision+1&&await ready.isEnabled(),'按边删除');
+  assert.equal(requests[0].operation.mode,'edge');
+  await canvas.press('Control+z');
+  await until(async()=> (await read()).revision===before.revision+2&&await ready.isEnabled(),'撤销按边删除');
+  assert.deepEqual((await read()).source.files,before.source.files);
+  console.log('PASS M-01 X menu, cancel, face to edge deletion, undo');
+  await canvas.hover();await canvas.press('3');await canvas.press('Shift+2');await canvas.press('a');
+  assert.equal(await area.locator('.mesh-element-modes [aria-pressed=true]').count(),2);
+  await canvas.press('x');await item('仅面（保留边）').click();
+  await until(async()=> (await read()).revision===before.revision+3,'仅面删除');
+  assert.equal(requests.at(-1).operation.keepEdges,true);
+  await canvas.waitFor();await canvas.hover();await canvas.press('Control+z');
+  await until(async()=> (await read()).revision===before.revision+4,'撤销仅面');
+  assert.deepEqual((await read()).source.files,before.source.files);
+  console.log('PASS M-01 mixed-mode delete faces only and undo');
+});

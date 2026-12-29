@@ -48,3 +48,16 @@ test('删空一个材质槽后，后续删除重放仍指向正确网格',async(
   const next=await edit(last.bytes,{type:'addPrimitive',shape:'cube'});
   assert.equal(loadPart(unpack(next.bytes),1).faces.size,6);
 });
+
+test('仅面保留松散边，共享边不重复，普通删除不生成线框',async()=>{
+  const cube=await primitiveGlb('cube');
+  const cut=async selected=>unpack((await edit(cube,{...remove('face',selected),keepEdges:true})).bytes).doc.nodes[0];
+  assert.equal((await cut([0])).extras?.arachneLooseEdges,undefined);
+  const wire=await cut([0,2,4,6,8,10]);
+  assert.equal(wire.mesh,undefined);
+  assert.equal(wire.extras.arachneLooseEdges.length,12*6);
+  const hole=await cut([0,4]);
+  assert.equal(hole.extras.arachneLooseEdges.length,6);
+  const plain=await edit(cube,remove('face',[0,4]));
+  assert.equal(unpack(plain.bytes).doc.nodes[0].extras?.arachneLooseEdges,undefined);
+});
