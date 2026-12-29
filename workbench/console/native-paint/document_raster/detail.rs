@@ -92,17 +92,17 @@ fn region_plan<'a>(
     })
 }
 
-/// Resolve the exact contributions to one output pixel before compositing.
+/// Resolve the exact contributions to an eyedropper region before compositing.
 /// Nonlocal layers still get the entire grid, but only the contributing rows
 /// are converted to working bytes, even in that fallback.
-pub(crate) fn sample_document(input: &DocumentInput, point: [usize; 2]) -> Result<([u8; 4], &str)> {
+pub(crate) fn sample_document(input: &DocumentInput, region: [usize; 4]) -> Result<(Vec<[u8; 4]>, &str)> {
     let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let authored = embedded::layers(raw)?;
     let document = Document::deserialize(raw)?;
     let layers = prepare_layers(authored, document.color_space)?;
     let mut plan = document.plan(OutputFrame::Canvas, authored, &layers)?;
-    let filter = crate::bicubic_resize::PointFilter::new(&plan.frame, point)
+    let filter = crate::bicubic_resize::SampleFilter::new(&plan.frame, region)
         .ok_or("请选择图像范围内的取样点")?;
     let [x, y, w, h] = filter.bounds();
     let [side, resolution, ox, bottom] = plan.grid;
@@ -156,11 +156,16 @@ mod tests {
             image["frame"] = json!(bounds);
             let full = render_document("art", &input.embedded_documents, &input.assets, OutputFrame::Canvas, pack).unwrap();
             for [x, y] in [[0, 0], [w-1, h-1], [0, h-1], [w-1, 0], [w/2, h/2], [w/3, h/3]] {
-                let (sample, _) = sample_document(&input, [x, y]).unwrap();
-                assert_eq!(sample, full.pixels[y*w+x], "{w}x{h} at {x},{y}");
+                let (sample, _) = sample_document(&input, [x, y, 1, 1]).unwrap();
+                assert_eq!(sample, [full.pixels[y*w+x]], "{w}x{h} at {x},{y}");
             }
-            assert!(sample_document(&input, [w, 0]).is_err());
-            assert!(sample_document(&input, [0, h]).is_err());
+            let (sample, _) = sample_document(&input, [2, 3, w - 2, h - 4]).unwrap();
+            let expected: Vec<_> = full.pixels.chunks_exact(w).skip(3).take(h - 4)
+                .flat_map(|row| row[2..].iter().copied()).collect();
+            assert_eq!(sample, expected);
+            assert!(sample_document(&input, [w, 0, 1, 1]).is_err());
+            assert!(sample_document(&input, [0, h, 1, 1]).is_err());
+            assert!(sample_document(&input, [usize::MAX, 0, 1, 1]).is_err());
         }
     }
 

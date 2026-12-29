@@ -113,8 +113,8 @@ impl Document<'_> {
 
 pub(crate) fn sample_frame(
     source: &[[f32; 4]], side: usize, frame: &PreviewFrame, space: &str,
-    filter: crate::bicubic_resize::PointFilter,
-) -> [u8; 4] {
+    filter: crate::bicubic_resize::SampleFilter,
+) -> Vec<[u8; 4]> {
     let document = Document { source, side, frame, color: &ColorEncoding::working(space) };
     filter.sample(|y, row| document.write_row(y, row, |out, pixel| *out = pixel))
 }

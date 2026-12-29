@@ -149,6 +149,25 @@ export async function checkDrawingInk({browser,origin,api,id,evidence,data}){
       await waitFor(async()=>await front.inputValue()===color);
     }
     console.log('PASS M-01 8K 101x101 local sampling and scope selection');
+    const large=await api(route);
+    await api(route+'/paint/commands',{revision:large.revision,operations:[
+      op('resizeImage',{patch:{width:1107,height:731}}),
+      op('cropCanvas',{patch:{width:1057,height:650,left:13,top:27}})
+    ]});
+    await page.reload();await cv.waitFor();
+    await page.locator('[data-flow="image.select.bottom"]').click();
+    await cv.focus();await key('i');
+    await choose('取样大小','101 × 101 平均');
+    await choose('取样来源','当前及下方（忽略调整层）');
+    const cropped=await cv.boundingBox();
+    const sampled=page.waitForResponse(r=>r.url().endsWith('/image-live')&&r.request().postData()?.includes('exactSample'));
+    await page.mouse.click(cropped.x+cropped.width*.5,cropped.y+cropped.height*.5);
+    const result=await sampled;
+    assert.equal(result.status(),200);
+    assert.deepEqual(result.request().postDataJSON().nativeRegion.slice(2),[101,101]);
+    assert.equal((await result.body()).length,101*101*4);
+    await waitFor(async()=>await front.inputValue()==='#000000');
+    console.log('PASS M-01 resized and fractionally cropped 101x101 sampling in output pixels');
     assert.deepEqual(errors,[]);
   }catch(err){
     console.error(errors,await ed.locator('.document-status-bar').innerText({timeout:500}).catch(()=>''));await shot('drawing-ink-error');throw err;

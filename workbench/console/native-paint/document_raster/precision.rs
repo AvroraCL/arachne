@@ -441,6 +441,16 @@ fn encode_region(
 
 // Explicit samples only. Zoom previews must never trigger a full composition.
 pub(crate) fn sample(input: &DocumentInput, region: [usize; 4], mut out: impl Write) -> Result<()> {
+    // Resized editing boards use the framed PNG's byte bicubic filter.
+    // The high-resolution encoder below instead interpolates linear colors.
+    if let Some(board) = input.embedded_documents.get(&input.image_document_id) {
+        let ([w, h], _) = drawing_canvas(board)?;
+        if w.max(h) <= EDITING_SIDE {
+            let (pixels, _) = sample_document(input, region)?;
+            out.write_all(b"N")?;
+            return Ok(out.write_all(pixels.as_flattened())?);
+        }
+    }
     render_document(
         &input.image_document_id,
         &input.embedded_documents,

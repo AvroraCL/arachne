@@ -369,6 +369,38 @@ test('sparse blur tracks all ink layers and leaves masked or translucent stacks 
   }
 });
 
+test('resized and cropped eyedropper regions match exported pixels at fractional borders',async()=>{
+  const {drawingSampleRegion}=await import('../public/drawing-sampler.mjs');
+  const paint={layers:[],assets:{}},doc={paint,revision:1},origin={documentId:'art',revision:1};
+  const edit=op=>imageDocumentOperation(paint,{op:'image',documentId:'art',...op});
+  edit({action:'create',patch:{width:111,height:75}});
+  const initial=paint.imageDocuments.art,[left,top]=documentFrame(initial);
+  assert.deepEqual(drawingSampleRegion(initial,{u:left/4096,v:top/4096},50),
+    {native:false,region:[left,top,51,51],cx:left,cy:top});
+  edit({action:'addLayer',kind:'gradient',layerId:'ink',patch:{gradient:{
+    kind:'linear',start:[.49,.49],end:[.51,.51],colors:['#e43606','#102bba'],alpha:[.13,.8]}}});
+  edit({action:'resizeImage',patch:{width:557,height:379}});
+  const invoke=(cmd,input)=>execFileSync(paintToolsExecutable(),[cmd],{input:JSON.stringify(input),maxBuffer:4*1024*1024});
+  for(const crop of [false,true]){
+    if(crop)edit({action:'cropCanvas',patch:{left:1,top:1,width:539,height:340}});
+    const image=paint.imageDocuments.art,{width:w,height:h}=image;
+    const [x,y,fw,fh]=documentFrame(image);
+    assert.deepEqual(drawingSampleRegion(image,{u:x/4096,v:y/4096},50),
+      {native:true,region:[0,0,51,51],cx:0,cy:0});
+    assert.deepEqual(drawingSampleRegion(image,{u:(x+fw)/4096,v:(y+fh)/4096},50),
+      {native:true,region:[w-51,h-51,51,51],cx:w-1,cy:h-1});
+    const png=invoke('image-export',await imageExportInput(doc,origin,{}));
+    for(const nativeRegion of [[0,0,51,51],[w-51,h-51,51,51],[202,137,101,101],[250,175,1,1]]){
+      const [left,top,width,height]=nativeRegion;
+      const input=imageNativeRegionInput(doc,{...origin,nativeRegion,exactSample:true,sampleScope:'merged'});
+      const reply=invoke('image-preview',input);
+      const expected=await sharp(png).extract({left,top,width,height}).ensureAlpha().raw().toBuffer();
+      assert.equal(reply[0],78);
+      assert.ok(reply.subarray(1).equals(expected),`sample ${nativeRegion} of ${w}x${h}`);
+    }
+  }
+});
+
 test('dropper fetches exact 8K edge pixels for each scope without resizing the document',async()=>{
   const {sampleImagePixel}=await import('../public/uv-selection-geometry.mjs');
   const paint={layers:[],assets:{}},doc={paint,revision:1};

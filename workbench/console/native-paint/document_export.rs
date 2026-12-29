@@ -40,10 +40,10 @@ pub fn write_document_export(input: impl Read, mut output: impl Write) -> Result
     if let Some(id) = request.mask_layer_id {
         return crate::layered::write_mask_export(&request.document, &id, output);
     }
-    if let Some(Proof::Point { point }) = request.image_proof {
+    if let Some(Proof::Point { point: [x, y] }) = request.image_proof {
         let profile = request.export_profile.ok_or("取样需要目标 ICC 配置")?;
-        let (pixel, space) = sample_document(&request.document, point)?;
-        profile.write(&[pixel], [1, 1], space, request.image_proof, &mut output)?;
+        let (sample, space) = sample_document(&request.document, [x, y, 1, 1])?;
+        profile.write(&sample, [1, 1], space, request.image_proof, &mut output)?;
         return Ok(output.flush()?);
     }
     if let Some(exr) = &request.export_exr {

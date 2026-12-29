@@ -222,57 +222,71 @@ fn passes<const N: usize>(
     }
 }
 
-/// One output pixel with coefficients computed on the original canvas.
-/// Rebuilding a fractional crop around the point would lose f32 precision.
-pub(crate) struct PointFilter {
-    axes: [Window<i32>; 2],
+/// A sample region with coefficients computed on the original canvas.
+/// Rebuilding a fractional crop around the selection would lose f32 precision.
+pub(crate) struct SampleFilter {
+    axes: [Vec<Window<i32>>; 2],
+    bounds: [usize; 4],
+    size: [usize; 2],
     y_first: bool,
     resize: bool,
 }
 
-impl PointFilter {
-    pub(crate) fn new(frame: &PreviewFrame, point: [usize; 2]) -> Option<Self> {
-        let axis = |i: usize| {
+impl SampleFilter {
+    pub(crate) fn new(frame: &PreviewFrame, region: [usize; 4]) -> Option<Self> {
+        let mut bounds = region;
+        let mut axis = |i: usize| {
             let length = frame.shape[i];
             let output = frame.target[i];
             let (start, end) = (frame.region[i], frame.region[i + 2]);
-            if point[i] >= output {
+            let (first, count) = (region[i], region[i + 2]);
+            if !(1..=101).contains(&count) || first.saturating_add(count) > output {
                 return None;
             }
             if length == output && start == 0. && end == length as f32 {
-                return Some(Window { start: point[i], weights: vec![UNIT] });
+                return Some(Vec::new());
             }
-            weights::axis(length, output, start, end, Kernel::Bicubic, fixed).nth(point[i])
+            let mut windows: Vec<_> = weights::axis(length, output, start, end, Kernel::Bicubic, fixed)
+                .skip(first).take(count).collect();
+            let origin = windows.first()?.start;
+            let last = windows.last()?;
+            bounds[i] = origin;
+            bounds[i + 2] = last.start + last.weights.len() - origin;
+            for window in &mut windows {
+                window.start -= origin;
+            }
+            Some(windows)
         };
         Some(Self {
             axes: [axis(0)?, axis(1)?],
+            bounds,
+            size: [region[2], region[3]],
             y_first: vertical_first(frame.shape, frame.target),
             resize: frame.resize,
         })
     }
 
     pub(crate) fn bounds(&self) -> [usize; 4] {
-        let [x, y] = &self.axes;
-        [x.start, y.start, x.weights.len(), y.weights.len()]
+        self.bounds
     }
 
     /// The supplied rows are already cropped to bounds().
-    pub(crate) fn sample(mut self, mut read: impl FnMut(usize, &mut [[u8; 4]])) -> [u8; 4] {
-        let mut result = [0; 4];
+    pub(crate) fn sample(self, mut read: impl FnMut(usize, &mut [[u8; 4]])) -> Vec<[u8; 4]> {
+        let [width, height] = self.size;
+        let mut result = vec![[0; 4]; width * height];
         if !self.resize {
-            read(0, std::slice::from_mut(&mut result));
+            for (y, row) in result.chunks_exact_mut(width).enumerate() {
+                read(y, row);
+            }
             return result;
         }
-        let [x, y] = &mut self.axes;
-        x.start = 0;
-        y.start = 0;
+        let [x, y] = &self.axes;
         passes(|row, pixels| {
             read(row, pixels);
             for pixel in pixels {
                 *pixel = premultiply(*pixel);
             }
-        }, x.weights.len(), [1, 1], std::slice::from_ref(x), std::slice::from_ref(y),
-        self.y_first, |_, pixel| result = unpremultiply(pixel));
+        }, self.bounds[2], self.size, x, y, self.y_first, |i, pixel| result[i] = unpremultiply(pixel));
         result
     }
 }

@@ -2,6 +2,20 @@ import {canvasCoordinates} from './image-canvas-coordinates.mjs';
 import {documentClip,documentFrame,editingSide,previewDimensions} from './image-document-size.mjs';
 import {sampleImagePixel} from './uv-selection-geometry.mjs';
 
+// Editing windows use integer grid units. After resizing or a fractional crop,
+// a radius in these units no longer represents the user's output pixels.
+export function drawingSampleRegion(doc,{u,v},radius){
+  const [ox,oy,fw,fh]=documentFrame(doc);
+  const native=fw!==doc.width||fh!==doc.height||!Number.isInteger(ox)||!Number.isInteger(oy)||
+    Math.max(doc.width,doc.height)>editingSide;
+  const [x0,y0]=native?[0,0]:[ox,oy];
+  const center=(coord,offset,span,length)=>Math.min(length-1,Math.max(0,Math.floor((coord*editingSide-offset)*length/span)));
+  const cx=x0+center(u,ox,fw,doc.width),cy=y0+center(v,oy,fh,doc.height);
+  const x=Math.max(x0,cx-radius),y=Math.max(y0,cy-radius);
+  const w=Math.min(x0+doc.width,cx+radius+1)-x,h=Math.min(y0+doc.height,cy+radius+1)-y;
+  return {native,region:[x,y,w,h],cx,cy};
+}
+
 export function drawingSampler({canvas,stage,parameters,signal,choice,settings,changed,context,notice,commit}){
   const bar=document.createElement('div'),ring=document.createElement('div');
   ring.className='drawing-color-ring';ring.hidden=true;ring.setAttribute('aria-hidden','true');
@@ -30,13 +44,8 @@ export function drawingSampler({canvas,stage,parameters,signal,choice,settings,c
     const {layerId,before,doc}=info;
     if(!layerId&&(scope==='layer'||scope.startsWith('below'))){notice('请先选择图层');return;}
     const controller=request=new AbortController();
-    const [ox,oy,fw,fh]=documentFrame(doc),native=Math.max(doc.width,doc.height)>editingSide;
-    const [x0,y0,width,height]=native?[0,0,doc.width,doc.height]:[ox,oy,fw,fh];
-    const center=(coord,offset,span,start,length)=>Math.min(start+length-1,Math.max(start,Math.floor(start+(coord*editingSide-offset)*length/span)));
-    const cx=center(hit.u,ox,fw,x0,width),cy=center(hit.v,oy,fh,y0,height);
-    const x=Math.max(x0,cx-radius),y=Math.max(y0,cy-radius);
-    const w=Math.min(x0+width,cx+radius+1)-x,h=Math.min(y0+height,cy+radius+1)-y;
-    const region=[x,y,w,h];
+    const {native,region,cx,cy}=drawingSampleRegion(doc,hit,radius);
+    const [x,y,w,h]=region;
     const layers=scope==='layer'?{isolatedImageLayer:layerId}:{sampleScope:scope,sampleLayer:layerId};
     notice('正在取样…');
     try{
