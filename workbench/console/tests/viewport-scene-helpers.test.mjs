@@ -49,3 +49,21 @@ test('framing targets the selected camera even when another camera is active',()
   assert.deepEqual(frame('main').getCenter(new T.Vector3()).toArray(),renderCamera.eye);
   assert.equal(frame('missing'),null);
 });
+
+test('coincident camera helpers prefer explicit selection then the actual active shot',()=>{
+  const helpers=createViewportSceneHelpers(new T.Scene());
+  const renderCamera={eye:[0,0,2],target:[0,0,0],up:[0,1,0],projection:'perspective',fov:38,orthoHeight:2};
+  const bookmarks=['studio','night'].map(id=>({id,camera:renderCamera}));
+  const view=new T.PerspectiveCamera(42,1,.01,100);
+  view.position.set(0,0,5);view.lookAt(0,0,0);
+  const pick=()=>helpers.pickAtScreen(320,320,{left:0,top:0,width:640,height:640},view);
+  for(const activeBookmarkId of ['studio','night',null]){
+    helpers.update({renderCamera,bookmarks,activeBookmarkId});
+    const active=helpers.root.children.filter(group=>group.children.some(child=>child.type==='Mesh'));
+    assert.deepEqual(active.map(group=>group.userData.sceneHelperTarget.id),[activeBookmarkId??'main']);
+    assert.deepEqual(pick(),{kind:'camera',id:activeBookmarkId??'main'});
+  }
+  helpers.update({renderCamera,bookmarks,activeBookmarkId:'night',activeElement:{kind:'camera',id:'studio'}});
+  assert.deepEqual(pick(),{kind:'camera',id:'studio'});
+  helpers.dispose();
+});

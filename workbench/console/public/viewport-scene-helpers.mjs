@@ -247,7 +247,7 @@ export function createViewportSceneHelpers(scene){
   }
 
   function rebuild(args){
-    const {lighting,renderCamera,bookmarks,activeElement,inCameraView,currentCamera,bounds,aspect=16/9}=args;
+    const {lighting,renderCamera,bookmarks,activeBookmarkId,activeElement,inCameraView,currentCamera,bounds,aspect=16/9}=args;
     const empty=bounds?.isEmpty?.()!==false;
     const center=empty?new THREE.Vector3():bounds.getCenter(new THREE.Vector3());
     const radius=empty?1:Math.max(bounds.getSize(new THREE.Vector3()).length()*.5,1e-5);
@@ -256,10 +256,10 @@ export function createViewportSceneHelpers(scene){
     const nextSig=JSON.stringify([
       visible,empty?null:[center.toArray(),radius,floorY],
       lighting?.preset==='custom'?{rotation:lighting.rotation,lightStrength:lighting.lightStrength,lights:customLights}:null,
-      renderCamera||null,
+      renderCamera||null,activeBookmarkId,
       (bookmarks||[]).map(b=>({id:b.id,camera:b.camera})),
       activeElement||null,hoveredElement||null,!!inCameraView,
-      inCameraView&&currentCamera?currentCamera.eye:null,
+      inCameraView&&currentCamera?[currentCamera.eye,currentCamera.target]:null,
       Number(aspect.toFixed(3))
     ]);
     if(nextSig===signature)return false;
@@ -268,7 +268,7 @@ export function createViewportSceneHelpers(scene){
     root.visible=visible&&!suppressed;
     if(!visible)return true;
 
-    const addHelper=helper=>{
+    const addHelper=(helper,priority=0)=>{
       if(!helper)return;
       root.add(helper);
       helper.updateWorldMatrix(true,true);
@@ -276,7 +276,7 @@ export function createViewportSceneHelpers(scene){
       const pickObjects=[];
       collectPickObjects(helper,pickObjects);
       const origin=helper.position.clone();
-      pickEntries.push({target,origin,pickObjects,helper});
+      pickEntries.push({target,origin,pickObjects,helper,priority});
       helperPoints.push(origin);
       for(const obj of pickObjects){
         const mat=obj.matrixWorld;
@@ -295,24 +295,21 @@ export function createViewportSceneHelpers(scene){
       }
     }
 
-    let activeBookmark=null;
-    for(const entry of (bookmarks||[])){
-      if(entry?.camera&&renderCamera&&sameCameraEye(entry.camera,renderCamera)){activeBookmark=entry;break;}
-    }
-
-    if(renderCamera&&!activeBookmark&&!(inCameraView&&sameCameraEye(renderCamera,currentCamera))){
+    // Eye and target are enough to hide a helper from its own view, but not
+    // to identify a shot. Pinned lighting, depth of field and lens can differ.
+    if(renderCamera&&!activeBookmarkId&&!(inCameraView&&sameCameraEye(renderCamera,currentCamera))){
       const selected=activeElement?.kind==='camera'&&activeElement.id==='main';
       const hovered=hoveredElement?.kind==='camera'&&hoveredElement.id==='main';
-      addHelper(buildCameraHelper(renderCamera,radius,{id:'main',activeCamera:true,selected,hovered,aspect}));
+      addHelper(buildCameraHelper(renderCamera,radius,{id:'main',activeCamera:true,selected,hovered,aspect}),selected?2:1);
     }
 
     for(const entry of (bookmarks||[])){
       if(!entry?.camera)continue;
       if(inCameraView&&sameCameraEye(entry.camera,currentCamera))continue;
-      const isActive=activeBookmark?.id===entry.id;
+      const isActive=activeBookmarkId===entry.id;
       const selected=activeElement?.kind==='camera'&&(activeElement.id===entry.id||(isActive&&activeElement.id==='main'));
       const hovered=hoveredElement?.kind==='camera'&&hoveredElement.id===entry.id;
-      addHelper(buildCameraHelper(entry.camera,radius,{id:entry.id,activeCamera:isActive,selected,hovered,aspect}));
+      addHelper(buildCameraHelper(entry.camera,radius,{id:entry.id,activeCamera:isActive,selected,hovered,aspect}),selected?2:isActive?1:0);
     }
 
     root.traverse(obj=>{
@@ -380,7 +377,7 @@ export function createViewportSceneHelpers(scene){
     camera.updateMatrixWorld();
     root.updateMatrixWorld(true);
     const camForward=camera.getWorldDirection(scratchCam);
-    let best=null,bestScore=Infinity;
+    let best=null,bestScore=Infinity,bestPriority=0;
     const worldA=new THREE.Vector3(),worldB=new THREE.Vector3(),projB=new THREE.Vector3();
 
     const projectToPx=(worldPt,out)=>{
@@ -416,7 +413,9 @@ export function createViewportSceneHelpers(scene){
       }
       if(minDistSq<=thresholdSq){
         const score=minDistSq+Math.max(0,minDepth)*.15;
-        if(score<bestScore){bestScore=score;best=entry.target;}
+        if(score<bestScore||score===bestScore&&entry.priority>bestPriority){
+          bestScore=score;best=entry.target;bestPriority=entry.priority;
+        }
       }
     }
     return best;

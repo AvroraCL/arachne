@@ -1102,6 +1102,7 @@ export function registerAreaEditors(registry,bridge){
         lighting:doc.paint?.renderLighting||null,
         renderCamera:doc.paint?.renderCamera||null,
         bookmarks:doc.paint?.renderBookmarks||[],
+        activeBookmarkId:activeRenderBookmark(doc.paint)?.id??null,
         activeElement:project.sceneElement||null,
         inCameraView:!!cameraFrame,
         showGizmo:inModeling()&&toolOverlays&&['select','translate','rotate'].includes(viewportTool),

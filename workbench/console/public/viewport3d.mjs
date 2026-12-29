@@ -825,6 +825,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       lighting:sceneHelperArgs.lighting,
       renderCamera:sceneHelperArgs.renderCamera,
       bookmarks:sceneHelperArgs.bookmarks,
+      activeBookmarkId:sceneHelperArgs.activeBookmarkId,
       activeElement:sceneHelperArgs.activeElement,
       inCameraView:sceneHelperArgs.inCameraView,
       currentCamera:cameraState(),
