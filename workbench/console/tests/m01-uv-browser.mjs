@@ -69,3 +69,36 @@ export async function withUVBrowser(run){
     await browser?.close();server.stdin.end();await stopped;
   }
 }
+
+// The same plate is edited independently as edges in the right viewport
+// and faces in the left, with a second object participating only on the left.
+export async function editUVInTwoViews(page,a,until){
+  await a.editor.locator('.uv-toolbar button:visible').filter({hasText:/^视图$/}).first().click();
+  await page.getByRole('menuitem',{name:'固定当前贴图',exact:true}).click();
+  const areas=page.locator('.editor-area[data-editor=viewport]:visible');
+  const menu=areas.first().locator('details.area-menu');
+  await menu.locator('summary').click();
+  await menu.getByRole('button',{name:'左右分割',exact:true}).click({noWaitAfter:true});
+  const view=areas.first().locator('.editor-viewport[data-state=ready]');
+  const canvas=view.locator('canvas').first();
+  const peer=areas.nth(1).locator('.editor-viewport[data-state=ready]'),other=peer.locator('canvas').first();
+  const edgeCount=()=>peer.getAttribute('data-element-count');
+  const row=id=>page.locator('[data-scene-object-id="'+id+'"]:visible').first();
+  await other.click();
+  await row(2).locator('.editor-layer-name').click();
+  await other.hover();await other.press('Tab');
+  await until(()=>areas.nth(1).getByRole('button',{name:'建模选择',exact:true}).isEnabled(),'右视口进入编辑模式');
+  await other.press('2');await other.press('a');
+  const edges=await edgeCount();
+  assert.ok(Number(edges)>0);
+  await canvas.click();
+  await row(2).locator('.editor-layer-name').click();
+  await row(3).locator('.editor-layer-name').click({modifiers:['Shift']});
+  await canvas.hover();await canvas.press('Tab');
+  await until(()=>areas.first().getByRole('button',{name:'建模选择',exact:true}).isEnabled(),'进入编辑模式');
+  await canvas.press('3');await canvas.press('a');
+  await a.editor.getByRole('button',{name:'同步选择',exact:true}).click();
+  const count=async()=>Number(await a.stage.getAttribute('data-uv-count'));
+  await until(async()=>await count()===600,'双物体面');
+  return {areas,view,peer,row,edgeCount,edges,count};
+}

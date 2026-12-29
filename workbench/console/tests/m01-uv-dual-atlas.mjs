@@ -4,8 +4,14 @@ import {withUVBrowser} from './m01-uv-browser.mjs';
 await withUVBrowser(async({base,project,page,a,until})=>{
   const read=async()=> (await fetch(base+'/api/projects/'+project)).json();
   await a.load(project);
+  await a.key('4');await a.key('a');
+  const original=await a.summary.textContent(),copy=original.replace('UV 1','UV 2');
   await a.menu('复制为新 UV 通道');
-  await until(async()=>/^UV 2/.test(await a.summary.textContent()),'创建独立 UV 2');
+  await until(async()=>await a.summary.textContent()===copy,'创建独立 UV 2');
+  await a.key('Control+z');
+  await until(async()=>await a.summary.textContent()===original,'撤销后恢复原通道选区');
+  await a.key('Control+Shift+z');
+  await until(async()=>await a.summary.textContent()===copy,'重做后恢复副本通道选区');
   const initial=await read();
   const menu=a.editor.locator('details.area-menu');
   await menu.locator('summary').click();

@@ -369,6 +369,12 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       project.scene?.retainUVSelection?.(origin,doc);
       if(doc.id===origin.id&&doc.revision===origin.revision+1){
         if(prior)prior.target=layoutKey(doc,prior.name,prior.uvSet);
+        if(operation.type==='uvCopy'&&prior){
+          // Both directions include the exact material, source layout and
+          // destination file. An unrelated edit must not switch channels.
+          remember(historyChannels,copyKey(prior.source,doc,prior.name),operation.set);
+          remember(historyChannels,copyKey(prior.target,project.document,prior.name),operation.from);
+        }
         uvWrites.set(project,{before,after:modelStamp(doc),revision:doc.revision});
       }
     });
@@ -417,13 +423,13 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   }
   async function copySet(){
     const set=sets.length;
-    pending=true;
+    restore={mesh,ids:[...selected],mode,uvSet:set,name:material(),source:sourceKey};pending=true;refresh();
     try{
       const operation={type:'uvCopy',set,from:uvSet,material:material()};
-      await bridge.editMesh(project.origin(),{operation});
-      chooseChannel(set);
+      await writeUV(project.origin(),operation);
+      if(!signal.aborted&&restore.target===layoutKey(project.document,material(),set))chooseChannel(set);
     }catch(e){ctx.error(e);}
-    finally{pending=false;refresh();}
+    finally{pending=false;restore=null;if(!signal.aborted)refresh();}
   }
   let exporting=false;
   function exportMenu(){
@@ -779,19 +785,26 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   }
   // A stitched edge can have two distinct predecessors. Remember both
   // directions only for committed edits, keyed to the exact pair of layouts.
-  const historySelections=new Map();
-  function rememberUV(from,to,ids){
-    const key=JSON.stringify([from,to,mode]);
-    historySelections.delete(key);
-    historySelections.set(key,packSelection(ids)??new Uint32Array());
+  const historySelections=new Map(),historyChannels=new Map();
+  const copyKey=(from,doc,name)=>JSON.stringify([from,...modelStamp(doc),name]);
+  function remember(history,key,value){
+    history.delete(key);history.set(key,value);
     const limit=2*historyLimit(); // forward and reverse entries for each edit
-    while(historySelections.size>limit)historySelections.delete(historySelections.keys().next().value);
+    while(history.size>limit)history.delete(history.keys().next().value);
+  }
+  function rememberUV(from,to,ids){
+    remember(historySelections,JSON.stringify([from,to,mode]),packSelection(ids)??new Uint32Array());
   }
   function sync(){
     const doc=project.document,name=material();
     const scope=JSON.stringify([doc?.id,name]);
     if(scope!==channelScope){channelScope=scope;uvSet=channels.get(scope)??0;}
-    const key=layoutKey(doc,name,uvSet),previous=sourceKey;
+    const previous=sourceKey;
+    let key=layoutKey(doc,name,uvSet);
+    if(key!==previous&&historyChannels.size){
+      const channel=historyChannels.get(copyKey(previous,doc,name));
+      if(channel!=null){uvSet=channel;key=layoutKey(doc,name,uvSet);}
+    }
     if(key===sourceKey){
       if(!drag&&!transform)readScene();
       inspection.sync();
