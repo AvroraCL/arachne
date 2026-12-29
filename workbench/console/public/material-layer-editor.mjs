@@ -46,7 +46,7 @@ export function createMaterialLayerEditor(ctx,bridge){
   blank.onclick=()=>project.selectLayer(null);
   const empty=element('p','document-muted','没有匹配的图层');
   body.append(empty,blank);
-  let activeProject,structureKey='',selectionKey='',visibleRows=[],rename=null,disposed=false,selectionGeneration=0;
+  let activeProject,activeSlot,structureKey='',selectionKey='',visibleRows=[],rename=null,disposed=false,selectionGeneration=0;
 
   function execute(operations,origin=project.origin()){
     return project.commands(operations,origin).catch(error=>{
@@ -229,19 +229,21 @@ export function createMaterialLayerEditor(ctx,bridge){
   function sync(){
     const doc=project.document;
     if(disposed||!doc)return;
-    if(activeProject!==doc.id){
-      const resume=activeProject==null&&(!state.projectId||state.projectId===doc.id);
+    // Texture-set switches replace the entire stack without changing the project revision.
+    const slot=doc.source?.material;
+    if(activeProject!==doc.id||activeSlot!==slot){
+      const resume=activeProject==null&&(!state.projectId||state.projectId===doc.id)&&(!state.slot||state.slot===slot);
       search.value=resume?state.query||'':'';
       body.scrollTop=0;
       revealedDrop=null;
       finishRename(false);
       for(const view of views.values())view.row.remove();
       views.clear();
-      activeProject=doc.id;
+      activeProject=doc.id;activeSlot=slot;
       if(!collapsedByProject.has(doc.id))collapsedByProject.set(doc.id,new Set());
       structureKey='';
       if(resume&&(state.scroll||state.revealedDrop))queueMicrotask(()=>{
-        if(disposed||activeProject!==doc.id)return;
+        if(disposed||activeProject!==doc.id||activeSlot!==slot)return;
         // The shared selection is published immediately after the document.
         if(state.revealedDrop&&state.revealedDrop===project.layerId){
           revealedDrop=state.revealedDrop;
@@ -294,7 +296,7 @@ export function createMaterialLayerEditor(ctx,bridge){
   sync();
   return {
     kind:'layers',sync,placementView,beginRename,isEditing:()=>!!rename,
-    getState:()=>({projectId:activeProject,query:search.value,revealedDrop,scroll:body.scrollTop,collapsedByProject:Object.fromEntries(
+    getState:()=>({projectId:activeProject,slot:activeSlot,query:search.value,revealedDrop,scroll:body.scrollTop,collapsedByProject:Object.fromEntries(
       [...collapsedByProject].filter(([,ids])=>ids.size).slice(-12).map(([id,ids])=>[id,[...ids]])
     )}),
     dispose(){disposed=true;unsubscribe();finishRename(false);}
