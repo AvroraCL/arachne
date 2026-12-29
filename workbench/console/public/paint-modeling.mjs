@@ -134,7 +134,7 @@ export function createPaintModeling(report, project = {}) {
       selectionKey:mode==='edit'?selected.key():[...selectedObjects].map(node=>node.id).join(',')+'|active:'+object?.id,
       visibility:new Map([...objects].map(([id,node])=>[id,visibilityState.status(node)])),
       hasHidden:!!visibilityState?.hasHidden,
-      summary:error || modal?.error || modal?.label || (saving?'正在保存建模修改…'+(queuedHistory.length?'　历史操作已排队':''):mode==='edit'&&topologyState==='loading'?'正在读取原拓扑…':object
+      summary:error || (gesture?.keyboard?modal.label:modal?.error||modal?.label) || (saving?'正在保存建模修改…'+(queuedHistory.length?'　历史操作已排队':''):mode==='edit'&&topologyState==='loading'?'正在读取原拓扑…':object
         ? (mode === 'object' ? objectLabel : object.name+'　已选 '+selected.size+' '+elementNames[element])
         : '点击模型选择物体')});
   }
@@ -1571,9 +1571,10 @@ export function createPaintModeling(report, project = {}) {
         finishTransform(true);beginSlide(pointer);return;
       }
       if(key==='escape'||(event.metaKey||event.ctrlKey)&&key==='z'){stop(event);cancelTransform();return;}
-      if(gesture.pickingBase){stop(event);if(key==='enter'&&!event.repeat)chooseSnapBase();return;}
+      const confirm=key==='enter'||key===' ';
+      if(gesture.pickingBase){stop(event);if(confirm&&!event.repeat)chooseSnapBase();return;}
       if(key==='b'&&!event.repeat&&session.target){stop(event);beginSnapBase(session.target);return;}
-      if(key==='enter'){stop(event);if(session.result())finishTransform();else updateKeyboardTransform();return;}
+      if(confirm){stop(event);if(session.result())finishTransform();else updateKeyboardTransform();return;}
       if(!event.metaKey&&(!event.ctrlKey||['control','shift'].includes(key))&&session.key(event)){
         stop(event);session.modifiers(event);updateKeyboardTransform();return;
       }

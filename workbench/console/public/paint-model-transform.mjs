@@ -58,10 +58,11 @@ export function createModelTransform({tool,pivot,orientation='global',localFrame
       const {axis,exclude,local,entry,values,error}=state.describe();
       const orientation=local?'local':'global',axisName=axis===null?null:axisNames[axis];
       const preview=values?.every(Number.isFinite)?(tool==='rotate'?clean(values[0])+'°':values.map(clean).join(', ')):'';
+      const detail=toolNames[tool]+' · '+(local?'局部':'全局')+(axisName===null?'':(exclude?' 平面 ':' ')+axisName)
+        +(engaged&&entry==null?' · '+(target?snapLabels[target]+'吸附 · B 基点':'吸附'):'')
+        +' · '+(entry??preview);
       return {tool,axis:axisName,exclude,orientation,error,
-        label:toolNames[tool]+' · '+(local?'局部':'全局')+(axisName===null?'':(exclude?' 平面 ':' ')+axisName)
-          +(engaged&&entry==null?' · '+(target?snapLabels[target]+'吸附 · B 基点':'吸附'):'')
-          +' · '+(entry??preview)+' · Enter 确认 / Esc 取消'};
+        label:detail+' · '+(error||'空格或 Enter 确认 / Esc 取消')};
     },
     guide:()=>state.guides().map(([axis,x,y,z])=>({axis:axisNames[axis],direction:new THREE.Vector3(x,y,z)})),
     dispose:state.dispose
