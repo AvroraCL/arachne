@@ -363,7 +363,7 @@ function openTools(ctx,s,index,edits){
     const label=groups[s.current.kind].find(([,axis])=>axis===i)?.[0];
     body.append(el('h4','',label+'　独立插值'));
     const modes=[['auto','自动平滑'],['bezier','手动贝塞尔'],['linear','线性'],['step','恒定']];
-    row(...modes.map(([mode,name])=>[name,()=>s.changeKey({curves:{...key.curves,[i]:{mode}}})]));
+    row(...modes.map(([mode,name])=>[name,()=>s.changeKey({curves:{...key.curves,[i]:{...key.curves?.[i],mode}}})]));
   }
   field(body,'拖动吸附',select('拖动吸附',[['off','整帧'],['markers','时间标记'],['seconds','整秒'],['playhead','播放头']],s.snap,v=>s.snap=v));
   const track=s.track();

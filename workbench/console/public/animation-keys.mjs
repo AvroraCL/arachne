@@ -68,8 +68,10 @@ function mergeKey(source,k,overwrite){
   for(const i of updated){
     old.values[i]=k.values[i];
     if(old.curves)delete old.curves[i];
-    if(k.curves?.[i])(old.curves??={})[i]=k.curves[i];
-    else if(k.interpolation!==old.interpolation)(old.curves??={})[i]={mode:k.interpolation==='orbit'?'smooth':k.interpolation};
+    const curve=k.curves?.[i];
+    if(k.interpolation!==old.interpolation&&(!curve||curve.mode==='inherit'))
+      (old.curves??={})[i]={...curve,mode:k.interpolation==='orbit'?'smooth':k.interpolation};
+    else if(curve)(old.curves??={})[i]=curve;
   }
   return old;
 }
@@ -129,16 +131,41 @@ export function arrangeKeys(clip,selection,{clipboard,offset=0,scale=1,pivot=0,r
   return {next,selected};
 }
 
-// A left handle controls the segment to its left. Only a previous key on
-// the same component can own that segment, even on a sparse track.
+export function channelMode(key,axis){
+  const mode=key.curves?.[axis]?.mode;
+  return mode&&mode!=='inherit'?mode:key.interpolation;
+}
+
+// Whole-key easing stores percentages. A manual component curve stores
+// offsets from its two endpoints. Keep the opposite handle in place when
+// editing a percentage-based curve for the first time.
+export function segmentHandles(a,b,axis){
+  const first=a.curves?.[axis],last=b.curves?.[axis];
+  if((!first||first.mode==='inherit')&&!last?.left&&a.interpolation==='bezier'&&a.ease){
+    const delta=b.values[axis]-a.values[axis];
+    return {right:[1/3,a.ease[0]*delta],left:[1/3,(a.ease[1]-1)*delta]};
+  }
+  return {right:first?.right??[1/3,0],left:last?.left??[1/3,0]};
+}
+
+// Each segment is owned by its start key. Incoming handles must never force
+// the following segment to become a Bezier curve.
 export function withCurveHandle(track,frame,axis,side,handle){
-  const prev=side==='left'&&track.keys.findLast(k=>k.frame<frame&&hasChannel(k,axis));
-  const keys=track.keys.map(k=>{
-    if(k.frame!==frame&&k!==prev)return k;
-    const curve={...k.curves?.[axis],mode:'bezier'};
-    if(k.frame===frame)curve[side]=handle;
-    return {...k,curves:{...k.curves,[axis]:curve}};
-  });
+  const keys=track.keys.slice();
+  const index=keys.findIndex(k=>k.frame===frame&&hasChannel(k,axis));
+  const left=side==='left';
+  const from=left?keys.findLastIndex(k=>k.frame<frame&&hasChannel(k,axis)):index;
+  const to=left?index:keys.findIndex(k=>k.frame>frame&&hasChannel(k,axis));
+  if(from<0||to<0)throw Error('找不到相邻关键帧');
+  const a=keys[from],b=keys[to],handles=segmentHandles(a,b,axis);
+  const start={...a.curves?.[axis],mode:'bezier'};
+  if(!left||handles.right[1]!==0)start.right=left?handles.right:handle;
+  keys[from]={...a,curves:{...a.curves,[axis]:start}};
+  if(left||handles.left[1]!==0){
+    const end=b.curves?.[axis],mode=end?.mode??(end?.right?'bezier':'inherit');
+    const incoming={...end,mode,left:left?handle:handles.left};
+    keys[to]={...b,curves:{...b.curves,[axis]:incoming}};
+  }
   return {...track,keys};
 }
 

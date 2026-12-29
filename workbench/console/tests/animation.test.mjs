@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import {fitWindow,frameWindow,moveWindow} from '../public/animation-sheet.mjs';
 import {centerFrame,keyWindow} from '../public/animation-navigation.mjs';
-import {channelKey,arrangeKeys,splitKeys,keyId,markKey,visibleKeyIds,visibleClipboard,withCurveHandle} from '../public/animation-keys.mjs';
+import {channelKey,arrangeKeys,splitKeys,keyId,markKey,visibleKeyIds,visibleClipboard,withCurveHandle,segmentHandles} from '../public/animation-keys.mjs';
 import {applyProjectRender,sampleAnimation,animationFrames,animationCurve,animationCurves,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
 import {drawPose,animatedLights} from '../public/animation-view.mjs';
 import {keyed,blankClip} from '../public/animation-session.mjs';
@@ -53,6 +53,39 @@ test('a left curve handle changes the last keyed segment, skipping unrelated spa
   assert.deepEqual(preview.keys[2].curves[0],{mode:'bezier',left:[.25,-2],right:[.25,2]});
   assert.equal(track.keys[0].curves,undefined);
   assert.equal(track.keys[2].curves[0].left,undefined);
+});
+test('dragging an incoming handle does not re-time any following segment',()=>{
+  const sample=(track,frame)=>sampleAnimation({...blankClip(),tracks:[track]},frame)[0].values;
+  for(const interpolation of ['step','linear','smooth','bezier']){
+    const track={kind:'opacity',target:'alpha',keys:[
+      {frame:1,values:[.1],interpolation:'bezier',ease:[.25,.75]},
+      {frame:41,values:[.5],interpolation,ease:[.4,.8]},
+      {frame:81,values:[.9],interpolation:'linear'}
+    ]};
+    const left=withCurveHandle(track,41,0,'left',[.3,.12]);
+    const right=withCurveHandle(track,1,0,'right',[.3,.05]);
+    const handles=segmentHandles(track.keys[0],track.keys[1],0);
+    assert.deepEqual(handles,{right:[1/3,.1],left:[1/3,-.1]});
+    assert.deepEqual(left.keys[0].curves[0].right,handles.right);
+    assert.deepEqual(right.keys[1].curves[0].left,handles.left);
+    assert.notDeepEqual(sample(left,21),sample(track,21));
+    for(const n of [41,51,61,71,81]){
+      assert.deepEqual(sample(left,n),sample(track,n));
+      assert.deepEqual(sample(right,n),sample(track,n));
+    }
+    assert.equal(track.keys[1].curves,undefined);
+  }
+});
+test('an incoming-only handle keeps the following packed camera orbit',()=>{
+  const vec=(x,z)=>[x,2,z,0,0,0,0,1,0,40,1,0];
+  const camera={kind:'camera',target:'view',keys:[
+    {frame:1,values:vec(2,1),interpolation:'bezier'},
+    {frame:41,values:vec(3,0),interpolation:'orbit'},
+    {frame:81,values:vec(0,3),interpolation:'linear'}
+  ]};
+  const next=withCurveHandle(camera,41,0,'left',[.2,-.5]);
+  const point=t=>sampleAnimation({...blankClip(),tracks:[t]},51);
+  assert.deepEqual(point(next),point(camera));
 });
 
 test('subtracting a component preserves its selected siblings and respects sparse channels',()=>{

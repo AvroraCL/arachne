@@ -1,6 +1,6 @@
 import {Euler,Matrix4,Vector3} from 'three';
 import {boneBasis} from './animation-bone-basis.mjs';
-import {hasChannel} from './animation-keys.mjs';
+import {hasChannel,channelMode} from './animation-keys.mjs';
 
 export function framePlan(clip,{start=clip.start,end=clip.end,step=1}={}){
   if(![start,end,step].every(Number.isInteger)||start<clip.start||end>clip.end||start>end||step<1||step>100000)
@@ -81,7 +81,7 @@ export function simplifyChannel(track,index,tolerance){
   const keep=new Set([keys[0],keys.at(-1)]);
   for(let i=0;i<keys.length;i++){
     const k=keys[i];
-    if((k.curves?.[index]?.mode??k.interpolation)!=='linear'||k.curves?.[index]?.left){
+    if(channelMode(k,index)!=='linear'||k.curves?.[index]?.left){
       keep.add(k);keep.add(keys[i+1]);keep.add(keys[i-1]);
     }
   }

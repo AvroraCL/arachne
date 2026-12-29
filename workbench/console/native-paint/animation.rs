@@ -198,6 +198,14 @@ struct Curve {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     right: Option<[f64; 2]>,
 }
+impl Curve {
+    // An incoming-only handle belongs to the previous segment. Keep the
+    // outgoing component on the key's original interpolation (including a
+    // normalized easing curve or a packed camera orbit).
+    fn overrides_segment(&self) -> bool {
+        self.mode != "inherit"
+    }
+}
 fn name(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= 1024 && !s.chars().any(char::is_control)
 }
@@ -275,15 +283,14 @@ fn prepare_track(t: &mut Track) -> Result<(), String> {
     let mut prev = None;
     for (n, k) in t.keys.iter().enumerate() {
         if k.channels.as_ref().is_some_and(|ch| {
-            ch.is_empty()
-                || ch.iter().any(|i| *i >= size)
-                || ch.windows(2).any(|v| v[0] >= v[1])
+            ch.is_empty() || ch.iter().any(|i| *i >= size) || ch.windows(2).any(|v| v[0] >= v[1])
         }) || k.curves.iter().any(|(i, c)| {
             *i >= size
-                || !matches!(
-                    c.mode.as_str(),
-                    "auto" | "bezier" | "linear" | "step" | "smooth" | "in" | "out"
-                )
+                || match c.mode.as_str() {
+                    "inherit" => c.left.is_none() || c.right.is_some(),
+                    "auto" | "bezier" | "linear" | "step" | "smooth" | "in" | "out" => false,
+                    _ => true,
+                }
                 || [c.left, c.right]
                     .into_iter()
                     .flatten()
@@ -569,10 +576,8 @@ impl Track {
             }
             let b = key(n);
             let bv = b.values[i];
-            let mode = a
-                .curves
-                .get(&i)
-                .map_or(a.interpolation.as_str(), |c| c.mode.as_str());
+            let curve = a.curves.get(&i).filter(|c| c.overrides_segment());
+            let mode = curve.map_or(a.interpolation.as_str(), |c| c.mode.as_str());
             let dt = (b.frame - a.frame) as f64;
             let u = (frame - a.frame as f64) / dt;
             if i < 3 && mode == "orbit" && !self.path && lane.len() != self.keys.len() {
@@ -604,13 +609,9 @@ impl Track {
                     + (bv - av) * u * u * (3. - 2. * u)
                     + dt * u * (1. - u) * ((1. - u) * tangent(n - 1) - u * tangent(n));
             } else if mode == "bezier"
-                && (a.curves.contains_key(&i) || b.curves.get(&i).is_some_and(|c| c.left.is_some()))
+                && (curve.is_some() || b.curves.get(&i).is_some_and(|c| c.left.is_some()))
             {
-                let [x1, y1] = a
-                    .curves
-                    .get(&i)
-                    .and_then(|c| c.right)
-                    .unwrap_or([1. / 3., 0.]);
+                let [x1, y1] = curve.and_then(|c| c.right).unwrap_or([1. / 3., 0.]);
                 let [x2, y2] = b
                     .curves
                     .get(&i)
@@ -630,7 +631,7 @@ impl Track {
                     }
                 }
                 out[i] = cubic((lo + hi) * 0.5, av, av + y1, bv + y2, bv);
-            } else if lane.len() != self.keys.len() || a.curves.contains_key(&i) {
+            } else if lane.len() != self.keys.len() || curve.is_some() {
                 let w = match mode {
                     "step" => 0.,
                     "linear" => u,
@@ -814,6 +815,32 @@ mod tests {
             assert_eq!(c.sample(7.)[0]["values"][0], y);
             assert_eq!(c.sample(25.)[0]["values"][0], 1.);
             assert_eq!(c.sample(0.)[0]["values"][0], 0.);
+        }
+    }
+    #[test]
+    fn incoming_only_handle_retains_the_next_segment_and_rejects_invalid_data() {
+        for mode in ["linear", "step", "bezier"] {
+            let mut v = clip("bezier");
+            let keys = v["tracks"][0]["keys"].as_array_mut().unwrap();
+            keys.insert(
+                1,
+                json!({"frame":13,"values":[0.5],"interpolation":mode,"ease":[0.4,0.75]}),
+            );
+            let before = Clip::read(v.clone()).unwrap();
+            v["tracks"][0]["keys"][1]["curves"] =
+                json!({"0":{"mode":"inherit","left":[0.25,-0.15]}});
+            let after = Clip::read(v.clone()).unwrap();
+            assert_ne!(before.sample(7.), after.sample(7.));
+            for frame in 13..=25 {
+                assert_eq!(before.sample(frame as f64), after.sample(frame as f64));
+            }
+            for bad in [
+                json!({"mode":"inherit"}),
+                json!({"mode":"inherit","left":[0.25,0.],"right":[0.25,0.]}),
+            ] {
+                v["tracks"][0]["keys"][1]["curves"]["0"] = bad;
+                assert!(Clip::read(v.clone()).is_err());
+            }
         }
     }
     #[test]

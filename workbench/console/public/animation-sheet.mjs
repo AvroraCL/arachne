@@ -3,7 +3,7 @@ import {mountWaveform} from './animation-wave.mjs';
 import {snapFrame,editFrame} from './animation-edit.mjs';
 import {fitWindow,frameWindow,moveWindow,centerFrame,keyWindow} from './animation-navigation.mjs';
 export {fitWindow,frameWindow,moveWindow};
-import {hasChannel,keyId,markKey,visibleKeyIds,visibleClipboard,editSelectedKeys,withCurveHandle} from './animation-keys.mjs';
+import {hasChannel,keyId,markKey,visibleKeyIds,visibleClipboard,editSelectedKeys,withCurveHandle,channelMode,segmentHandles} from './animation-keys.mjs';
 import {animationCurves} from './paint-delivery-options.mjs';
 import {same,labels} from './animation-session.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
@@ -307,11 +307,13 @@ export function mountSheet(ctx,s,groups){
       if(!visible(k.frame))continue;
       const px=x(k.frame),py=y(k.values[component]);
       points.push({t,key:k,px,py,n:k.frame,scalar,axis:component,initial:k.values[component]});
-      if(drag?.n==null&&k.frame===s.frame&&(k.curves?.[component]?.mode??k.interpolation)==='bezier'){
+      if(drag?.n==null&&k.frame===s.frame&&!(component<3&&(t.path||t.route))){
         for(const [side,neighbor] of [['left',keys[j-1]],['right',keys[j+1]]]){
           if(!neighbor)continue;
+          const [a,b]=side==='left'?[neighbor,k]:[k,neighbor];
+          if(channelMode(a,component)!=='bezier')continue;
           const width=x(neighbor.frame)-px;
-          const [dx,dy]=(drag?.side===side&&drag.handle)||k.curves?.[component]?.[side]||[1/3,0];
+          const [dx,dy]=(drag?.side===side&&drag.handle)||segmentHandles(a,b,component)[side];
           const hx=px+dx*width,hy=py-dy/scalar;
           line(px,py,hx,hy,'#e4af6d');
           g.fillStyle='#ffc681';g.beginPath();g.arc(hx,hy,4,0,Math.PI*2);g.fill();
@@ -653,7 +655,7 @@ export function mountSheet(ctx,s,groups){
       if(strip){drag={pointer,strip,start:strip.start,px};canvas.style.cursor='grabbing';return;}
     }
     const handle=nearest(handles,px,py);
-    if(handle){if(!s.track()?.locked)drag={pointer,...handle,origin:dragOrigin()};return;}
+    if(handle){if(!s.track()?.locked)drag={pointer,...handle,down:[px,py],origin:dragOrigin()};return;}
     const before={clip:s.clip,frame:s.frame,target:s.current,selection:s.selection};
     const pt=py>=top&&nearest(points,px,py);
     if(pt){
@@ -763,7 +765,7 @@ export function mountSheet(ctx,s,groups){
       }
     }
     if(old?.down&&old.collapse)s.setSelection(new Set([old.collapse]));
-    if(old?.ease)s.changeKey({ease:old.ease});
+    if(old?.ease&&!old.down&&old.ease.some((v,i)=>v!==(s.key()?.ease?.[i]??i)))s.changeKey({ease:old.ease});
     if(old?.side&&old.handle){
       const t=s.track();
       const {keys}=withCurveHandle(t,s.frame,component,old.side,old.handle);
