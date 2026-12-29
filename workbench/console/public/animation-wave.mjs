@@ -72,7 +72,12 @@ export function mountWaveform({body,wave,sound,plot,s,x,inverse,shadeOutside}){
     wave.style.cursor='';
     return old;
   }
-  function cancel(){if(drag){release();render();}}
+  function cancel(restore=false){
+    if(!drag)return;
+    const revert=restore&&!cancelled(),old=release();
+    if(revert&&old.previousIndex!==s.soundIndex)s.focusSound(old.previousIndex);
+    else render();
+  }
   function draw({graph,w,span,range,reason}){
     const tracks=audioTracks(s.clip);
     wave.hidden=sound.hidden=!tracks.length||graph;
@@ -112,9 +117,10 @@ export function mountWaveform({body,wave,sound,plot,s,x,inverse,shadeOutside}){
     e.preventDefault();s.stop();wave.focus({preventScroll:true});
     const item=hit(e);
     if(!item){s.seek(inverse(e.offsetX));return;}
+    const previousIndex=s.soundIndex;
     s.focusSound(item.index);
     wave.setPointerCapture(e.pointerId);
-    drag={...item,next:item.track,id:e.pointerId,x:e.clientX,at:inverse(e.offsetX),frame:s.frame,
+    drag={...item,previousIndex,next:item.track,id:e.pointerId,x:e.clientX,at:inverse(e.offsetX),frame:s.frame,
       clip:s.clip,revision:s.document?.revision};
     wave.style.cursor=item.part==='move'?'grabbing':'ew-resize';
   };
@@ -146,7 +152,6 @@ export function mountWaveform({body,wave,sound,plot,s,x,inverse,shadeOutside}){
     try{await s.write({...old.clip,audio:undefined,sounds});}
     finally{pending=false;if(wave.isConnected&&!wave.hidden)render();}
   };
-  wave.onpointercancel=wave.onlostpointercapture=cancel;
-  window.addEventListener('blur',cancel);
-  return {draw,cursor,get active(){return !!drag;},dispose(){release();window.removeEventListener('blur',cancel);}};
+  wave.onpointercancel=wave.onlostpointercapture=e=>{if(drag?.id===e.pointerId)cancel(true);};
+  return {draw,cursor,cancel,get active(){return !!drag;},dispose:release};
 }

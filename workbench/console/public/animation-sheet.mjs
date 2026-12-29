@@ -310,11 +310,39 @@ export function mountSheet(ctx,s,groups){
   // the active key. Never apply its value or handles to the new selection.
   const dragOrigin=()=>({clip:s.clip,track:s.track(),frame:s.frame,selection:s.selection,component});
   function changedTarget(){
+    if(drag?.before&&drag.before.clip!==s.clip)return true;
     const origin=drag?.origin;
     return origin&&(origin.clip!==s.clip||origin.track!==s.track()||origin.frame!==s.frame||
       origin.selection!==s.selection||origin.component!==component||s.playing||s.exporting);
   }
-  function cancelDrag(){drag=null;canvas.style.cursor='crosshair';}
+  function cancelDrag(){
+    const old=drag;drag=null;canvas.style.cursor='crosshair';
+    if(old&&canvas.hasPointerCapture(old.pointer))canvas.releasePointerCapture(old.pointer);
+  }
+  function abortDrag(){
+    if(waves.active){waves.cancel(true);return true;}
+    if(!drag)return false;
+    const {range:initial,scroll,before}=drag;
+    cancelDrag();
+    if(initial){range=initial;list.scrollTop=scroll;}
+    if(before&&before.clip===s.clip&&!s.exporting&&!s.playing){
+      if(!same(s.current,before.target))s.select(before.target.kind,before.target.target);
+      if(s.frame!==before.frame)s.seek(before.frame);
+      s.setSelection(before.selection);
+    }else draw();
+    return true;
+  }
+  const unregisterCancel=s.onCancelGesture(abortDrag);
+  window.addEventListener('blur',abortDrag);
+  // A second mouse button during pointer capture emits mousedown but no
+  // second pointerdown. Cancel before either button is released.
+  let cancelMenu=false;
+  plot.addEventListener('mousedown',e=>{
+    if(e.button===2&&abortDrag()){e.preventDefault();e.stopPropagation();cancelMenu=true;}
+  },true);
+  plot.oncontextmenu=e=>{
+    if(cancelMenu||abortDrag()){e.preventDefault();e.stopPropagation();cancelMenu=false;}
+  };
   function draw(reason){
     if(drag&&(reason==='escape'||changedTarget()))cancelDrag();
     const layered=s.playing&&!graph&&!drag;
@@ -422,9 +450,10 @@ export function mountSheet(ctx,s,groups){
   plot.onauxclick=e=>{if(e.button===1)e.preventDefault();};
   const hit=(p,px,py)=>Math.hypot(px-p.px,py-p.py)<=8;
   plot.addEventListener('pointerdown',e=>{
+    cancelMenu=false;
     if(e.button!==1||!range||drag||waves.active||s.exporting)return;
     e.preventDefault();canvas.setPointerCapture(e.pointerId);canvas.focus();s.stop();hover=null;
-    drag={pan:e.clientX,y:e.clientY,scroll:list.scrollTop,range,span,anchor:e.ctrlKey?anchorAt(e.offsetX):null};
+    drag={pointer:e.pointerId,pan:e.clientX,y:e.clientY,scroll:list.scrollTop,range,span,anchor:e.ctrlKey?anchorAt(e.offsetX):null};
     canvas.style.cursor=e.ctrlKey?'ew-resize':'grabbing';
   },true);
   bindGesture(plot,'timeline.keys',async({path,selected,index,value},play,signal,issue)=>{
@@ -469,7 +498,8 @@ export function mountSheet(ctx,s,groups){
     }catch(error){s.seek(before);throw error;}
   });
   canvas.onpointerdown=e=>{
-    if(s.exporting||!range||e.button===2||drag)return;
+    if(s.exporting||!range||e.button!==0||!e.isPrimary||drag||waves.active)return;
+    const pointer=e.pointerId;
     const {offsetX:px,offsetY:py}=e;
     canvas.setPointerCapture(e.pointerId);canvas.focus();s.stop();hover=null;
     if(py>h-18){
@@ -480,10 +510,11 @@ export function mountSheet(ctx,s,groups){
       const target=tracks[Math.floor((py-top+list.scrollTop)/row)];
       const strip=target&&!target.locked&&target.axis==null&&s.clip.strips?.findLast(o=>
         same(o.action,target)&&(o.lane||0)===target.lane&&px>=x(o.start)&&px<x(o.start+o.length*o.repeat));
-      if(strip){drag={strip,start:strip.start,px};canvas.style.cursor='grabbing';return;}
+      if(strip){drag={pointer,strip,start:strip.start,px};canvas.style.cursor='grabbing';return;}
     }
     const handle=handles.find(p=>hit(p,px,py));
-    if(handle){if(!s.track()?.locked)drag={...handle,origin:dragOrigin()};return;}
+    if(handle){if(!s.track()?.locked)drag={pointer,...handle,origin:dragOrigin()};return;}
+    const before={clip:s.clip,frame:s.frame,target:s.current,selection:s.selection};
     const pt=py>=top&&points.find(p=>hit(p,px,py));
     if(pt){
       if(pt.t.locked){s.seek(pt.n);return;}
@@ -494,27 +525,28 @@ export function mountSheet(ctx,s,groups){
         s.setSelection(set);return;
       }
       if(!set.has(id))s.setSelection(new Set([id]));
-      drag={...pt,next:pt.n};
+      drag={...pt,pointer,before,next:pt.n};
       if(recordedGesture){drag.keyPath=[[0,pt.n]];drag.started=performance.now();}
       if(!same(pt.t,s.current))s.select(pt.t.kind,pt.t.target);
       s.seek(pt.n);
       if(drag)drag.origin=dragOrigin();
     }else{
       if(py>=top&&(e.shiftKey||e.ctrlKey||e.metaKey)){
-        drag={box:[px,py,px,py],base:e.shiftKey?s.selection:[]};return;
+        drag={pointer,box:[px,py,px,py],base:e.shiftKey?s.selection:[]};return;
       }
       s.setSelection(new Set());
       const t=py>=top&&!graph&&tracks[Math.floor((py-top+list.scrollTop)/row)];
       const frame=inverse(px);
-      drag=recordedGesture?{startTime:performance.now(),path:[[0,frame]]}:{};
+      drag={pointer,before};
+      if(recordedGesture){drag.startTime=performance.now();drag.path=[[0,frame]];}
       if(t&&!same(t,s.current))s.select(t.kind,t.target);
       s.seek(frame);
-      if(drag.path)drag.path[0][1]=s.frame;
+      if(drag?.path)drag.path[0][1]=s.frame;
     }
   };
   canvas.onpointerleave=()=>{hover=null;if(!s.playing)draw();};
   canvas.onpointermove=e=>{
-    if(!range)return;
+    if(!range||drag&&drag.pointer!==e.pointerId)return;
     if(!drag){
       const n=inverse(e.offsetX);
       canvas.style.cursor=points.some(p=>hit(p,e.offsetX,e.offsetY))?'grab':handles.some(p=>hit(p,e.offsetX,e.offsetY))?'ns-resize':'crosshair';
@@ -557,7 +589,8 @@ export function mountSheet(ctx,s,groups){
         drag.path.push([Math.round(performance.now()-drag.startTime),s.frame]);
     }
   };
-  canvas.onpointerup=()=>{
+  canvas.onpointerup=e=>{
+    if(!drag||drag.pointer!==e.pointerId)return;
     const old=changedTarget()?null:drag;cancelDrag();
     if(old?.path)recordedGesture?.({op:'drag',target:'timeline.scrub',value:{kind:'value',path:old.path}});
     if(old?.strip&&old.start!==old.strip.start&&s.clip.strips?.includes(old.strip)){
@@ -588,7 +621,10 @@ export function mountSheet(ctx,s,groups){
     }
     draw();
   };
-  canvas.onpointercancel=canvas.onlostpointercapture=()=>{if(drag){cancelDrag();draw();}};
+  canvas.onpointercancel=canvas.onlostpointercapture=e=>{if(drag?.pointer===e.pointerId)abortDrag();};
   const observer=new ResizeObserver(()=>draw('all'));observer.observe(canvas);
-  return {component(i){component=i;draw();},mode(v){graph=v!=='sheet';valueMode=v==='graph';draw();},sync:draw,dispose(){waves.dispose();observer.disconnect();}};
+  return {component(i){component=i;draw();},mode(v){graph=v!=='sheet';valueMode=v==='graph';draw();},sync:draw,dispose(){
+    unregisterCancel();window.removeEventListener('blur',abortDrag);
+    cancelDrag();waves.dispose();observer.disconnect();
+  }};
 }

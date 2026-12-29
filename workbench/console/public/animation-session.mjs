@@ -54,7 +54,7 @@ export function createSession(project,getView,error,previewPending){
   let joints=new Set(),snap=studio.frameSnap;
   let inactiveCache,filter='',soundIndex=0;
   const audio=soundtrack(()=>id);
-  const listeners=new Set(),doc=()=>project.document;
+  const listeners=new Set(),cancelHandlers=new Set(),doc=()=>project.document;
   const track=()=>clip.tracks.find(t=>same(t,current));
   const key=()=>track()?.keys.find(k=>k.frame===frame);
   const tell=(reason='all')=>{if(!disposed)for(const fn of listeners)fn(reason);};
@@ -462,6 +462,11 @@ export function createSession(project,getView,error,previewPending){
     if(exporting||e.defaultPrevented||compositionKey(e)||document.querySelector('dialog[open],.custom-select.open'))return;
     const target=e.composedPath()[0];
     if(target.closest?.('input,textarea,select,[contenteditable],[role=textbox],dialog,[role=listbox],[role=menu],.custom-select,.area-menu,.area-corner,.area-restore'))return;
+    if(e.key==='Escape'||((e.metaKey||e.ctrlKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='z')){
+      for(const cancel of cancelHandlers)if(cancel()){
+        e.preventDefault();e.stopImmediatePropagation();return;
+      }
+    }
     // Follow the pointer between editors, retaining keyboard-only navigation
     // when the pointer is outside them. Fields and menus already own their keys.
     const area=document.querySelector('.editor-area:hover')??target.closest?.('.editor-area');
@@ -594,6 +599,7 @@ export function createSession(project,getView,error,previewPending){
       write(next,clip.start);
     },
     cancel(){cancelled=true;controller?.abort();},
+    onCancelGesture(fn){cancelHandlers.add(fn);return ()=>cancelHandlers.delete(fn);},
     attach(fn){listeners.add(fn);return ()=>{listeners.delete(fn);if(!listeners.size){
       disposed=true;stop();live?.close();audio.dispose();unsubscribe();api.cancel();window.removeEventListener('keydown',keys,true);
       previousView?.animationTools?.(null);previousView?.setAnimationPaint(null);previousView?.animationFrame(null);

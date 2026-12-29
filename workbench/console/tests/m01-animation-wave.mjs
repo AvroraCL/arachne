@@ -41,7 +41,10 @@ await withUVBrowser(async({base,page,project,until,errors})=>{
     await page.mouse.down();
     await page.mouse.move(px(from+n),y,{steps:8});
     assert.equal((await read()).revision,initial);
-    if(escape)await page.keyboard.press('Escape');
+    if(escape==='right'){
+      await page.mouse.down({button:'right'});
+      await page.mouse.up({button:'right'});
+    }else if(escape)await page.keyboard.press('Escape');
     await page.mouse.up();
     if(escape){
       await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
@@ -60,6 +63,10 @@ await withUVBrowser(async({base,page,project,until,errors})=>{
   const tail=await move(60.7,-12,'裁去结尾 (s)',.5);
   assert.equal(tail.cut.tail,24000);
   await move(30,8,null,null,true);
+  await lanes.first().click();
+  await move(30,8,null,null,'right');
+  assert.equal(await lanes.first().getAttribute('aria-pressed'),'true');
+  await lanes.nth(1).click();
   if(process.env.ARACHNE_SOUND_EVIDENCE)await page.screenshot({path:process.env.ARACHNE_SOUND_EVIDENCE+'.png'});
   await page.keyboard.press('Control+z');
   await until(async()=>+await field('裁去结尾 (s)').inputValue()===0,'撤销音轨裁切');

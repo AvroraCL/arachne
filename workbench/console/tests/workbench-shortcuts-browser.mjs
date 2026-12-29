@@ -95,10 +95,15 @@ try{
     await page.mouse.move(x,y);await page.mouse.down();
     await page.mouse.move(x,y-80,{steps:3});
   };
-  for(const action of ['Shift+ArrowRight','restore','Escape','commit']){
+  for(const action of ['Shift+ArrowRight','restore','Escape','right','blur','commit']){
     await page.evaluate(()=>session.seek(1));
     await startHandle();
     if(action==='restore')await page.evaluate(()=>restoreKeys());
+    else if(action==='right'){
+      await page.mouse.down({button:'right'});
+      await page.mouse.up({button:'right'});
+    }
+    else if(action==='blur')await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
     else if(action!=='commit')await page.keyboard.press(action);
     await page.mouse.up();
     const written=await page.evaluate(()=>commands.splice(0));
@@ -109,6 +114,19 @@ try{
     }else assert.deepEqual(written,[],action);
   }
   await page.evaluate(()=>showKeys());
+  // Cancelling a drag must restore the old cursor and selection, even if
+  // clicking a different diamond initially moved the cursor to its frame.
+  const selected=await page.evaluate(()=>{
+    session.seek(9);
+    session.setSelection(new Set([JSON.stringify(['object','*',9,null])]));
+    return [...session.selection];
+  });
+  await page.mouse.move(box.x+box.width*.06/1.12,box.y+42);
+  await page.mouse.down();
+  await page.mouse.move(box.x+box.width*.3,box.y+42,{steps:3});
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.deepEqual(await page.evaluate(()=>[session.frame,[...session.selection],commands.splice(0)]),[9,selected,[]]);
   for(const selectAll of [true,false]){
     await page.evaluate(()=>{session.setSelection(new Set());session.seek(1);});
     const x=box.x+box.width*.06/1.12,y=box.y+42;
