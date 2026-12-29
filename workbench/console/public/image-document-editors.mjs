@@ -3083,7 +3083,12 @@ export function createImagePanel(type,ctx){
     confirm.type='submit';
     header.append(title);content.append(message);footer.append(cancel,confirm);
     form.append(header,content,footer);groupDialog.append(form);host.append(groupDialog);
-    groupDialog.addEventListener('close',()=>{groupAction=null;});
+    groupDialog.addEventListener('close',()=>{if(!groupDialog.open)groupAction=null;});
+    groupDialog.onkeydown=event=>{
+      if(event.key!=='Escape'||compositionKey(event))return;
+      event.preventDefault();event.stopPropagation();
+      groupDialog.close();
+    };
     form.onsubmit=event=>{
       event.preventDefault();
       const action=groupAction;
@@ -3117,6 +3122,14 @@ export function createImagePanel(type,ctx){
       const action=footerStack[slot];
       if(!action)return;
       event.preventDefault();event.stopPropagation();
+      // Shift-click can leave focus on an unselected mask. Do not let
+      // Delete fall through to a different layer, or repeat after removal.
+      if(slot===3){
+        if(event.repeat||event.target.closest('.document-layer-mask[aria-pressed=false]'))return;
+        const origin=imageSelectionOrigin(project);
+        if(origin.target!=='mask'&&ctx.imageSelection?.(origin,{waitForSample:true}))
+          return noteBatch('有像素选区，未删除图层');
+      }
       if(action.enabled)void run(action.run);
       else if(action.reason)noteBatch(action.reason);
       return;
@@ -3553,7 +3566,7 @@ export function createImagePanel(type,ctx){
         {label:'删除蒙版',icon:'trash',enabled:editable,run:maskAction('removeMask')}
       ]:[{label:ctx.imageSelection?.(origin)?'用蒙版隐藏选区':'用蒙版隐藏全部',icon:'mask',enabled:editable,
         shortcut:menuShortcut('Alt+点击蒙版按钮'),run:()=>selectLayerMask(item,origin,{reveal:false})}]),
-      null,remove
+      null,origin.target==='mask'?{...remove,label:'删除图层',shortcut:undefined}:remove
     ]);
   }
   function makeRow(item){
@@ -4132,6 +4145,18 @@ export function createImagePanel(type,ctx){
 
       addMask.disabled=!canEdit||hasImageLayerMask(layer);
       footerStack=stackActions(layer,image.layers,origin,!busy);
+      if(c?.target==='mask'&&layer){
+        footerStack[3]={label:'删除图层蒙版',shortcut:'Delete',enabled:canEdit&&hasImageLayerMask(layer),
+          run:()=>{
+            if(ctx.imageSelection?.(origin,{waitForSample:true}))return noteBatch('有像素选区，未删除蒙版');
+            noteBatch('');
+            groupDialog.setAction('删除蒙版','仅删除「'+layer.name+'」的蒙版，保留图层内容。',()=>{
+              if(!stillOnImageSelection(project,origin)||project.document.revision!==origin.revision)
+                throw Error('图层或画板已变化，请重新操作');
+              return commandAt(project,origin,{action:'removeMask',layerId:layer.id});
+            },'删除图层蒙版');
+          }};
+      }
       stackButtons.forEach((control,i)=>{
         const action=footerStack[i];
         control.disabled=!action?.enabled;
