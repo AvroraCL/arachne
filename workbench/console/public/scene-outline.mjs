@@ -54,8 +54,21 @@ export function outlineRows(items,{query='',collapsed=[],filterIds=null}={}){
     filtering:!!query.trim()||filterIds!==null,collapsed:[...collapsed],filter:filterIds&&[...filterIds]})
     .map(({index,...view})=>({item:items[index],...view}));
 }
-export function outlineFoldLevel(items,collapsed,expand){
-  return planSceneOutline({action:'foldLevel',items:treeItems(items),collapsed:[...collapsed],expand});
+export function outlineFoldLevel(items,collapsed,expand,collectionData,closedCollections=[]){
+  const rows=treeItems(items),folded=[...collapsed];
+  if(collectionData?.collections.length){
+    // Collection IDs are strings and object IDs are numbers. Keep both
+    // in one tree so the Rust planner sees the displayed nesting depth.
+    const {collections,members}=collectionData;
+    const owners=new Map(items.map(item=>[item.id,members[item.sourceLabel??item.label]]));
+    for(const row of rows){
+      const owner=owners.get(row.id);
+      if(row.parentId==null||owner!==owners.get(row.parentId))row.parentId=owner??null;
+    }
+    rows.push(...treeItems(collections));
+    folded.push(...closedCollections);
+  }
+  return planSceneOutline({action:'foldLevel',items:rows,collapsed:folded,expand});
 }
 export function outlineStep(rows,active,forward,selected,extend){
   return planSceneOutline({action:'step',rows,active,forward,selected,extend});

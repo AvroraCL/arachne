@@ -111,3 +111,12 @@ test('collection selection follows visible members in tree order and preserves f
   assert.deepEqual(outlineCollectionSelection([1,3],visibility,false),[1,3]);
   assert.deepEqual(outlineCollectionSelection([2,1,0],visibility,true),[]);
 });
+
+test('one-level folding plans nested collections and object branches together without mixing IDs',()=>{
+  const data={collections:[{id:'1'},{id:'b',parentId:'1'},{id:'c',parentId:'b'}],members:{Body:'c',Wing:'c'}};
+  const rows=[{id:1,label:'机体',sourceLabel:'Body'},{id:2,label:'Wing',parentId:1}];
+  assert.deepEqual(outlineFoldLevel(rows,[],false,data),{rootCollapsed:false,branches:[1]});
+  assert.deepEqual(outlineFoldLevel(rows,[1],false,data),{rootCollapsed:false,branches:['c']});
+  assert.deepEqual(outlineFoldLevel(rows,[1],false,data,['c']),{rootCollapsed:false,branches:['b']});
+  assert.deepEqual(outlineFoldLevel(rows,[1],true,data,['1','b','c']),{rootCollapsed:false,branches:['1']});
+});

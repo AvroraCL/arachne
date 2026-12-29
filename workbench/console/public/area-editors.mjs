@@ -3582,11 +3582,27 @@ function createSceneEditor(ctx,animation){
     for(const branch of branches){if(collapse)closed.add(branch);else closed.delete(branch);}
     changed();
   }
+  function setCollectionFold(id,collapse,recursive){
+    const data=normalizeSceneCollections(project.document?.paint.sceneCollections);
+    const ids=recursive?collectionSubtreeIds(data.collections,id):[id];
+    for(const key of ids){if(collapse)colClosed.add(key);else colClosed.delete(key);}
+    if(recursive){
+      const members=items.filter(item=>ids.has(data.members[item.sourceLabel]));
+      for(const key of outlineBranches(members)){
+        if(collapse)closed.add(key);else closed.delete(key);
+      }
+    }
+    changed();
+  }
   function foldLevel(expand){
     if(rootClosed){if(expand)setFold(null,false);return;}
-    const {rootCollapsed,branches}=outlineFoldLevel(items,closed,expand);
+    const data=opts.showCollections?normalizeSceneCollections(project.document?.paint.sceneCollections):null;
+    const {rootCollapsed,branches}=outlineFoldLevel(items,closed,expand,data,colClosed);
     if(rootCollapsed){setFold(null,true);return;}
-    for(const id of branches){if(expand)closed.delete(id);else closed.add(id);}
+    for(const id of branches){
+      const target=typeof id==='string'?colClosed:closed;
+      if(expand)target.delete(id);else target.add(id);
+    }
     changed();
   }
   const staleOutlineShortcut=modelShortcutGuard(list);
@@ -3670,6 +3686,14 @@ function createSceneEditor(ctx,animation){
       return;
     }
     if(!['ArrowLeft','ArrowRight'].includes(keyName))return;
+    if(colRow||event.target===sceneRoot){
+      stop();
+      if(filtering())return;
+      const collapse=keyName==='ArrowLeft';
+      if(colRow)setCollectionFold(colRow.dataset.sceneCollectionId,collapse,event.shiftKey);
+      else setFold(null,collapse,event.shiftKey);
+      return;
+    }
     const item=scene.sceneItems.find(item=>item.id===id);if(!item)return;stop();
     const children=scene.sceneItems.filter(entry=>entry.parentId===id),fold=rowFor(id)?.querySelector('.outline-disclosure'),opened=fold?.matches('[aria-expanded=true],[data-expanded]');
     if(keyName==='ArrowLeft'&&opened&&!filtering()){closed.add(id);changed();focusRow(id);}
@@ -3938,14 +3962,7 @@ function createSceneEditor(ctx,animation){
         row.toggleAttribute('data-object-holdout',colFlags.holdout);
         row.append(makeGuideIndent(guides,hasNextSibling));
         if(hasKids&&!filtered){
-          const fold=button('',event=>{
-            const ids=event.shiftKey?collectionSubtreeIds(colData.collections,col.id):[col.id];
-            for(const id of ids){if(isOpen)colClosed.add(id);else colClosed.delete(id);}
-            if(event.shiftKey)for(const id of outlineBranches(memberIds.map(id=>itemsById.get(id)))){
-              if(isOpen)closed.add(id);else closed.delete(id);
-            }
-            changed();
-          },'Shift + 单击递归展开或折叠');
+          const fold=button('',event=>setCollectionFold(col.id,isOpen,event.shiftKey),'Shift + 单击递归展开或折叠');
           fold.className='outline-disclosure';fold.innerHTML=arrow;
           fold.setAttribute('aria-expanded',String(isOpen));fold.setAttribute('aria-label',(isOpen?'折叠 ':'展开 ')+col.name);
           row.append(fold);
