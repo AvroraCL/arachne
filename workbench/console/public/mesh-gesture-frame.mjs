@@ -16,6 +16,7 @@ export function gestureFrame(mesh,op,center){
       const p=vertex(i*3);
       normal.add(vertex(i*3+1).sub(p).cross(vertex(i*3+2).sub(p)));
     }
+    if(op.axis)normal.set(...{X:[1,0,0],Y:[0,0,-1],Z:[0,1,0]}[op.axis]);
     tip=center.clone().addScaledVector(normal.normalize(),scale);
   }
   return (camera,bounds)=>{

@@ -20,6 +20,8 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
     tools.before(readout);
     feedback.hidden=false;
     let anchor=pointer,hover=loop,value=loop?50:10,count=1,digits='',message='';
+    const inset=type==='inset',extrude=type==='extrude';
+    let depth=seed?.depth??0,individual=!!seed?.individual,outset=!!seed?.outset,axis;
     let field='value',profile=seed?.profile??.5,limit=true,navigation=null,clampKey=false;
     let project=seed&&!loop?frame(seed):null,basis,segmentDrag=0;
     const guide=createMotionGuide(view,controller.signal);
@@ -51,19 +53,20 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
     const current=session;
     // Numeric entry before picking the edge sets the cut count. Only the
     // slide phase accepts a percentage, and it starts at the midpoint.
-    const distance=()=>!loop&&field==='value';
+    const distance=()=>!loop&&(field==='value'||field==='depth');
     const entry=()=>meshExpression(digits,distance());
     const cuts=()=>digits&&(hover||field==='count')?entry():count;
     const amount=()=>digits&&!hover&&field==='value'?entry():value;
+    const height=()=>digits&&field==='depth'?entry():depth;
     const shape=()=>digits&&field==='profile'?entry():profile;
     function validInput(){
       const n=amount();
-      return Number.isInteger(cuts())&&cuts()>=1&&cuts()<=(loop?64:32)&&
+      return Number.isFinite(height())&&Math.abs(height())<=1e7&&Number.isInteger(cuts())&&cuts()>=1&&cuts()<=(loop?64:32)&&
         shape()>=.01&&shape()<=.99&&Number.isFinite(n)&&
         (loop?n>0&&n<100:Math.abs(n)<=1e7&&(type==='extrude'?Math.abs(n)>=1e-6:n>=1e-6));
     }
     function switchField(next){
-      if(validInput()){value=amount();count=cuts();profile=shape();}
+      if(validInput()){value=amount();depth=height();count=cuts();profile=shape();}
       field=next;digits='';segmentDrag=0;clampKey=false;updateGuide();update();
     }
     function draw(){
@@ -74,11 +77,13 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
       else if(bevel)parameters.textContent=(field==='value'?'› ':'')+'宽度 '+width+
         (field==='count'?'　› ':'　')+'段数 '+segments+(field==='profile'?'　› ':'　')+
         '轮廓 '+(field==='profile'&&digits?digits:profile.toFixed(2))+'　限制重叠 '+(limit?'开':'关');
-      else parameters.textContent=(type==='inset'?'宽度 ':'法线距离 ')+width;
+      else if(inset)parameters.textContent=(individual?'逐面':outset?'向外':'区域')+(field==='value'?'　› ':'　')+
+        '宽度 '+width+(field==='depth'?'　› ':'　')+'深度 '+(field==='depth'&&digits?digits:depth.toFixed(2))+' mm';
+      else parameters.textContent=(axis?axis+' 轴距离 ':seed?.method==='individual'?'逐面距离 ':'法线距离 ')+width;
       const valid=validInput();
       const pick=seed?'meshLoopPick':'meshLoopSearch';
       feedback.toggleAttribute('data-error',!valid||Boolean(blocked&&message));
-      onAction(!valid?'meshInvalid':blocked&&seed?'meshFailed':hover?pick:loop?'meshLoopSlide':bevel?'meshBevel':'meshDistance');
+      onAction(!valid?'meshInvalid':blocked&&seed?'meshFailed':hover?pick:loop?'meshLoopSlide':bevel?'meshBevel':inset?'meshInset':'meshExtrude');
       const note=valid?message||(hover&&!seed?'悬停选择一条边':blocked?'正在重新检查预览…':''):
         hover?'请输入 1–64 的整数':field==='count'?'段数为 1–32 的整数':
         field==='profile'?'轮廓范围 0.01–0.99':'继续输入或按退格键修改';
@@ -88,7 +93,7 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
       if(!seed)throw Error('请指向四边面或可配对三角面的外侧边');
       if(!validInput())throw Error('请输入有效数值');
       return loop?{...seed,count:cuts(),factor:amount()/100}:
-        {...seed,mm:amount(),...bevel&&{segments:cuts(),profile:shape(),clampOverlap:limit}};
+        {...seed,mm:amount(),...extrude&&{axis},...inset&&{depth:height(),individual,outset},...bevel&&{segments:cuts(),profile:shape(),clampOverlap:limit}};
     }
     async function render(){
       timer=null;
@@ -144,6 +149,17 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
       if(e.metaKey||e.ctrlKey||e.altKey)return;
       if(e.key==='Enter'){void confirm();return;}
       const key=e.key.toLowerCase();
+      if(extrude&&['x','y','z'].includes(key)){
+        if(e.repeat)return;
+        axis=axis===key.toUpperCase()?undefined:key.toUpperCase();
+        project=frame({...seed,axis});reproject();update();return;
+      }
+      if(inset&&key==='d')return switchField(field==='depth'?'value':'depth');
+      if(inset&&(key==='i'||key==='o')){
+        if(e.repeat)return;
+        individual=key==='i'&&!individual;outset=key==='o'&&!outset;
+        update();return;
+      }
       if(bevel&&['a','p','s'].includes(key))return switchField({a:'value',p:'profile',s:'count'}[key]);
       // C toggles overlap immediately. A following M turns a numeric suffix into cm.
       if(bevel&&key==='c'){
@@ -173,9 +189,13 @@ export function createMeshInteraction({tools,feedback,onAction,view,request,prev
       e.stopImmediatePropagation();
       if(hover)return target(e);
       const previous=anchor;anchor=e;updateGuide();
-      if(!previous||digits)return;
+      const depthDrag=inset&&(e.ctrlKey||field==='depth');
+      if(!previous||digits&&(!depthDrag||field==='depth'))return;
       const dx=e.clientX-previous.clientX,dy=e.clientY-previous.clientY,fine=e.shiftKey?.1:1;
-      if(field==='count'){
+      if(depthDrag){
+        if(!basis)return;
+        depth=clamp(depth+dx*basis.mm*fine,-1e7,1e7);
+      }else if(field==='count'){
         segmentDrag+=dx*fine;
         const n=Math.trunc(segmentDrag/12);
         if(!n)return;

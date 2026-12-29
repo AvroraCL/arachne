@@ -17,6 +17,8 @@ const uvCancel=['Esc / 右键','取消'];
 const brush=[['右键','快捷笔刷'],['[ / ]','笔刷大小'],['X','交换颜色']];
 const actions={
   meshBevel:[...meshAccept,['滚轮','调整段数'],['A','宽度'],['S','段数'],['P','轮廓'],['C','限制重叠'],['中键','旋转']],
+  meshExtrude:[...meshAccept,['X / Y / Z','锁轴或恢复法线'],['数字','距离']],
+  meshInset:[...meshAccept,['I','逐面'],['O','向外'],['Ctrl','调整深度'],['D','输入深度']],
   meshDistance:[...meshAccept,['数字','输入数值']],
   meshFailed:[['鼠标','调整参数'],['Backspace','回删'],['Delete','清空输入'],['Esc','取消']],
   meshSaving:[],

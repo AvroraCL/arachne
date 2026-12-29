@@ -2,7 +2,7 @@ import {meshLabels} from './mesh-operation-dialog.mjs';
 
 // A collapsed handle costs no history fetch. Always address the exact step
 // returned by the commit, never the last step of a subsequently opened file.
-export function createMeshRedo(stage,signal,{origin,request,preview,focus},editTransform){
+export function createMeshRedo(stage,signal,{origin,request,preview,focus,remember},editTransform){
   let panel,context,cleanup,timer,version=0;
   function reset(){
     version++;clearTimeout(timer);cleanup?.();cleanup=null;
@@ -30,6 +30,7 @@ export function createMeshRedo(stage,signal,{origin,request,preview,focus},editT
   function show(op,result){
     const index=result?.meshStepIndex;
     if(!Number.isInteger(index)||index<0||result.id!==origin()?.id||result.revision!==origin()?.revision)return;
+    remember?.(op,result);
     const current=handle(meshLabels[op.type]),at=context;
     const form=document.createElement('form'),status=document.createElement('output');
     const fields=[];
@@ -43,6 +44,7 @@ export function createMeshRedo(stage,signal,{origin,request,preview,focus},editT
     if(op.type==='loop'){
       number('count','切割次数',1,64,1);number('factor','沿边位置 %',.001,99.999,'any',100);
     }else number('mm',op.type==='extrude'?'距离 mm':'宽度 mm',op.type==='extrude'?-1e7:.000001,1e7);
+    if(op.type==='inset')number('depth','深度 mm',-1e7,1e7);
     if(op.type==='bevel'){
       number('segments','段数',1,32,1);number('profile','轮廓',.01,.99);
       const row=document.createElement('label'),check=document.createElement('input');

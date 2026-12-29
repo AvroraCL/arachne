@@ -7,7 +7,7 @@ import {editMesh,edgeRows,bevelSelection} from './mesh-operators.mjs';
 // A reflected object reverses the winding-derived normal, but never width.
 export function metricEdit(op,metric){
   if(metric.determinant()<0){
-    if(op.type==='extrude')return {...op,mm:-op.mm};
+    if(op.type==='extrude'&&!op.axis)return {...op,mm:-op.mm};
     if(op.type==='inset'&&op.depth)return {...op,depth:-op.depth};
   }
   return op;
