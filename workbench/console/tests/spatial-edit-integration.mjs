@@ -10,7 +10,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {Box3,Plane,Vector3,Matrix4} from 'three';
 import {createTestRun} from './test-run-directory.mjs';
-import {savePluginSettings} from './plugin-settings-browser.mjs';
+import {openPluginProject,savePluginSettings} from './plugin-settings-browser.mjs';
 import {packDirectory} from '../extension-package.mjs';
 import {meshWindow} from '../extension-mesh.mjs';
 import {writer} from '../mesh-glb.mjs';
@@ -152,10 +152,7 @@ try{
     const body=req.postDataJSON();
     if(body.command?.startsWith('spatial-edit.'))runs.push(body);
   });
-  const open=async project=>{
-    await page.goto(base+'/paint.html?project='+project);
-    await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor({timeout:45000});
-  };
+  const open=project=>openPluginProject(page,base,project,45000);
   const settings=async()=>{
     await page.locator('#open-settings:enabled').click();
     await page.locator('#settings-tab-plugins').click();

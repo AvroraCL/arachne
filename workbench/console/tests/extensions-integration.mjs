@@ -9,7 +9,7 @@ import net from 'node:net';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createTestRun} from './test-run-directory.mjs';
-import {savePluginSettings} from './plugin-settings-browser.mjs';
+import {openPluginProject,savePluginSettings} from './plugin-settings-browser.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
 import {makePackage} from '../extension-package.mjs';
 
@@ -27,9 +27,7 @@ if(browserTest){
   await fs.writeFile(path.join(dir,'registry.json'),'{"installed":');
 }
 async function openCenter(page,project){
-  await page.goto(base+'/paint.html?project='+project);
-  // M-01's settings button is enabled before the initial 4K viewport is ready.
-  await page.locator('.editor-viewport[data-state=ready]:visible').first().waitFor({timeout:30000});
+  await openPluginProject(page,base,project);
   await page.locator('#open-settings:enabled').click();
   await page.locator('#settings-tab-plugins').click();
 }
