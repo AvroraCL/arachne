@@ -402,9 +402,10 @@ function openTools(ctx,s,index,edits){
       ['恢复全段',()=>s.write({...s.clip,preview:undefined})]);
   const markers=s.clip.markers||[],mark=markers.find(m=>m.frame===s.frame);
   body.append(el('h4','','标记与切镜'));
-  row([mark?'重命名标记':'添加标记',()=>s.marker()],['删除标记',()=>s.marker(true)]);
+  row([mark?'重命名标记':'添加标记',()=>mark?edits.markers.rename(mark):edits.markers.add()],
+    ['删除标记',()=>edits.markers.remove(new Set([s.frame]))]);
   const shots=s.document.paint.renderBookmarks||[];
-  field(body,'绑定机位',select('绑定机位',[['','无'],...shots.map(b=>[b.id,b.name])],mark?.bookmark||'',v=>run(()=>s.bind(v))()));
+  field(body,'绑定机位',select('绑定机位',[['','无'],...shots.map(b=>[b.id,b.name])],mark?.bookmark||'',v=>run(()=>edits.markers.bind(v))()));
   if(markers.length)field(body,'跳至标记',select('跳至标记',[['','选择标记'],...markers.map(m=>[m.frame,m.frame+'　'+m.name])],'',v=>run(()=>s.seek(+v))()));
   dialog.append(panel,body,button('关闭',()=>dialog.close(),'motion-wide'));document.body.append(dialog);
   dialog.onclose=()=>{dialog.remove();ctx.host.querySelector('canvas')?.focus();};

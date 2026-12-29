@@ -1,4 +1,5 @@
 import {useTraceHistory} from './trace-temporal.mjs';
+import {timingDelta} from './animation-receipt.mjs';
 import {studio} from './studio-runtime.mjs';
 import {sequenceResolution,animationPaintRequest,readAnimationPaint} from './sequence-paint.mjs';
 import {createExposure} from './uv-selection-geometry.mjs';
@@ -247,8 +248,10 @@ export function createSession(project,getView,error,previewPending){
         if(['bone','ik'].includes(current.kind))joints.add(current.target);
       }
       id=d.id;revision=d.revision;
-      // A newer parameter edit belongs to the artist, not to an older save.
-      seek(frame,'all',!!writing&&!!draft&&draft!==writing.draft);
+      // A newer edit survives an older save. Timing-only edits at the same
+      // frame also leave the pending pose intact until the artist keys it.
+      seek(frame,'all',!!writing&&!!draft&&(draft!==writing.draft||
+        writing.keepPose&&writing.frame===frame&&writing.current===current));
     }else if(previousView!==getView()&&!exporting){preview();tell();}
   }
   function busyWrite(){
@@ -261,7 +264,8 @@ export function createSession(project,getView,error,previewPending){
     if(prior&&!(insert&&prior.insert&&prior.id===id)){busyWrite();return false;}
     stop();
     if(next.preview&&(next.preview[0]<next.start||next.preview[1]>next.end))next={...next,preview:undefined};
-    const request={id,frame,current,selection,draft,insert,next};
+    const keepPose=!!draft&&at===frame&&!!timingDelta(clip,next);
+    const request={id,frame,current,selection,draft,insert,next,keepPose};
     try{
       const previous=prior?prior.next:doc()?.paint.animation;
       request.job=project.commands([animationCommand(previous,next)],project.origin(),{after:prior?.job});
@@ -490,14 +494,7 @@ export function createSession(project,getView,error,previewPending){
     if(!k||!hasChannel(k,index)||protect())return;
     return batchEdit({remove:true},new Set([keyId(current,frame,index)]));
   }
-  function marker(remove=false){
-    const list=clip.markers||[],old=list.find(m=>m.frame===frame);
-    const name=remove?'':prompt('时间标记名称',old?.name||'标记 '+frame)?.trim();
-    if(!remove&&!name)return;
-    const markers=list.filter(m=>m!==old);
-    if(name)markers.push({...old,name,frame});
-    write({...clip,markers:markers.sort((a,b)=>a.frame-b.frame)});
-  }
+
   function transform(v){tool=tool===v?'':v;preview();tell('tool');}
   const keys=e=>{
     if(exporting||e.defaultPrevented||compositionKey(e)||document.querySelector('dialog[open],.custom-select.open,.motion-range-fields:popover-open'))return;
@@ -557,7 +554,6 @@ export function createSession(project,getView,error,previewPending){
     else if(k==='escape'&&playing)shortcut=()=>api.seek(playOrigin);
     else if(k==='escape'&&posePreview)shortcut=()=>api.previewPose(null);
     else if(k==='escape')shortcut=()=>{selection=new Set();tool='';preview();tell('escape');};
-    else if(local&&k==='m')shortcut=()=>marker();
     else if(!local&&!bindingEdit&&current.kind==='bone'&&['g','r'].includes(k))shortcut=()=>transform(k==='g'?'translate':'rotate');
     else if(!local&&current.kind==='ik'&&k==='g')shortcut=()=>transform('translate');
     else if(!local&&current.kind==='object'&&['g','r','s'].includes(k))shortcut=()=>transform(({g:'translate',r:'rotate',s:'scale'})[k]);
@@ -598,7 +594,7 @@ export function createSession(project,getView,error,previewPending){
       }
       posePreview=asset;preview();tell('pose');
     },
-    patchTrack,marker,batchEdit,transform,
+    patchTrack,batchEdit,transform,
     get auto(){return auto;},get tool(){return tool;},get trail(){return trail;},
     toggleAuto(){auto=!auto;tell('tool');},
     toggleTrail(){trail=!trail;preview();tell('tool');},
@@ -615,13 +611,7 @@ export function createSession(project,getView,error,previewPending){
       const start=items.reduce((n,p)=>Math.min(n,p.key.frame),Infinity);
       batchEdit({clipboard:items,offset:offset??frame-start});
     },
-    bind(id){
-      const shot=doc().paint.renderBookmarks?.find(b=>b.id===id);
-      const markers=(clip.markers||[]).filter(m=>m.frame!==frame);
-      const name=clip.markers?.find(m=>m.frame===frame)?.name||shot?.name||'标记 '+frame;
-      markers.push({frame,name,...(shot?{bookmark:id,camera:packCamera(shot.camera)}:{})});
-      write({...clip,markers:markers.sort((a,b)=>a.frame-b.frame)});
-    },
+
     edit(v,indices,done=true){
       if(exporting||protect())return;
       if(!draft)rest=values().slice();

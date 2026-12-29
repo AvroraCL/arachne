@@ -4,7 +4,6 @@ import {createContextActions} from './area-chrome.mjs';
 // and locks only when a menu opens, never on each playback tick.
 export function timelineMenus(ctx,s,edits,tools){
   const menus=[];
-  const here=()=>s.clip.markers?.find(m=>m.frame===s.frame);
   const selected=()=>edits.selection.size>0;
   const advanced={label:'关键帧与时间标记…',keys:'markers settings 曲线修改器 预览范围',icon:'settings',run:tools};
   function view(){
@@ -24,20 +23,12 @@ export function timelineMenus(ctx,s,edits,tools){
       {label:'取消选择',keys:'deselect all',shortcut:'Alt A',enabled:picked,run:edits.clear},
       {label:'反选关键帧',keys:'invert selection',icon:'invert',shortcut:'Ctrl I',enabled:any,run:edits.invert},
       null,{label:'选择同列关键帧',keys:'select columns',shortcut:'K',enabled:picked,run:()=>edits.columns()},
-      {label:'选择当前帧所在列',keys:'select column current frame',shortcut:'Ctrl K',enabled:any,run:edits.currentColumn}
+      {label:'选择当前帧所在列',keys:'select column current frame',shortcut:'Ctrl K',enabled:any,run:edits.currentColumn},
+      {label:'选择标记所在列',keys:'select marker columns',shortcut:'Shift K',enabled:any&&edits.markers.count>0,run:()=>edits.markers.columns(false)},
+      {label:'选择标记之间的关键帧',keys:'between markers',shortcut:'Alt K',enabled:any&&edits.markers.count>1,run:()=>edits.markers.columns(true)}
     ];
   }
-  function markers(){
-    const mark=here(),items=s.clip.markers||[];
-    const prev=items.findLast(m=>m.frame<s.frame),next=items.find(m=>m.frame>s.frame);
-    return [
-      {label:mark?'重命名标记…':'添加标记…',icon:mark?'text':'plus',keys:'add rename marker',shortcut:'M',run:()=>s.marker()},
-      {label:'删除当前标记',keys:'delete marker',icon:'trash',enabled:!!mark,run:()=>s.marker(true)},
-      null,{label:'上一个标记',keys:'previous marker',enabled:!!prev,run:()=>s.seek(prev.frame)},
-      {label:'下一个标记',keys:'next marker',enabled:!!next,run:()=>s.seek(next.frame)},
-      null,{label:'绑定机位…',keys:'bind camera marker',icon:'renderCamera',run:tools}
-    ];
-  }
+  const markers=()=>edits.markers.actions();
   const remove=()=>({label:'删除所选关键帧',icon:'trash',keys:'delete selected keys',shortcut:'Delete',
     enabled:selected()&&!s.saving,run:()=>edits.batchEdit({remove:true})});
   function keys(includeCurrent=true){

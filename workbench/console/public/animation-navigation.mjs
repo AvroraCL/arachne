@@ -7,6 +7,16 @@ function windowAt(first,width){
   const start=clamp(first,-viewLimit,viewLimit-width);
   return {start,end:start+width};
 }
+// Key and marker moves accept the same signed, whole-frame displacement.
+// null denotes a key that does not change the current input or preview.
+export function frameOffsetText(typed,key,preview){
+  if(/^\d$/.test(key)&&typed.replace('-','').length<6)return typed+key;
+  if(key==='-')return typed.startsWith('-')?typed.slice(1):'-'+typed;
+  if(key==='Backspace')return typed.slice(0,-1);
+  if(key==='ArrowLeft'||key==='ArrowRight')return String(preview+(key==='ArrowLeft'?-1:1));
+  return null;
+}
+
 export function fitWindow(clip){
   const width=Math.max(8,(clip.end-clip.start)*1.12);
   return windowAt((clip.start+clip.end-width)/2,width);
