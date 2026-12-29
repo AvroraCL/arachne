@@ -35,7 +35,9 @@ await withUVBrowser(async({base,project,page,data})=>{
   await add();
   const original=(await state()).guidesByDoc.large;
   assert.equal(original.length,1);
-  const title=await guide.getAttribute('title');
+  // Hover temporarily suppresses the native title in favor of the shared tooltip.
+  const title=await guide.getAttribute('aria-label');
+  assert.match(title,/^水平参考线 .*px/);
   for(const cancel of [blur,()=>page.keyboard.press('Escape')]){
     await start(cx,cy,cx,cy+60);
     assert.ok(await readout.isVisible());
@@ -46,7 +48,7 @@ await withUVBrowser(async({base,project,page,data})=>{
     assert.ok(await readout.isHidden());
     assert.equal(await stage.getAttribute('data-guide-dragging'),null);
     await page.keyboard.up('Alt');await end();
-    assert.equal(await guide.getAttribute('title'),title);
+    assert.equal(await guide.getAttribute('aria-label'),title);
     assert.deepEqual((await state()).guidesByDoc.large,original);
   }
   await start(cx,b.y+10,cx,cy+30);await blur();await end();
@@ -57,17 +59,17 @@ await withUVBrowser(async({base,project,page,data})=>{
   assert.ok(await readout.isHidden());
   await shot('drawing-ruler-cancel');
   await start(cx,cy,cx,cy+32);await end();
-  assert.notEqual(await guide.getAttribute('title'),title);
+  assert.notEqual(await guide.getAttribute('aria-label'),title);
   console.log('PASS M-01 guide changes commit only on release, blur and Escape cancel new guides, moves and origin');
 
   await start(b.x+10,b.y+10,cx+100,cy+45);await end();
-  const shifted=await guide.getAttribute('title');
+  const shifted=await guide.getAttribute('aria-label');
   assert.ok(shifted.includes(' · -'));
   await tab('小画板').click();
   await add();
-  const coord=async()=>Number(/ · (-?[\d.]+) px/.exec(await guide.getAttribute('title'))[1]);
+  const coord=async()=>Number(/ · (-?[\d.]+) px/.exec(await guide.getAttribute('aria-label'))[1]);
   assert.ok(Math.abs(await coord()-64)<1);
-  const centered=await guide.getAttribute('title');
+  const centered=await guide.getAttribute('aria-label');
   await start(b.x+10,b.y+10,cx,cy);await end();
   assert.ok(Math.abs(await coord())<1);
   const origins=(await state()).originsByDoc;
@@ -80,9 +82,9 @@ await withUVBrowser(async({base,project,page,data})=>{
   await page.reload();
   await page.locator('[data-area-mode=drawing]').click({timeout:45000});
   await tab('大画板').click();
-  await page.waitForFunction(expected=>document.querySelector('.document-guide-line')?.title===expected,shifted);
+  await page.waitForFunction(expected=>document.querySelector('.document-guide-line')?.getAttribute('aria-label')===expected,shifted);
   await tab('小画板').click();
-  await page.waitForFunction(expected=>document.querySelector('.document-guide-line')?.title===expected,centered);
+  await page.waitForFunction(expected=>document.querySelector('.document-guide-line')?.getAttribute('aria-label')===expected,centered);
   await shot('drawing-ruler-small');
   assert.ok(Math.abs(await coord()-64)<1);
   console.log('PASS M-01 a moved 8K origin stays on its board after changing and resetting the 128px origin');

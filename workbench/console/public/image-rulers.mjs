@@ -330,6 +330,8 @@ export function createImageRulers({
       line.style[isH ? 'width' : 'height'] = length + 'px';
       line.style.transform = 'rotate(' + angle + 'rad)';
       line.title = `${isH ? '水平' : '垂直'}参考线 · ${formatCoord(guide.pos, isH ? 'h' : 'v', m)}${guidesLocked ? '（已锁定）' : ' · 拖动调整，拖回标尺删除'}`;
+      line.setAttribute('role','img');
+      line.setAttribute('aria-label',line.title);
       line.addEventListener('pointerdown', event => {
         if (event.button !== 0 || guidesLocked) return;
         const allowDrag = interactive || event.ctrlKey || event.metaKey;

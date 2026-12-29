@@ -172,7 +172,18 @@ export function createPaintModeling(report, project = {}) {
     }
   }
 
+  let cachedTarget;
+  const targetKey=()=> 'arachne-edit-target:'+currentProject+':'+project.areaId;
+  function rememberTarget(){
+    if(!active||mode!=='edit'||!project.areaId||!context.modelSha256)return;
+    const value=object?JSON.stringify({model:context.modelSha256,id:object.userData.modelingId,
+      ids:[...selectedObjects].map(node=>node.userData.modelingId)}):'';
+    if(value===cachedTarget)return;
+    cachedTarget=value;
+    try{if(value)sessionStorage.setItem(targetKey(),value);else sessionStorage.removeItem(targetKey());}catch{}
+  }
   function notify() {
+    rememberTarget();
     // Outliner navigation, hiding and viewport picks can all change the
     // transform targets without passing through the same selection command.
     const nextKey=mode==='edit'?selected.key():[...selectedObjects].map(node=>node.id).join(',')+'|active:'+object?.id;
@@ -1913,10 +1924,10 @@ export function createPaintModeling(report, project = {}) {
     }).catch(e=>{if(active&&version===displayVersion){error=e.message;notify();}});
   }
 
-  function open(view, projectId, isolation) {
+  function open(view, projectId, isolation, restoreEdit=false) {
     if (!view || active) return;
     context = view;
-    currentProject = projectId;
+    currentProject = projectId;cachedTarget=undefined;
     const key = 'arachne-model-draft-v1:'+projectId+':'+view.binding;
     if (key !== storageKey) {
       storageKey = key;lastTransform=null;
@@ -2011,6 +2022,12 @@ export function createPaintModeling(report, project = {}) {
         pendingElements={...remembered,rows:unpackSelection(remembered.rows)};
       }
     }
+    if(restoreEdit&&!remembered&&!restoreSelection&&project.areaId&&view.modelSha256){
+      let target;
+      try{target=JSON.parse(sessionStorage.getItem(targetKey()));}catch{}
+      if(target?.model===view.modelSha256&&Array.isArray(target.ids)&&target.ids.includes(target.id)&&objects.has(target.id))
+        assignObjectSelection('assign',target.ids.map(id=>objects.get(id)).filter(Boolean),objects.get(target.id));
+    }
     if(restoreSelection?.material&&restoreSelection.projectId===projectId&&
         restoreSelection.revision===project.read?.()?.revision&&objects.has(restoreSelection.node))
       materialSlots.set(objects.get(restoreSelection.node),restoreSelection.material);
@@ -2026,6 +2043,9 @@ export function createPaintModeling(report, project = {}) {
     else updateSelection();
     refreshDisplay();
     if (mode==='edit'||showWire||['vertex','edge','midpoint'].includes(project.snapping?.()?.target)) void prepareTopology(projectId);
+    // A mesh edit can only restore its elements once the new topology is ready.
+    return {pendingEdit:!!restoreSelection&&restoreSelection.projectId===projectId&&
+      restoreSelection.revision===project.read?.()?.revision&&objects.has(restoreSelection.node)};
   }
 
   let sculpt;
