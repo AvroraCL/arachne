@@ -17,7 +17,7 @@ import {createGeometrySnap,snapLabels} from './model-snap-target.mjs';
 import {arrangeObjects,clearObjectTransforms} from './model-arrange.mjs';
 import {objectClickSelection} from './paint-object-selection.mjs';
 import {splitOrigins,prepareOrigins,originSteps} from './model-origins.mjs';
-import {modelOrientation,numericModelDelta,createModelTransform,constraintSegment,worldAxes,modelPivotPoint,modelPivotLabels} from './paint-model-transform.mjs';
+import {orientationLabels,selectionOrientation,modelOrientation,numericModelDelta,createModelTransform,constraintSegment,worldAxes,modelPivotPoint,modelPivotLabels} from './paint-model-transform.mjs';
 export {modelOrientation,numericModelDelta} from './paint-model-transform.mjs';
 import {TransformControls} from 'three/addons/controls/TransformControls.js';
 import {axisColors} from './viewport-colors.mjs';
@@ -538,6 +538,17 @@ export function createPaintModeling(report, project = {}) {
       items.map(({mesh,indices})=>({mesh:mesh.userData.modelingMesh,indices})))).flat();
   }
 
+  const savedAxes=values=>Array.isArray(values)&&values.length===4&&values.every(Number.isFinite)&&
+    Math.abs(Math.hypot(...values)-1)<1e-5?new THREE.Quaternion().fromArray(values).normalize():null;
+  let customAxes=savedAxes(project.axes?.custom),cursorAxes=savedAxes(project.axes?.cursor)??worldAxes.clone();
+  function orientationFrame(space=orientation){
+    if(space==='global')return worldAxes.clone();
+    if(space==='view')return context.getCamera().getWorldQuaternion(new THREE.Quaternion());
+    if(space==='cursor')return cursorAxes.clone();
+    if(space==='custom'&&customAxes)return customAxes.clone();
+    const local=modelOrientation(object,'local');
+    return space==='local'||mode!=='edit'?local:selectionOrientation(selected.last(),local);
+  }
   function selectionCenter(kind=pivotMode) {
     if(kind==='cursor')return new THREE.Vector3(...(project.read?.()?.paint.sceneCursor||[0,0,0])).applyQuaternion(worldAxes);
     if (mode === 'object') {
@@ -560,7 +571,7 @@ export function createPaintModeling(report, project = {}) {
     gizmo.detach();
     if (object && (mode === 'object' || selected.size)) {
       pivot.position.copy(selectionCenter());
-      pivot.quaternion.copy(modelOrientation(object,orientation));
+      pivot.quaternion.copy(orientationFrame());
       pivot.scale.setScalar(1);
       pivot.updateMatrixWorld(true);
       gizmo.attach(pivot);
@@ -1483,7 +1494,7 @@ export function createPaintModeling(report, project = {}) {
     // A repeated axis can switch spaces after the preview has started.
     // F9 and the gesture need the same pre-transform local orientation.
     gesture = {targets:selectionTargets(),inverse:pivot.matrixWorld.clone().invert(),delta:identity.clone(),
-      start:pivot.position.clone(),localFrame:modelOrientation(object,'local'),snap};
+      start:pivot.position.clone(),localFrame:orientationFrame(orientation==='global'?'local':orientation),snap};
     try{gesture.captured=captureEdit(gesture.targets,true);}
     catch(e){gesture=null;error=e.message;notify();return false;}
     if(gesture.captured.proportional?.wheel){
@@ -1538,7 +1549,7 @@ export function createPaintModeling(report, project = {}) {
     // Direct sidebar edits set an absolute property. They share the undo
     // transaction but have no viewport pivot or repeatable G/R/S operation.
     const frame=gesture.start&&{kind:tool,center:gesture.center??gesture.start,space,angles,
-      basis:space==='local'?gesture.localFrame:worldAxes};
+      basis:space!=='global'?gesture.localFrame:worldAxes};
     if(gesture.frame!=null)cancelAnimationFrame(gesture.frame);
     gesture.snapper?.dispose();
     gesture.wheel?.abort();
@@ -1687,7 +1698,7 @@ export function createPaintModeling(report, project = {}) {
       tool=next;gizmo.setMode(next);if(!startTransform())return false;
     }
     gesture.center=selectionCenter();gesture.guides=[];gesture.initialPointer=pointer;
-    gesture.keyboard=createModelTransform({tool:next,pivot:gesture.center,snap:project.snapping?.(),orientation,localFrame:gesture.localFrame??modelOrientation(object,'local'),camera:context.getCamera(),rect,pointer});
+    gesture.keyboard=createModelTransform({tool:next,pivot:gesture.center,snap:project.snapping?.(),orientation,localFrame:gesture.localFrame??orientationFrame(orientation==='global'?'local':orientation),camera:context.getCamera(),rect,pointer});
     const events=gesture.events=new AbortController(),signal=events.signal;
     const guide=createMotionGuide(context.canvas.parentElement,signal);
     gesture.motionGuide=point=>{
@@ -1893,7 +1904,7 @@ export function createPaintModeling(report, project = {}) {
 
   function applyNumeric(values) {
     if (!active || gesture || saving || !object || (mode==='edit'&&!selected.size)) return false;
-    const frame={kind:tool,center:selectionCenter(),space:orientation,basis:modelOrientation(object,orientation)};
+    const frame={kind:tool,center:selectionCenter(),space:orientation,basis:orientationFrame()};
     if(tool==='rotate')frame.angles=values.slice();
     const delta = numericModelDelta(tool,values,frame.center,frame.basis);
     if (!delta.elements.some((value,i)=>Math.abs(value-identity.elements[i])>1e-7)) return false;
@@ -2429,7 +2440,17 @@ export function createPaintModeling(report, project = {}) {
       if(!saving&&!gesture)gizmo.enabled=showGizmo;
       context.request();
     },
-    syncCamera(){ if (active) gizmo.camera = context.getCamera(); },
+    syncCamera(){
+      if(!active)return;
+      gizmo.camera=context.getCamera();
+      if(orientation==='view'&&!gesture)pivot.quaternion.copy(orientationFrame());
+    },
+    axes:()=>({custom:customAxes?.toArray(),cursor:cursorAxes.toArray()}),
+    alignCursor(reset=false){
+      if(!active||gesture||saving)return;
+      cursorAxes=reset?worldAxes.clone():orientationFrame('normal');
+      if(orientation==='cursor')updateSelection();
+    },
     syncPivot(){if(active&&pivotMode==='cursor'&&!gesture&&!saving)updateSelection();},
     prepareEditTopology:()=>prepareTopology(currentProject),
     prepareSnap(){if(active)void prepareTopology(currentProject);},
@@ -2507,7 +2528,13 @@ export function createPaintModeling(report, project = {}) {
       notify();
     },
     setOrientation(next){
-      if (!['global','local'].includes(next) || gesture || saving) return false;
+      if(gesture||saving)return false;
+      if(next==='capture'){
+        if(!object||mode==='edit'&&!selected.size)return false;
+        customAxes=orientationFrame('normal');next='custom';
+      }
+      if(!Object.hasOwn(orientationLabels,next))return false;
+      if(next==='custom'&&!customAxes)customAxes=orientationFrame('normal');
       orientation=next;
       if(active)updateSelection();
       return true;

@@ -35,7 +35,7 @@ import {studio as studioSettings} from './studio-runtime.mjs';
 import {resourceBudget} from './resource-budget.mjs';
 import {createViewport} from './viewport3d.mjs';
 import {workspaceViewportCache} from './viewport-model-loader.mjs';
-import {modelPivotLabels} from './paint-model-transform.mjs';
+import {modelPivotLabels,orientationOptions,orientationLabels} from './paint-model-transform.mjs';
 import {createPaintModeling} from './paint-modeling.mjs';
 import {createModelProportional} from './model-proportional.mjs';
 import {createModelSnapping} from './model-snapping.mjs';
@@ -341,10 +341,13 @@ export function registerAreaEditors(registry,bridge){
     }
     const tool=choice('变换工具',[['translate','移动'],['rotate','旋转'],['scale','缩放']],state.tool||'translate',value=>activateTool(value,false));
     for(const option of tool.options)option.dataset.shortcut={translate:'G',rotate:'R',scale:'S'}[option.value];
-    const orientation=choice('变换坐标系',[['global','全局'],['local','局部']],state.orientation==='local'?'local':'global',value=>{
-      if(!modeler.setOrientation(value)){orientation.value=modelState?.orientation||'global';syncSelectMenu(orientation);return;}
-      resetNumeric();onChange();
-    });
+    function setOrientation(value){
+      const ok=modeler.setOrientation(value);
+      orientation.value=modelState?.orientation||'global';syncSelectMenu(orientation);
+      if(!ok){status.textContent='请先选择物体或网格元素';sidebar?.sync();return;}
+      resetNumeric();sidebar?.sync();onChange();
+    }
+    const orientation=choice('变换坐标系',orientationOptions,Object.hasOwn(orientationLabels,state.orientation)?state.orientation:'global',setOrientation);
     const transformPivot=choice('变换枢轴',Object.entries(modelPivotLabels),Object.hasOwn(modelPivotLabels,state.pivot)?state.pivot:'median',value=>{
       if(!modeler.setPivot(value)){transformPivot.value=modelState?.pivotMode||'median';syncSelectMenu(transformPivot);return;}
       resetNumeric();syncSceneCursor();onChange();
@@ -1281,7 +1284,7 @@ export function registerAreaEditors(registry,bridge){
         transformObject:(id,kind,values,space)=>modeler.transformObject(id,kind,values,space),
         readToolState:()=>({viewportTool,boxOperation,orientation:orientation.value,pivot:transformPivot.value}),
         setBoxOperation:op=>{boxOperation=op;syncToolUI();sidebar?.sync();onChange();},
-        setOrientation:val=>{if(modeler.setOrientation(val)){orientation.value=val;syncSelectMenu(orientation);resetNumeric();sidebar?.sync();onChange();}},
+        setOrientation,
         setPivot:val=>{if(modeler.setPivot(val)){transformPivot.value=val;syncSelectMenu(transformPivot);resetNumeric();syncSceneCursor();sidebar?.sync();onChange();}},
         readCameraLock:()=>({locked:cameraLocked,available:cameraFrame&&projectCameraView}),
         readFrameAspect:()=>cameraFrame?frameAspect:null,
@@ -1366,7 +1369,7 @@ export function registerAreaEditors(registry,bridge){
       sidebar?.sync();
       syncRenderPreview();
       if(next.binding){lastScene=next;if(!project.scene||project.scene.owner===ctx.areaId)publishScene();}
-    },{signal,areaId:ctx.areaId,showTransform:redoPanel.transform,symmetry:()=>mirrorEdit,autoWeld:()=>merge&&!mergeButton.hidden&&!mergeButton.disabled,
+    },{signal,areaId:ctx.areaId,axes:state.transformAxes,showTransform:redoPanel.transform,symmetry:()=>mirrorEdit,autoWeld:()=>merge&&!mergeButton.hidden&&!mergeButton.disabled,
       display:displayMode=>bridge.editMesh(project.origin(),{preview:true,displayMode}),
       refine:operation=>bridge.editMesh(project.origin(),{operation},doc=>modeler.reselectMesh(doc)),
       weld:(operation,revision)=>bridge.editMesh(project.origin(),{operation,weldStart:revision}),
@@ -1694,6 +1697,8 @@ export function registerAreaEditors(registry,bridge){
       if(!canPlaceCursor())return false;
       const anchor=cursorButton.getBoundingClientRect(),selected=modeler.selectionOrigin();
       cursorMenu.open({clientX:anchor.left,clientY:anchor.bottom},'三维游标',[
+        {label:'游标方向对齐选中项',icon:'pivot',enabled:!!selected,run:()=>{modeler.alignCursor();onChange();}},
+        {label:'重置游标方向',icon:'pivot',run:()=>{modeler.alignCursor(true);onChange();}},
         {label:'游标到选中项',icon:'focus',enabled:!!selected,run:()=>saveSceneCursor(selected)},
         {label:'游标到世界原点',icon:'pivot',enabled:!!project.document?.paint.sceneCursor,run:()=>saveSceneCursor(null)}
       ]);
@@ -2385,7 +2390,7 @@ export function registerAreaEditors(registry,bridge){
       setSceneSettings:display.setSceneSettings,showRenderCamera:(camera,followProject=true)=>toggleCameraFrame(camera,true,followProject),drawRenderRegion,pickRenderFocus,wantsLiveDetail:()=>true,preferencesChanged:()=>syncRenderPreview(),getBrushSettings:()=>painter.getSettings(),setBrushSettings:settings=>painter.setSettings(settings),isReady:()=>view.dataset.state==='ready',setPaintMode:setMode,reproject(layerId){placement={...project.origin(),layerId};setMode('place');status.textContent='点击模型表面重新放置贴花，Esc 取消';},sync:()=>void sync().catch(ctx.error),activate(){publishScene();},
       finishWeld:weld.finish,
       editCommand(name){if(name==='undo'&&painter.isEditing())return painter.cancel({preserveMode:true});},
-      getState(){rememberView();return {mode,element:selectedElement,tool:tool.value,viewportTool,boxOperation,modelRailLayout:modelRail.read(),orientation:orientation.value,pivot:transformPivot.value,transformSnap:snapping.read(),proportional:proportional.read(),
+      getState(){rememberView();return {mode,element:selectedElement,tool:tool.value,viewportTool,boxOperation,modelRailLayout:modelRail.read(),orientation:orientation.value,transformAxes:modeler.axes(),pivot:transformPivot.value,transformSnap:snapping.read(),proportional:proportional.read(),
         ...display.getState(),...sidebar.getState(),clipRange:viewport.readViewSettings().manualClip,orbitLocked:viewport.readViewSettings().orbitLocked,showMarks:!view.hasAttribute('data-hide-annotations'),projectViews:projectViews.snapshot()};},
       isEditing:()=>!!surfaceTools?.active()||meshGesture.active()||meshDialog.isOpen()||smoothing.isOpen()||modeler.isDragging()||painter.isEditing()||marquee.isDragging()||regionGesture.editing()||focusGesture.editing(),
       canPark(returning){
