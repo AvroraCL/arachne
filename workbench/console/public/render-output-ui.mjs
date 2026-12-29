@@ -1,15 +1,15 @@
 import {renderFormats} from './render-limits.mjs';
 
 export const renderFormatLabel=format=>renderFormats[format]?.label??'PNG';
+export const renderOutputId=job=>job.id.slice(0,8);
 
 export function renderDownloadFilename(job,projectName){
   const {extension}=job.outputUrl?renderFormats.OPEN_EXR:renderFormats.PNG;
   const clean=name=>name.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g,'-').trim().replace(/[. ]+$/,'');
-  if(job.renderBookmark){
-    const project=clean(projectName).slice(0,36)||'Arachne',camera=clean(job.renderBookmark.name).slice(0,30)||'Camera';
-    return `${project}-${camera}-r${job.revision}-${job.id.slice(0,8)}.${extension}`;
-  }
-  return clean(projectName)+'-r'+job.revision+(job.render?'-PathTracing.':'-Cycles.')+extension;
+  const project=clean(projectName).slice(0,36)||'Arachne';
+  const camera=job.renderBookmark?'-'+(clean(job.renderBookmark.name).slice(0,30)||'Camera'):'';
+  const renderer=camera?'':job.render?'-PathTracing':'-Cycles';
+  return `${project}${camera}-r${job.revision}${renderer}-${renderOutputId(job)}.${extension}`;
 }
 
 export function showRenderDownload(anchor,job,projectName){
@@ -23,7 +23,7 @@ export function showRenderPassDownload(anchor,job){
   anchor.hidden=!job?.passesUrl;
   if(job?.passesUrl){
     anchor.href=job.passesUrl;
-    anchor.download='Cycles-r'+job.revision+'-Passes.exr';
+    anchor.download=`Cycles-r${job.revision}-Passes-${renderOutputId(job)}.exr`;
   }else anchor.removeAttribute('href');
 }
 

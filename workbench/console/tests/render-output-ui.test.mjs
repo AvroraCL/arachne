@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {renderDownloadFilename,showRenderPassDownload} from '../public/render-output-ui.mjs';
+
+test('render, pass and camera filenames identify the selected job of one revision',()=>{
+  const job={revision:5,id:'cf0231db-abc',render:{},outputUrl:'/render.exr'};
+  assert.equal(renderDownloadFilename(job,'A/B'),'A-B-r5-PathTracing-cf0231db.exr');
+  assert.equal(renderDownloadFilename({...job,renderBookmark:{name:'Front:1'}},'A/B'),'A-B-Front-1-r5-cf0231db.exr');
+  const legacy={revision:5,id:'3ac2707d-abc',passesUrl:'/passes.exr'},anchor={};
+  assert.equal(renderDownloadFilename(legacy,'A/B'),'A-B-r5-Cycles-3ac2707d.png');
+  showRenderPassDownload(anchor,legacy);
+  assert.equal(anchor.download,'Cycles-r5-Passes-3ac2707d.exr');
+});

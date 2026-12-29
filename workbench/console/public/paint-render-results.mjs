@@ -1,7 +1,7 @@
 import {renderPngSpaces,fillPngSpaceSelect} from './render-limits.mjs';
 import {defaultExrSpace,exrSpaces,fillExrSpaceSelect} from './render-exr-color.mjs';
 import {renderProgressLabel} from './render-progress-ui.mjs';
-import {renderFormatLabel,showRenderDownload,showRenderPassDownload,showCompositor} from './render-output-ui.mjs';
+import {renderFormatLabel,renderOutputId,showRenderDownload,showRenderPassDownload,showCompositor} from './render-output-ui.mjs';
 import {renderRegionPixels} from './render-region.mjs';
 import {setSelectValue} from './paint-select.mjs';
 import {processRenderOptions,renderSamplePercent} from './uv-selection-geometry.mjs';
@@ -113,7 +113,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
         button.setAttribute('aria-pressed',String(job.id===selected?.id));
         const label=document.createElement('span'),when=document.createElement('small');
         label.textContent=[job.extensionRenderer?.id,job.paintSettings?.viewLayer,job.renderBookmark?.name,`r${job.revision}`,statusLabels[job.status]||job.status].filter(Boolean).join('　');
-        when.textContent=new Date(job.created).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+        when.textContent=renderOutputId(job)+'　'+new Date(job.created).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
         button.append(label,when);
         button.onclick=()=>{selectedId=job.id;error.textContent='';sync();};
         return button;
