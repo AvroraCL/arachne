@@ -24,8 +24,8 @@ export function soloVisibility(layers,id){
   }));
 }
 
-export function layerDisplay({rows,context,submit,onError}){
-  let solo,drag;
+export function layerDisplay({rows,context,submit,onError,onPreview}){
+  let solo,drag,skipClick;
   const eye='button[data-flow^="image.visibility."]';
   const idOf=node=>node.dataset.flow.slice('image.visibility.'.length);
   function commit({layers,origin},values){
@@ -50,23 +50,45 @@ export function layerDisplay({rows,context,submit,onError}){
     await commit(state,visible);
     solo=restore?null:{doc:origin.documentId,project:origin.id,id:item.id,before,visible};
   }
+  // A cancelled press can still generate a click long after Escape or blur.
+  // Only suppress that pointer's click, never a keyboard activation.
+  function suppress(event){
+    if(!skipClick||!event.detail||!skipClick.contains(event.target))return;
+    skipClick=null;event.preventDefault();event.stopImmediatePropagation();
+  }
+  rows.addEventListener('click',suppress,true);
+  function cancel(){
+    if(!drag)return;
+    skipClick=drag.button;
+    finish();
+  }
   function finish(){
     if(!drag)return;
-    const {button,pointer,visited}=drag;drag=null;
+    const {button,pointer,visited,life}=drag;drag=null;
+    life.abort();
+    if(visited.size>1)onPreview(null);
     for(const node of visited)node.removeAttribute('data-eye-preview');
     if(button.hasPointerCapture(pointer))button.releasePointerCapture(pointer);
   }
   rows.onpointerdown=event=>{
+    if(!drag)skipClick=null;
     const button=event.target.closest(eye);
     if(!button||button.disabled||event.button!==0||event.altKey||drag)return;
     const state=context(),layer=state.layers.find(l=>l.id===idOf(button));
     if(!layer)return;
-    drag={button,state,pointer:event.pointerId,visible:!layer.visible,visited:new Set([button]),last:event.clientY};
+    const life=new AbortController(),{signal}=life;
+    drag={button,state,life,pointer:event.pointerId,visible:!layer.visible,visited:new Set([button]),last:event.clientY};
     button.setPointerCapture(event.pointerId);
+    window.addEventListener('blur',cancel,{signal});
+    window.addEventListener('keydown',e=>{
+      const undo=(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z';
+      if(e.isComposing||!undo&&!['Escape','Delete','Backspace'].includes(e.key))return;
+      e.preventDefault();e.stopPropagation();cancel();
+    },{capture:true,signal});
   };
   rows.onpointermove=event=>{
     if(!drag||drag.pointer!==event.pointerId)return;
-    const y=event.clientY;
+    const y=event.clientY,count=drag.visited.size;
     for(const node of rows.querySelectorAll(eye)){
       if(node.disabled)continue;
       const r=node.getBoundingClientRect();
@@ -74,18 +96,18 @@ export function layerDisplay({rows,context,submit,onError}){
         Math.max(drag.last,y)>=r.top&&Math.min(drag.last,y)<=r.bottom)drag.visited.add(node);
     }
     drag.last=y;
-    if(drag.visited.size>1)for(const node of drag.visited)node.dataset.eyePreview=String(drag.visible);
+    if(drag.visited.size===count)return;
+    for(const node of drag.visited)node.dataset.eyePreview=String(drag.visible);
+    onPreview(drag.visible);
   };
   rows.onpointerup=event=>{
     if(!drag||drag.pointer!==event.pointerId)return;
     const {button,state,visited,visible}=drag;finish();
     if(visited.size<2)return;
-    const suppress=e=>{e.stopImmediatePropagation();e.preventDefault();};
-    button.addEventListener('click',suppress,{once:true,capture:true});
-    setTimeout(()=>button.removeEventListener('click',suppress,true),0);
+    skipClick=button;
     solo=null;
     Promise.resolve(commit(state,new Map([...visited].map(node=>[idOf(node),visible])))).catch(onError);
   };
-  rows.onlostpointercapture=rows.onpointercancel=finish;
-  return {toggle,dispose:finish};
+  rows.onlostpointercapture=rows.onpointercancel=e=>{if(e.pointerId===drag?.pointer)cancel();};
+  return {toggle,cancel,dispose(){finish();rows.removeEventListener('click',suppress,true);}};
 }

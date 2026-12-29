@@ -2833,6 +2833,11 @@ export function createImagePanel(type,ctx){
   const rowsHost=el('div'),message=el('p','document-muted');
   const display=type==='layers'?layerDisplay({rows:rowsHost,onError:ctx.error,
     context:()=>({origin:imageSelectionOrigin(project),layers:currentDocument(project).layers}),
+    onPreview:visible=>{
+      dropNote.hidden=visible===null;
+      dropNote.removeAttribute('data-blocked');
+      dropNote.textContent=visible===null?'':'松开'+(visible?'显示':'隐藏')+'图层，Esc 取消';
+    },
     submit:(ops,origin)=>project.commands(ops,origin)}):null;
   if(display){
     const key='arachne-image-layer-thumbnail-size',sizes=[[18,'小'],[28,'中'],[46,'大']];
@@ -3600,7 +3605,7 @@ export function createImagePanel(type,ctx){
     refreshPreviews(view);
   }
   function clearRows(){
-    clearDrag();
+    display?.cancel();clearDrag();
     menu?.close();
     menuTarget=null;
     finishRename({commit:true});

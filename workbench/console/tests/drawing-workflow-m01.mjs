@@ -140,6 +140,27 @@ export async function checkDrawingWorkflow({browser,origin,api,id,evidence,data}
     // The API can show a saved revision before the client has restored the eye controls.
     await page.locator('[data-flow="image.visibility.top"][aria-label="隐藏 上层"]:enabled').waitFor();
     const a=await eye('top').boundingBox(),b=await eye('bottom').boundingBox();
+    const sweepRevision=(await api(route)).revision,writeCount=writes.length;
+    const preview=page.locator('[data-eye-preview]'),hint=page.getByText('松开隐藏图层，Esc 取消',{exact:true});
+    async function interruptEyes(key,sweep=true){
+      await page.mouse.move(a.x+10,a.y+12);await page.mouse.down();
+      if(sweep){
+        await page.mouse.move(b.x+10,b.y+12,{steps:5});
+        assert.equal(await preview.count(),2);assert.ok(await hint.isVisible());
+        if(key==='Escape')await shot('drawing-visibility-preview');
+      }
+      if(key)await page.keyboard.press(key);
+      else await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+      assert.equal(await preview.count(),0);assert.ok(!await hint.isVisible());
+      await page.mouse.up();
+      assert.equal((await api(route)).revision,sweepRevision);
+      assert.equal(writes.length,writeCount);
+    }
+    await interruptEyes('Escape');
+    await interruptEyes('Escape',false);
+    await interruptEyes(mod+'+z');
+    await interruptEyes('Delete');
+    await interruptEyes(null);
     await page.mouse.move(a.x+10,a.y+12);await page.mouse.down();
     await page.mouse.move(b.x+10,b.y+12,{steps:5});await page.mouse.up();
     await waitFor(rows=>rows.every(l=>!l.visible));
