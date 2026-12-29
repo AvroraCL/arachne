@@ -94,4 +94,27 @@ await withTransferBrowser(tmp.path,project.id,async({page,until,serverRead})=>{
   assert.equal((await serverRead()).revision,undone.revision);
   assert.equal(await stage.locator('.shader-node.selected').getAttribute('data-node'),'pattern');
   console.log('PASS M-01 deferred clipboard read does not overwrite a later slot selection');
+  // Blender keeps the selection and active node on each material's node tree.
+  const chosen=()=>stage.locator('.shader-node.selected').evaluateAll(nodes=>nodes.map(n=>n.dataset.node));
+  const active=()=>stage.locator('.shader-node[data-active]').getAttribute('data-node');
+  await group.click();
+  const primaryActive=await active();
+  await slot('Signal');
+  await snapshot('shared-group-signal');
+  assert.deepEqual(await chosen(),['stretch']);
+  assert.equal(await editor.locator('.shader-error').textContent(),'');
+  await slot(project.source.material);
+  await snapshot('shared-group-primary');
+  assert.deepEqual(await chosen(),['pattern','stretch']);
+  assert.equal(await active(),primaryActive);
+  assert.equal((await serverRead()).revision,undone.revision);
+  await press('Shift+d');await group.nth(1).waitFor();
+  await slot('Signal');
+  assert.deepEqual(await chosen(),['stretch']);
+  await slot(project.source.material);
+  await press('Control+z');await group.nth(1).waitFor({state:'detached'});
+  assert.deepEqual(await chosen(),['pattern','stretch']);
+  assert.equal(await active(),primaryActive);
+  assert.deepEqual(slots(await serverRead()),slots(undone));
+  console.log('PASS M-01 linked materials retain independent node selections and active nodes');
 });

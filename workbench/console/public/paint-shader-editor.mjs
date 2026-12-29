@@ -50,7 +50,9 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
   const currentOrigin=()=>{
     const doc=read(),t=readTarget();
     if(t?.world)return null;
-    return doc?{id:doc.id,revision:doc.revision,...(t?.library?{target:{library:t.library,id:t.id}}:t?.slot?{textureSet:t.name}:{})}:null;
+    // The focused stack uses the regular shader operation. Its name still
+    // matters when checking a pending edit after a same-revision slot change.
+    return doc?{id:doc.id,revision:doc.revision,...(t?.library?{target:{library:t.library,id:t.id}}:t?.slot?{textureSet:t.name}:doc.textureSetName?{activeMaterial:doc.textureSetName}:{})}:null;
   };
   const originCurrent=value=>JSON.stringify(currentOrigin())===JSON.stringify(value);
   const openFilms=new Set();
@@ -129,12 +131,23 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
   }
   // Project history does not store UI selections. A duplicate followed by
   // Delete can traverse the same pair of node lists twice in opposite directions.
-  const selectionHistory=[];
-  let historyIndex=0;
+  const selections=new Map();
+  let selectionHistory=[],historyIndex=0,selectionProject=null;
   const nodeIds=graph=>JSON.stringify(graph.nodes.map(n=>n.id));
-  function loadPose(project){
+  function loadPose(project,documentId){
     if(project===poseProject)return false;
-    historyIndex=selectionHistory.length=0;rememberPose();poseProject=project;pose={x:16,y:10,scale:1};cursor=null;selection=new Set();selected=null;
+    if(selectionProject!==documentId){
+      selections.clear();selectionProject=documentId;
+    }else if(poseProject){
+      selections.set(poseProject,{selection,selected,selectionHistory,historyIndex});
+      if(selections.size>8)selections.delete(selections.keys().next().value);
+    }
+    const state=selections.get(project);
+    selections.delete(project);
+    selection=state?.selection??new Set();selected=state?.selected??null;
+    selectionHistory=state?.selectionHistory??[];historyIndex=state?.historyIndex??0;
+    showError('');
+    rememberPose();poseProject=project;pose={x:16,y:10,scale:1};cursor=null;
     if(initialView?.pose&&!loadPose.applied){
       pose={...initialView.pose};collapsed=!!initialView.collapsed;loadPose.applied=true;return !!pose.autoStack;
     }
@@ -714,7 +727,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
   }
   function sync(){
     if(disposed)return;
-    const doc=read(),resource=readTarget(),next=JSON.stringify([doc?.id,doc?.revision,resource||doc?.paint.materialGraph,doc?.paint.assets]);
+    const doc=read(),resource=readTarget(),next=JSON.stringify([doc?.id,doc?.revision,doc?.textureSetName,resource||doc?.paint.materialGraph,doc?.paint.assets]);
     if(next===key||gesture||writing){controls();return;}
     contextMenu.close();addMenu.close();if(armedWire)armWire(null);
     cancelAnimationFrame(queuedFrame);exitSolo();
@@ -732,8 +745,10 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     actions.options[3].textContent=target?.library?'重置节点':'还原涂装连接';
     host.dataset.resource=target?.world?'world':target?.library||'output';
     stage.setAttribute('aria-label',target?.world?'世界环境节点画布':target?.library==='brushes'?'笔刷节点画布':'材质节点画布');
-    const view=doc?doc.id+(target?.world?':world':target?.library?':'+target.library+':'+target.id:target?.slot?':slot:'+target.name:''):null;
-    const frameDefault=loadPose(view);origin=currentOrigin();
+    const slot=target?.slot?target.name:doc?.textureSetName;
+    const view=doc?doc.id+(target?.world?':world':target?.library?':'+target.library+':'+target.id:slot&&slot!==doc.primaryMaterial?':slot:'+slot:''):null;
+    const changedView=view!==poseProject;
+    const frameDefault=loadPose(view,doc?.id);origin=currentOrigin();
     const selectedGraph=resource?resource.graph:doc?.paint.materialGraph;
     const source=target?.source;
     const stackType=g=>g?.nodes.find(node=>node.type==='paint'||node.type==='sourceStack')?.type;
@@ -747,7 +762,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     setup=!!graph?.nodes.some(n=>n.id==='source-mapping'&&n.type==='mapping');
     sourceView=setup?sourceNodeView(graph,source?null:target?.slot?doc.paint.textureSets[target.name]:doc.paint,source):null;
     if(sourceView)graph=sourceView.graph;
-    if(previous&&graph)restoreSelection(previous);
+    if(!changedView&&previous&&graph)restoreSelection(previous);
     stage.classList.toggle('shader-setup',setup);
     selection=new Set([...selection].filter(id=>graph?.nodes.some(n=>n.id===id)));if(!selection.has(selected))selected=[...selection].at(-1)||null;draw();
     const implicitTopologyChanged=!selectedGraph&&hadPaint!==stackType(graph)&&
