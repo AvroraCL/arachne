@@ -821,6 +821,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   function refreshSceneHelpers(){
     if(!sceneHelpers||!sceneHelperArgs||!camera)return;
     const aspect=sceneHelperArgs.aspect||(host.clientWidth/Math.max(host.clientHeight,1));
+    // Local view only isolates the overlay and picking in this viewport.
+    // Keep lighting and the saved camera available for previews and output.
+    const visible=showOverlays&&!sceneHelperArgs.localView;
+    sceneHelpers.setVisible(visible);
     const changed=sceneHelpers.update({
       lighting:sceneHelperArgs.lighting,
       renderCamera:sceneHelperArgs.renderCamera,
@@ -833,7 +837,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       aspect
     });
     elementGizmo?.sync({
-      visible:showOverlays&&sceneHelperArgs.showGizmo!==false,
+      visible:visible&&sceneHelperArgs.showGizmo!==false,
       mode:sceneHelperArgs.gizmoMode||'translate',
       activeElement:sceneHelperArgs.activeElement,
       lighting:sceneHelperArgs.lighting,

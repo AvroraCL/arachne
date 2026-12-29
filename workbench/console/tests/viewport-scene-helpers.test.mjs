@@ -65,5 +65,11 @@ test('coincident camera helpers prefer explicit selection then the actual active
   }
   helpers.update({renderCamera,bookmarks,activeBookmarkId:'night',activeElement:{kind:'camera',id:'studio'}});
   assert.deepEqual(pick(),{kind:'camera',id:'studio'});
+  helpers.setVisible(false);
+  helpers.setSuppressed(true);helpers.setSuppressed(false);
+  assert.equal(helpers.root.visible,false,'a capture must not unhide locally isolated helpers');
+  assert.equal(pick(),null);
+  helpers.setVisible(true);
+  assert.deepEqual(pick(),{kind:'camera',id:'studio'});
   helpers.dispose();
 });

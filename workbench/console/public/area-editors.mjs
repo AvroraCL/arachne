@@ -1100,6 +1100,7 @@ export function registerAreaEditors(registry,bridge){
       if(!doc||view.dataset.state!=='ready')return;
       const {width=1200,height=900}=bridge.renderSettings?.read()||{};
       viewport.syncSceneHelpers({
+        localView:!!modelState?.localActive,
         lighting:doc.paint?.renderLighting||null,
         renderCamera:doc.paint?.renderCamera||null,
         bookmarks:doc.paint?.renderBookmarks||[],
@@ -1306,7 +1307,11 @@ export function registerAreaEditors(registry,bridge){
       apply.disabled=!next.hasTransformTarget||next.dragging;selectButton.disabled=boxSelect.disabled=!canBoxSelect();
       viewButton.disabled=addButton.disabled=view.dataset.state!=='ready'||next.dragging;
       meshButton.disabled=next.dragging||next.topologyState==='loading';
-      view.toggleAttribute('data-local-view',next.localActive);
+      if(view.hasAttribute('data-local-view')!==next.localActive){
+        view.toggleAttribute('data-local-view',next.localActive);
+        if(next.localActive)viewport.hoverSceneHelper(null);
+        syncViewportSceneHelpers();
+      }
       syncToolUI();if(inModeling())showModelStatus();
       sidebar?.sync();
       syncRenderPreview();
