@@ -1,7 +1,7 @@
 //! Validate a registered GLB without expanding geometry into worker arrays.
 
 use crate::file_hash::{digest_hex, update_sha256, HashWriter};
-use crate::glb_binary::{split_glb, AccessorDirectory, Component, Rows, ACCESSOR_RANGE};
+use crate::glb_binary::{create_glb, split_glb, AccessorDirectory, Component, Rows, ACCESSOR_RANGE};
 use crate::glb_header::json_chunk_size;
 use crate::glb_scene::{PrimitiveBinding, ScenePlan};
 use crate::glb_writer::{glb_lengths, write_glb_header};
@@ -188,8 +188,8 @@ impl GlbBinary {
         let length = size.checked_add(extra).ok_or("GLB 数据过大")?;
         let lengths = glb_lengths(json, length)?;
         file.seek(SeekFrom::Start(start))?;
-        let mut output = BufWriter::with_capacity(256 * 1024, File::create_new(path)?);
-        let result = (|| -> GeometryResult<()> {
+        create_glb(path, |target| {
+            let mut output = BufWriter::with_capacity(256 * 1024, target);
             write_glb_header(&mut output, json, length, lengths)?;
             if io::copy(&mut file.take(size as u64 + 1), &mut output)? != size as u64 {
                 return Err("编辑期间模型数据长度发生变化".into());
@@ -200,10 +200,7 @@ impl GlbBinary {
                 return Err("模型输出长度无效".into());
             }
             Ok(())
-        })();
-        drop(output);
-        if result.is_err() { let _ = std::fs::remove_file(path); }
-        result
+        })
     }
 }
 
@@ -260,10 +257,14 @@ pub(crate) struct RegistrationSource<'a> {
 impl RegistrationSource<'_> {
     /// Hash the input and normalized output while writing their common BIN once.
     pub(crate) fn write_normalized(&mut self, path: &Path, normalized: &[u8]) -> GeometryResult<(String, String)> {
+        create_glb(path, |file| self.write_normalized_to(file, normalized))
+    }
+
+    fn write_normalized_to(&mut self, file: File, normalized: &[u8]) -> GeometryResult<(String, String)> {
         let prefix = self.model.binary;
         let binary = &mut self.binary;
         let lengths = glb_lengths(normalized, binary.size)?;
-        let mut out = HashWriter::new(BufWriter::new(File::create_new(path)?));
+        let mut out = HashWriter::new(BufWriter::new(file));
         let mut input_hash = self.input_header_hash.clone();
         write_glb_header(&mut out, normalized, binary.size, lengths)?;
         out.write_all(prefix)?;

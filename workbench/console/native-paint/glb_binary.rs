@@ -2,7 +2,7 @@
 
 use serde::{de::IgnoredAny, Deserialize};
 use std::ffi::{c_char, CStr};
-use std::fs::OpenOptions;
+use std::fs::File;
 use std::io::{self, BufWriter, Error, ErrorKind, Write};
 use std::mem::MaybeUninit;
 use std::path::Path;
@@ -56,11 +56,26 @@ pub unsafe extern "C" fn arachne_glb_ranges_v1(
     }
 }
 
+/// Only clean up outputs created by this call. The writer owns the handle
+/// and closes it before removal, including on Windows.
+pub(crate) fn create_glb<T, E: From<io::Error>>(
+    path: &Path, write: impl FnOnce(File) -> Result<T, E>,
+) -> Result<T, E> {
+    let file = File::create_new(path)?;
+    let result = write(file);
+    if result.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    result
+}
+
 pub(crate) fn write_glb(path: &Path, json: &[u8], binary: &[u8]) -> io::Result<()> {
     let lengths = glb_lengths(json, binary.len())?;
-    let mut output = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(path)?);
-    write_glb_chunks(&mut output, json, binary, lengths)?;
-    output.flush()
+    create_glb(path, |file| {
+        let mut output = BufWriter::new(file);
+        write_glb_chunks(&mut output, json, binary, lengths)?;
+        output.flush()
+    })
 }
 
 /// # Safety

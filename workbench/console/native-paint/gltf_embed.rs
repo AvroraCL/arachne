@@ -1,5 +1,6 @@
 //! Turn explicitly uploaded glTF files into a self-contained GLB.
 
+use crate::glb_binary::create_glb;
 use crate::glb_writer::{glb_lengths, write_glb_header};
 use crate::gltf_input::{index, parse, resolve, Source, MAX_MODEL_BYTES};
 use crate::model_import::Attachment;
@@ -10,7 +11,7 @@ use base64::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -105,7 +106,8 @@ impl Binary {
                 Data::File(id) => {
                     let file = File::open(&config.attachments[id].path)?;
                     let expected = part.length as u64;
-                    if io::copy(&mut file.take(expected), output)? != expected {
+                    // One extra byte also catches growth since Part::open.
+                    if io::copy(&mut file.take(expected + 1), output)? != expected {
                         return Err(SIZE_CHANGED.into());
                     }
                 }
@@ -217,14 +219,45 @@ pub(crate) fn embed(config: Config) -> Result<()> {
     if lengths.1 as usize > MAX_MODEL_BYTES {
         return Err(TOO_LARGE.into());
     }
-    let mut output = BufWriter::new(
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&config.out)?,
-    );
-    write_glb_header(&mut output, &metadata, binary.length, lengths)?;
-    binary.write(&config, &mut output)?;
-    output.flush()?;
-    Ok(())
+    create_glb(&config.out, |file| {
+        let mut output = BufWriter::new(file);
+        write_glb_header(&mut output, &metadata, binary.length, lengths)?;
+        binary.write(&config, &mut output)?;
+        output.flush()?;
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changed_sidecars_leave_no_partial_glb_and_preserve_existing_files() {
+        let dir = std::env::temp_dir().join(format!("arachne-gltf-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("mesh.bin");
+        let config = Config {
+            input: dir.join("scene.gltf"),
+            out: dir.join("scene.glb"),
+            attachments: vec![Attachment { name: "mesh.bin".into(), path: path.clone() }],
+        };
+        for bytes in [b"ab".as_slice(), b"abcd"] {
+            fs::write(&path, b"abc").unwrap();
+            let mut binary = Binary::default();
+            binary.append(Part::open(Source::File(0), &config).unwrap()).unwrap();
+            fs::write(&path, bytes).unwrap();
+            let result = create_glb(&config.out, |mut file| {
+                file.write_all(b"glTF")?;
+                binary.write(&config, &mut file)
+            });
+            assert_eq!(result.unwrap_err().to_string(), SIZE_CHANGED);
+            assert!(!config.out.exists());
+        }
+        fs::write(&config.out, b"original").unwrap();
+        let result = create_glb(&config.out, |_| -> io::Result<()> { panic!("must not overwrite") });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&config.out).unwrap(), b"original");
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
