@@ -59,3 +59,21 @@ test('nested objects have their own mesh owners and transform only once with a s
   assert.deepEqual(model.hierarchyTargets([sibling, child, parent], false), [sibling, parent]);
   assert.deepEqual(model.hierarchyTargets([child, parent], true), [parent, intermediate, child, primitive]);
 });
+
+test('local reveal resets only the isolated subtree, leaving other hidden roots alone',()=>{
+  const root=new Group(),inside=new Group(),child=new Group(),outside=new Group();
+  [inside,child,outside].forEach((node,i)=>node.userData.modelingId=i);
+  root.add(inside,outside);inside.add(child);
+  const state=openModelVisibility(root);
+  state.update('hide',[outside]);
+  state.update('isolate',[inside]);
+  state.update('hide',[inside,child]);
+  state.update('reset');
+  assert.equal(state.local,true);
+  assert.equal(state.status(child),'visible');
+  assert.equal(state.status(outside),'outside');
+  state.update('leave');
+  assert.equal(state.status(outside),'hidden');
+  state.update('reset');
+  assert.equal(state.status(outside),'visible');
+});

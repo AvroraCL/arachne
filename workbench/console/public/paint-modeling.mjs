@@ -983,6 +983,16 @@ export function createPaintModeling(report, project = {}) {
     return true;
   }
 
+  function revealHidden(){
+    if(!active||mode!=='object'||gesture||saving||pendingOperation||gizmo.dragging)return false;
+    const hidden=[...objects.values()].filter(node=>visibilityState.status(node)==='hidden');
+    if(!hidden.length)return true;
+    visibilityState.update('reset');
+    assignObjectSelection('assign',[...selectedObjects,...hidden]);
+    error='';updateSelection();
+    return true;
+  }
+
   function showAll() {
     if (!active || gesture || saving) return false;
     leaveLocalView();
@@ -2200,7 +2210,7 @@ export function createPaintModeling(report, project = {}) {
       Object.assign(sculpt.settings,options);
     },
     clearSculptMask:()=>sculpt?.clear(),
-    replayTransform,open,close,pick,pickLoop,hoverEdge,boxSelect,selectAll,selectLinked,selectNeighborhood,selectSameMaterial,invertSelection,selectObject,frameSelection,frameObjects,setObjectVisibility,toggleVisibility,hideSelection,showAll,toggleLocalView,setSceneRestrictions,applyNumeric,inspectObject,inspectItem,beginItemField,transformObject,canSmooth,smooth,travel,cancelTransform,transformKey,isDragging:()=>!!sculpt?.active()||!!gesture||saving||!!pendingOperation,
+    replayTransform,open,close,pick,pickLoop,hoverEdge,boxSelect,selectAll,selectLinked,selectNeighborhood,selectSameMaterial,invertSelection,selectObject,frameSelection,frameObjects,setObjectVisibility,toggleVisibility,hideSelection,revealHidden,showAll,toggleLocalView,setSceneRestrictions,applyNumeric,inspectObject,inspectItem,beginItemField,transformObject,canSmooth,smooth,travel,cancelTransform,transformKey,isDragging:()=>!!sculpt?.active()||!!gesture||saving||!!pendingOperation,
     setDisplayHelpers({overlays,transform,wire}){
       showOverlays=overlays;showGizmo=transform;showWire=wire;
       if(!active)return;

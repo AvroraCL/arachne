@@ -57,7 +57,13 @@ pub unsafe extern "C" fn update_model_visibility(
             }
         }
         4 => {
-            for node in nodes.iter_mut().filter(|node| **node & OBJECT != 0) {
+            // A viewport reveal must not clear hidden flags outside its
+            // isolated roots. Global resets leave local view first.
+            let required = if local { OBJECT | IN_LOCAL } else { OBJECT };
+            for node in nodes
+                .iter_mut()
+                .filter(|node| **node & required == required)
+            {
                 *node = (*node & !OWN) | ((*node & ORIGINAL) >> 1);
             }
         }

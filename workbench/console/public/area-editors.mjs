@@ -558,6 +558,10 @@ export function registerAreaEditors(registry,bridge){
           shortcut:{extrude:'E',inset:'I',bevel:'Ctrl B',vertexBevel:'Ctrl Shift B',loop:'Ctrl R',weld:'M'}[type],run:()=>openMesh(op)};
       });
     }
+    function revealAction(){
+      return {label:'显示隐藏的物体',icon:'eye',shortcut:'Alt H',
+        enabled:!!modelState&&[...modelState.visibility.values()].includes('hidden'),run:()=>modeler.revealHidden()};
+    }
     function deletionAction(ids){
       const objects=!!ids||mode==='object',count=ids?.length??(objects?modelState?.selectedIds.length:modelState?.elementCount);
       const label=objects?'物体':elementModes.find(([key])=>key===selectedElement)[1];
@@ -677,7 +681,7 @@ export function registerAreaEditors(registry,bridge){
         }}]:[]),
         {label:'隐藏所选物体',icon:'hidden',shortcut:'H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideSelection()},
         {label:'隐藏未选物体',icon:'hidden',shortcut:'Shift H',enabled:!!modelState?.selectedIds.length,run:()=>modeler.hideUnselected()},
-        {label:'显示全部物体',icon:'eye',shortcut:'Alt H',enabled:!!modelState?.hasHidden,run:()=>modeler.showAll()},null,
+        revealAction(),null,
         {label:'形变与简化',icon:'smooth',children:meshActions(['geometryNodes','autoBevel','decimate','curveDeform','shrinkwrap'])},
         ...meshActions(['bisect','knifeProject','solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel','autoQuad'])
       ]),null,{label:'拓扑检查',icon:'search',enabled:modelState?.selectedIds?.length===1&&!bridge.busy(),run:checkTopology},
@@ -1783,7 +1787,7 @@ export function registerAreaEditors(registry,bridge){
             {label:'隐藏所选物体',icon:'hidden',shortcut:'H',run:()=>modeler.hideSelection()},null,{label:'形变与简化',icon:'smooth',children:meshActions(['geometryNodes','autoBevel','decimate','curveDeform','shrinkwrap'])},
         ...meshActions(['bisect','knifeProject','solidify','mirror','array','difference','union','intersection','subdivide','weightedNormals','voxel']),null,deletionAction(),null);
         }
-        items.push({label:'显示全部物体',icon:'eye',shortcut:'Alt H',run:()=>modeler.showAll()});
+        items.push(revealAction());
       }else if(mode==='edit'){
         if(!modelState.elementCount)modeler.pick(event,true);
         const [element,label]=elementModes.find(([value])=>value===selectedElement);
@@ -2106,7 +2110,7 @@ export function registerAreaEditors(registry,bridge){
       }
       else if(inModeling()&&!mod&&!event.altKey&&!event.shiftKey&&key==='b'){if(!event.repeat&&marquee.toggle())event.preventDefault();}
       else if(mode==='object'&&!mod&&event.code==='KeyH'){
-        if(event.altKey?modeler.showAll():event.shiftKey?modeler.hideUnselected():modeler.hideSelection())event.preventDefault();
+        if(event.altKey?modeler.revealHidden():event.shiftKey?modeler.hideUnselected():modeler.hideSelection())event.preventDefault();
       }
       else if(!mod&&!event.altKey&&!event.shiftKey&&event.code.startsWith('Digit')&&['1','2','3'].includes(key)&&mode==='edit'){chooseElement(elementModes[Number(key)-1][0]);event.preventDefault();}
       else{
