@@ -1,6 +1,7 @@
 import {packSelection,unpackSelection} from './model-selection-history.mjs';
 import {actionHints} from './action-hints.mjs';
 import {preferenceDefaults} from './paint-preferences.mjs';
+import {uvChannelState} from './uv-channel-state.mjs';
 import {watchUVPins,pinnedCharts} from './uv-pins.mjs';
 import {validUVVertex,textureLayout,tileSize,tileMap} from './texture-layout.mjs';
 import {atlasTiles} from './uv-atlas-tiles.mjs';
@@ -256,12 +257,10 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     if(regions.some(([l,t,r,b])=>r-l<1/4096||b-t<1/4096)){ctx.error(Error('请先选中有面积的 UV 区域'));return;}
     bridge.openMarking({slot:material(),regions});
   }
-  let uvSet=0,sets=[0],channelScope;
-  const channels=new Map();
-  if(state.uvChannel&&Number.isInteger(state.uvChannel.set)&&state.uvChannel.set>=0&&state.uvChannel.set<8)
-    channels.set(state.uvChannel.scope,state.uvChannel.set);
+  let uvSet=0,sets=[0],channelScope,channelStamp;
+  const channels=uvChannelState(state.uvChannel);
   function chooseChannel(set){
-    uvSet=set;channels.set(channelScope,set);
+    uvSet=set;channels.choose(channelScope,set);
     sync();ctx.onChange();
   }
   // Paint transfer is only defined on TEXCOORD_0. Keep the user's choice
@@ -803,7 +802,10 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   function sync(){
     const doc=project.document,name=material();
     const scope=JSON.stringify([doc?.id,name]);
-    if(scope!==channelScope){channelScope=scope;uvSet=channels.get(scope)??0;}
+    const stamp=doc?.source.files?.[doc.source.reviewSource];
+    if(scope!==channelScope||channelStamp!==stamp){
+      channelScope=scope;channelStamp=stamp;uvSet=channels.read(doc?.id,scope,stamp);
+    }
     const previous=sourceKey;
     let key=layoutKey(doc,name,uvSet);
     if(key!==previous&&historyChannels.size){
@@ -836,7 +838,7 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     bridge.editMesh(project.origin(),{preview:true,uvMaterial:name,uvSet,uvEncoding:'uvLayout32'}).then(({layout,sets:available,set,pinTopology})=>{
       if(ticket!==generation||signal.aborted)return;
       sets=available??[0];uvSet=set??0;
-      channels.set(channelScope,uvSet);
+      channels.loaded(channelScope,uvSet,stamp);
       sourceKey=layoutKey(doc,name,uvSet);
       mesh=uvTopology(layout);mesh.pins=pins;mesh.pinTopology=pinTopology;message='';
       const saved=!options.link&&unpackSelection(historySelections.get(JSON.stringify([previous,sourceKey,mode])));
@@ -1173,5 +1175,5 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);disposeUVOverlay(overlay);frameSidebar.dispose();menus.forEach(menu=>menu.dispose());});
   refresh();
   return {sync,schedule,refresh,keydown,pageStatus,pinned:()=>!!options.pinImage,pan:()=>tool==='pan',busy:()=>!!drag||!!transform||pending,
-    state:()=>({uvOptions:{...options},uvMode:mode,uvChannel:{scope:channelScope,set:uvSet},uvCursor:cursor.slice(),uvAtlas:{...atlasSettings}})};
+    state:()=>({uvOptions:{...options},uvMode:mode,uvChannel:channels.state(channelScope,uvSet,channelStamp),uvCursor:cursor.slice(),uvAtlas:{...atlasSettings}})};
 }
