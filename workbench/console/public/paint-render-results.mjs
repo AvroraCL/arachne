@@ -20,7 +20,7 @@ export function pendingRenderFor(jobs,revision,settings){
   return target===null?undefined:jobs[target];
 }
 
-export function createPaintRenderResults({read,run,post,settings,camera,openSettings,openExport}){
+export function createPaintRenderResults({read,run,post,settings,captureRenderSettings,openSettings,openExport}){
   const $=id=>document.getElementById(id),dialog=$('paint-render-dialog'),error=$('paint-render-error');
   const list=$('paint-render-list'),info=$('paint-render-info'),viewer=createRenderViewer(dialog);
   const download=$('paint-render-download'),report=$('paint-render-report'),log=$('paint-render-log');
@@ -68,6 +68,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     const framing=framingLabel[values.framing];
     const region=renderRegionPixels(doc?.paint.renderRegion,values.width,values.height);
     $('paint-render-summary').textContent=`${values.width} × ${values.height}　${values.samples} 次采样　${framing}`+
+      (values.multilayer&&format.value.startsWith('exr')?'　多层 EXR':'')+
       (region?`　${region.crop?'裁切':'区域渲染'} ${region.output.join(' × ')}`:'');
     pngSpace.closest('label').hidden=!format.value.startsWith('png');
     start.disabled=format.disabled=pngSpace.disabled=space.disabled=!doc||blocked;space.closest('label').hidden=format.value.startsWith('png');
@@ -130,7 +131,7 @@ export function createPaintRenderResults({read,run,post,settings,camera,openSett
     const {doc,jobs}=read();
     const output=format.value.startsWith('png')?{fileFormat:'PNG',bitDepth:format.value==='png16'?16:8}:
       {fileFormat:'OPEN_EXR',bitDepth:format.value==='exr32'?32:16};
-    const requested={...camera(),...output};
+    const requested={...captureRenderSettings(),...output};
     if(output.fileFormat!=='OPEN_EXR')delete requested.multilayer;
     if(format.value.startsWith('png')&&pngSpace.value!=='srgb')requested.pngSpace=pngSpace.value;
     else delete requested.pngSpace;

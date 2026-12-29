@@ -47,10 +47,7 @@ export function setupPaintDelivery({
   });
   const paintRenderResults=createPaintRenderResults({
     read,run,post,settings:()=>deliveryEditorValues(effectiveDeliveryPreferences()),
-    camera:()=>{
-      const {width,height,samples,camera,maxBounces,transparent,device,oidn}=captureRenderSettings();
-      return {width,height,samples,camera,maxBounces,transparent,device,...oidn&&{oidn}};
-    },
+    captureRenderSettings,
     openSettings:()=>$('open-render-settings').click(),openExport:()=>$('open-delivery').click()
   });
   const viewLayers=setupViewLayerDialog({project,canOpen,run,command,api,settings:captureRenderSettings});
@@ -189,7 +186,9 @@ export function setupPaintDelivery({
       control.disabled=active?.type==='paint-export';syncSelectMenu(control);
     }
     const renderValues=deliveryEditorValues(effectiveDeliveryPreferences());
-    const renderDetail=renderValues.fileFormat==='OPEN_EXR'?renderFormatLabel(renderValues.fileFormat)+' '+(renderValues.bitDepth??16)+' 位 + PNG 预览':'PNG 8 位';
+    const renderDetail=renderValues.fileFormat==='OPEN_EXR'?
+      (renderValues.multilayer?'多层 ':'')+renderFormatLabel(renderValues.fileFormat)+' '+(renderValues.bitDepth??16)+' 位 + PNG 预览':
+      'PNG '+(renderValues.bitDepth??8)+' 位';
     const region=renderRegionPixels(doc.paint.renderRegion,renderValues.width,renderValues.height);
     $('delivery-render-hint').textContent=(renderValues.framing==='saved'?'使用工程渲染相机。':
       approvedRenderSettings?.camera?'已固定确认时的三维视角。':renderValues.framing==='viewport'?'使用当前三维视角。':'自动取景。')+
