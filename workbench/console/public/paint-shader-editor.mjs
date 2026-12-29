@@ -809,6 +809,10 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     const r=stage.getBoundingClientRect();
     zoomAt(pose.scale*canvasWheelFactor(e.deltaY,.0015),e.clientX-r.left,e.clientY-r.top);
   },{passive:false});
+  function positionNode({node,box},[x,y]){
+    node.x=x;node.y=y;
+    box.style.left=x+'px';box.style.top=y+'px';
+  }
   function cancelGesture(){
     if(!gesture)return;
     const previous=gesture,pointer=gesture.pointer;gesture=null;marquee.hidden=true;
@@ -818,7 +822,11 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     connectionHint();
     if(previous.kind==='pan'){pose=previous.pose;syncPose();}
     if(pointer!==undefined&&stage.hasPointerCapture(pointer))stage.releasePointerCapture(pointer);
-    if(previous.kind!=='pan')key='';
+    // Restore just the transient edit. Rebuilding the graph here would
+    // also end a pre-existing output preview and recreate all its controls.
+    if(previous.kind==='node')for(const start of previous.starts)positionNode(start,start.position);
+    if(previous.kind==='marquee')select(previous.selection,previous.selected);
+    else if(previous.kind!=='pan')lines();
     sync();
   }
   function connectionHint(g){
@@ -975,7 +983,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
         }));
         gesture={kind:'node',starts,point:cursor,curves:cutCurves(),insertion:null};
       }
-    }else gesture={kind:'marquee',start:cursor,initial:e.shiftKey?new Set(selection):new Set(),boxes:nodeBoxes(graph.nodes,240)};
+    }else gesture={kind:'marquee',start:cursor,selection,selected,initial:e.shiftKey?selection:new Set(),boxes:nodeBoxes(graph.nodes,240)};
     if(!gesture)return;
     gesture.pointer=e.pointerId;e.preventDefault();stage.focus();stage.setPointerCapture(e.pointerId);
   });
@@ -989,10 +997,7 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
     }
     else if(gesture.kind==='node'){
       const positions=dragNodePositions(gesture.starts,gesture.point,cursor,e.ctrlKey);
-      gesture.starts.forEach(({node,box},index)=>{
-        [node.x,node.y]=positions[index];
-        box.style.left=node.x+'px';box.style.top=node.y+'px';
-      });
+      gesture.starts.forEach((start,index)=>positionNode(start,positions[index]));
       gesture.insertion=e.altKey?null:nodeInsertion(gesture);lines();
     }else if(gesture.kind==='marquee'){
       const {rect:[left,top,width,height],indices}=marqueeNodeView(gesture.boxes,gesture.start,cursor);
@@ -1066,10 +1071,12 @@ export function createShaderEditor({host,read,save,shareGroup,draft:onDraft,busy
   stage.addEventListener('blur',()=>{if(armedWire)armWire(null);});
   window.addEventListener('blur',()=>{space=false;if(armedWire)armWire(null);cancelGesture();},{signal});
   window.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&gesture){
+      e.preventDefault();e.stopImmediatePropagation();cancelGesture();return;
+    }
     if(e.key==='Escape'&&solo){
       e.preventDefault();e.stopImmediatePropagation();exitSolo();stage.focus();return;
     }
-    if(e.key==='Escape'&&gesture?.kind==='pan'){e.preventDefault();e.stopPropagation();cancelGesture();}
   },{capture:true,signal});
   let resize=null;
   const resizeBounds=()=>[160,Math.max(160,Math.floor(window.innerHeight*.7))];

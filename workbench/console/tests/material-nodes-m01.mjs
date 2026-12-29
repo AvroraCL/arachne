@@ -150,10 +150,33 @@ try{
   const before=(await read()).revision;
   await title('voronoi').click({modifiers:['Control','Shift']});
   await stage.locator('.shader-preview-exit').waitFor();
-  await delay(450);await page.keyboard.press('Escape');
+  await delay(450);
+  // Esc belongs to the active transform before the background preview.
+  // Releasing the mouse after cancellation must not write the moved graph.
+  const node=title('voronoi'),start=await node.boundingBox();
+  const xy=async()=>{const {x,y}=await node.boundingBox();return [x,y];};
+  for(const cancel of ['Escape','right']){
+    await page.mouse.move(start.x+start.width/2,start.y+start.height/2);
+    await page.mouse.down();
+    await page.mouse.move(start.x+start.width/2+48,start.y+start.height/2-16,{steps:4});
+    assert.notDeepEqual(await xy(),[start.x,start.y]);
+    if(cancel==='Escape')await page.keyboard.press('Escape');
+    else {await page.mouse.down({button:'right'});await page.mouse.up({button:'right'});}
+    await page.mouse.up();
+    assert.deepEqual(await xy(),[start.x,start.y],cancel+' must cancel the node drag');
+    assert.ok(await stage.locator('.shader-preview-exit').isVisible());
+  }
+  await page.keyboard.press('Escape');
   await stage.locator('.shader-preview-exit').waitFor({state:'hidden'});
   assert.equal((await read()).revision,before);
   await title('voronoi').click();await title('mapRange').click({modifiers:['Shift']});
+  const canvas=await stage.boundingBox();
+  await page.mouse.move(canvas.x+10,canvas.y+10);
+  await page.mouse.down();
+  await page.mouse.move(canvas.x+20,canvas.y+22,{steps:3});
+  assert.equal(await stage.locator('.shader-node.selected').count(),0);
+  await page.keyboard.press('Escape');await page.mouse.up();
+  assert.equal(await stage.locator('.shader-node.selected').count(),2,'restore the pre-marquee selection');
   await stage.focus();await page.keyboard.press('Control+g');await stage.locator('.shader-group').waitFor();
   await page.screenshot({path:path.join(out,'M01-nodes.png')});
   const saved=(await read()).paint.materialGraph;
