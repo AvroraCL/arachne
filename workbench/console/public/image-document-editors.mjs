@@ -1410,12 +1410,17 @@ export function createDocumentEditor(ctx,bridge){
       const image=asset?{x:layer.x,y:layer.y,scale:layer.scale,rotation:layer.rotation,
         stretch:layer.stretch,size:[asset.width,asset.height]}:null;
       const doc=currentDocument(project);
+      // Selection transforms write one layer. Whole-layer transforms have a
+      // separate batch plan and can still act on a multi-layer selection.
+      const transformReason=project.imageContext?.layerIds?.length>1?'变换选区内容前，请只选择一个图层':
+        layer?.locked?'请先解锁图层':layer&&!layer.visible?'请先显示图层':
+        layerLockOwner(doc?.layers,layer,'positionLocked')?'图层位置已锁定':
+        layer?.alphaLocked?'请先解锁透明像素':undefined;
       return {...origin,id:layer?.id,projectId:origin.id,active:!!doc,interactive:!writing()&&!drawingGesture()&&!nav,image,
         canvasRect:documentClip(doc),canvasSize:doc&&[doc.width,doc.height],editTarget:pixels?'pixels':'mask',
         canSampleLayer:!!layer&&layer.kind!=='adjustment',
-        canTransform:editable&&pixels&&(!!image||layer.kind==='pixel'&&!layer.alphaLocked&&!!(layer.raster||layer.strokes?.length)),
-        transformReason:layer?.locked?'请先解锁图层':layer&&!layer.visible?'请先显示图层':
-          layer?.alphaLocked?'请先解锁透明像素':undefined,
+        canTransform:editable&&pixels&&!transformReason&&(!!image||layer.kind==='pixel'&&!!(layer.raster||layer.strokes?.length)),
+        transformReason,
         canClear:editable&&pixels&&layer.kind==='pixel'&&!layer.alphaLocked,
         canFillMaterial:editable&&pixels&&layer.kind==='pixel',canFillMask:editable,hasMask:hasImageLayerMask(layer),maskEnabled:layer?.maskEnabled};
     },
@@ -2351,8 +2356,12 @@ export function createDocumentEditor(ctx,bridge){
   }
   function startImageTransform(){
     if(!currentDocument(project))return false;
-    if(selection.hasSelection())selection.start();
-    else{
+    if(selection.hasSelection()){
+      // Ctrl+T can start with a marquee left by another tool. Give the
+      // transform a real selection tool to restore on Apply or Cancel.
+      if(mode!=='select'&&!selection.isDragging())selection.choose(selectionShape,{focus:false});
+      selection.start();
+    }else{
       if(mode!=='move'){returnTool=mode;selection.stop();setMode('move');}
       if(!moveTool.startTransform()&&!layoutTransform)restoreTool();
     }
@@ -2625,6 +2634,8 @@ export function createDocumentEditor(ctx,bridge){
     if(c?.target==='mask'&&!hasImageLayerMask(layer)){
       selectImage(project,{target:'pixels'});return;
     }
+    // Select All in the layer stack can keep the same active layer ID.
+    if(freeTransform&&c?.layerIds?.length>1)selection.cancel();
     const imageKey=JSON.stringify([doc.id,c?.documentId,c?.layerId,c?.target]);if(lastImage!==imageKey){
       const first=lastProject!==doc.id,targetChanged=!first&&lastTarget!==c?.target;
       let next=mode;if(c?.target==='mask'&&!['gradient','move'].includes(mode)&&(mode==='paint'||targetChanged||first&&!state.tool))next='mask';else if(c?.target!=='mask'&&mode==='mask')next='paint';

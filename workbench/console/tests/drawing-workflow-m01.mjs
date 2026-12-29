@@ -108,6 +108,23 @@ export async function checkDrawingWorkflow({browser,origin,api,id,evidence,data}
       await change();await transforming.waitFor({state:'hidden'});
       await cv.press('Enter');
     }
+    async function blockedSelectionTransform(reason){
+      const count=writes.length,rev=(await api(route)).revision;
+      assert.ok(await ctl('变换选区内容').isDisabled());
+      await cv.press(mod+'+t');await cv.press('Enter');
+      assert.ok(!await transforming.isVisible());
+      assert.ok(await ed.locator('.area-selection-overlay').isVisible());
+      await page.getByText(reason).filter({visible:true}).first().waitFor();
+      assert.equal(writes.length,count);assert.equal((await api(route)).revision,rev);
+    }
+    await cv.press(mod+'+t');await transforming.waitFor();
+    await page.keyboard.press('Shift+ArrowRight');
+    await select('top').press(mod+'+a');
+    assert.equal(await page.locator('.document-layer-row[data-selected]').count(),2);
+    await transforming.waitFor({state:'hidden'});await cv.press('Enter');
+    await blockedSelectionTransform(/只选择一个图层/);await shot('drawing-selection-multiple');
+    await select('top').click();
+    assert.ok(await ctl('变换选区内容').isEnabled());
     await cv.press(mod+'+d');
     assert.equal((await api(route)).revision,before.revision);
     assert.deepEqual(writes,[]);
@@ -177,7 +194,9 @@ export async function checkDrawingWorkflow({browser,origin,api,id,evidence,data}
     await eye('bottom').waitFor();
     assert.equal(await page.locator('.document-layer-row .document-layer-thumb').first().evaluate(el=>el.offsetWidth),46);
     assert.ok((await layers())[0].positionLocked);
-    console.log('PASS position lock, color tag, large thumbnails and reload');
+    await select('bottom').click();await cv.press(mod+'+a');
+    await blockedSelectionTransform(/图层位置已锁定/);await cv.press(mod+'+d');
+    console.log('PASS position lock, multi-selection transform guards, color tag, large thumbnails and reload');
     await ctl('矩形选区').click({button:'right'});
     await menu('椭圆选区').click();
     await ed.getByRole('button',{name:'椭圆选区',exact:true,pressed:true}).waitFor();
