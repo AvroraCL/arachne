@@ -110,6 +110,45 @@ export async function checkDrawingGestures({browser,origin,api,id,evidence,data,
     await shot('drawing-sampling');
     console.log('PASS merged blue and isolated black, 5x5 region only');
     const before=await api(route);
+    await cv.press(mod+'+a');await cv.press('i');
+    const outline=ed.locator('.area-selection-overlay');
+    async function slowSample(interrupt,expectColor){
+      await front.fill('#112233');await cv.focus();
+      const pattern='**/image-live';
+      let release;
+      const held=new Promise(resolve=>{release=resolve;});
+      const matches=req=>req.postDataJSON()?.isolatedImageLayer==='bottom';
+      const block=async route=>{
+        if(matches(route.request()))await held;
+        await route.continue().catch(error=>{if(!/already handled/i.test(error.message))throw error;});
+      };
+      const requested=page.waitForRequest(req=>req.url().endsWith('/image-live')&&matches(req));
+      await page.route(pattern,block);
+      try{
+        await cv.click();await requested;
+        assert.deepEqual(await hints(),['Esc取消取样']);
+        await interrupt();
+      }finally{release();await page.unroute(pattern,block);}
+      const reply=await (await requested).response();
+      if(expectColor){
+        assert.equal(reply?.status(),200);
+        await until(async()=>await front.inputValue()==='#000000','临时取样已完成');
+      }else{
+        assert.equal(reply,null);
+        assert.equal(await front.inputValue(),'#112233');
+      }
+      assert.ok(await outline.isVisible());
+      assert.ok(!(await hints()).includes('Esc取消取样'));
+    }
+    await slowSample(async()=>{await shot('drawing-sampling-pending');await key('Escape');});
+    await slowSample(()=>page.evaluate(()=>window.dispatchEvent(new Event('blur'))));
+    await slowSample(()=>key('b'));
+    await cv.focus();await page.keyboard.down('i');await page.waitForTimeout(350);
+    await slowSample(()=>page.keyboard.up('i'),true);
+    assert.match(await params(),/画笔/);
+    await cv.press(mod+'+d');
+    assert.equal((await api(route)).revision,before.revision);
+    console.log('PASS M-01 delayed eyedropper cancellation keeps selection and foreground, held I still samples');
     const mask=page.getByRole('dialog',{name:'快速蒙版'});
     await cv.focus();await key('q');await mask.waitFor();
     const plane=mask.locator('.drawing-overlay-surface');

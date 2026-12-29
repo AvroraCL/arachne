@@ -1104,7 +1104,7 @@ export function createDocumentEditor(ctx,bridge){
       target:{id:origin.id,revision:origin.revision,documentId:origin.imageDocumentId}})?frame:null;
   }
   const sampler=drawingSampler({canvas,stage,parameters,signal,choice,settings:state.sampling,changed:ctx.onChange,
-    notice:showSampleNotice,commit:color=>{bridge.setForeground(color);syncColors();},
+    notice:showSampleNotice,onPendingChange:syncToolHints,commit:color=>{bridge.setForeground(color);syncColors();},
     context:()=>({...imageOrigin(),frame:sampleFrame(imageOrigin()),doc:currentDocument(project),
       layerId:currentLayer(project)?.id,before:bridge.foreground(),nativeDetail})});
   const sampleImage=sampler.sample;
@@ -1596,6 +1596,7 @@ export function createDocumentEditor(ctx,bridge){
       return [['Esc','取消平移'],['滚轮','缩放']];
     }
     if(space||mode==='orbit'&&!transforming)return [['拖动','平移'],['滚轮','缩放'],['Home','适应画布']];
+    if(sampler.pending())return [['Esc','取消取样']];
     if(layoutWaiting)return [['Esc','取消等待']];
     if(layoutTransform)return [['Enter','应用'],['Esc','取消'],['Shift',layoutLinked?'自由缩放':'等比缩放'],['Alt','中心缩放'],['右键','变换菜单']];
     if(transforming)return [['Enter','确认'],['Esc','取消'],['Shift','等比']];
@@ -1638,10 +1639,12 @@ export function createDocumentEditor(ctx,bridge){
     if(!hand)parameters.scrollLeft=0;
     syncParameterEdges();
   }
+  let restoringShortcut=false;
   function setMode(next){
     if(canvasText?.isEditing()&&next!==mode)return;
     stopAdjustmentPick();
     const previous=mode;
+    if(previous!==next&&!restoringShortcut)sampler.cancel();
     mode=next;showSampleNotice();
     options.toggleAttribute('data-move-tool',next==='move');
     if(next==='bucket'||next==='gradient')fillGroup=next;
@@ -2371,9 +2374,14 @@ export function createDocumentEditor(ctx,bridge){
     restore:previous=>{
       if(disposed)return;
       elements['brush-erase'].checked=previous.erase;
-      selection.stop(true);
-      if(previous.mode==='select')selection.choose(previous.shape,{focus:false});
-      else setMode(previous.mode);
+      // Releasing a held eyedropper key restores the previous tool but still
+      // accepts a sample the user requested. An explicit tool change cancels it.
+      restoringShortcut=true;
+      try{
+        selection.stop(true);
+        if(previous.mode==='select')selection.choose(previous.shape,{focus:false});
+        else setMode(previous.mode);
+      }finally{restoringShortcut=false;}
     }
   });
   const staleCanvasDelete=drawingDeleteGuard(host,signal);
@@ -2381,7 +2389,7 @@ export function createDocumentEditor(ctx,bridge){
     if(event.defaultPrevented||compositionKey(event)||editingField(event)||event.target.closest('.custom-select'))return false;
     if(staleCanvasDelete(event))return true;
     const key=drawingToolKey(event,bridge.preferences?.()?.bindings),mod=event.ctrlKey||event.metaKey;
-    if(key==='escape'&&(finishNavigation(true)||stopAdjustmentPick()||dock.dismiss())){
+    if(key==='escape'&&(finishNavigation(true)||stopAdjustmentPick()||sampler.cancel()||dock.dismiss())){
       event.preventDefault();event.stopPropagation();return true;
     }
     const fromThumbnail=key===' '&&!mod&&!event.altKey&&event.target.closest('.document-layer-select,.document-layer-mask')&&stage.matches(':hover');
@@ -2529,7 +2537,7 @@ export function createDocumentEditor(ctx,bridge){
     strokePan=null;holdHand(false);
   },{signal});
   window.addEventListener('blur',()=>{
-    strokePan=null;holdHand(false);finishNavigation(true);edgeTool.cancel();penTool.cancelDrag();
+    strokePan=null;holdHand(false);finishNavigation(true);sampler.cancel();edgeTool.cancel();penTool.cancelDrag();
     bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();
     painter.cancel({preserveMode:true});selection.cancel();
     // A held shortcut can only restore its tool after the gesture ends.
@@ -2716,7 +2724,7 @@ export function createDocumentEditor(ctx,bridge){
       if(shown===visible)return;
       shown=visible;live.setVisible(visible);
       uvGuide.sync();
-      if(!visible){stopAdjustmentPick();edgeTool.cancel();penTool.cancelDrag();canvasText.cancel();bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();}
+      if(!visible){stopAdjustmentPick();sampler.cancel();edgeTool.cancel();penTool.cancelDrag();canvasText.cancel();bucketTool.cancel();gradientTool.cancel();shapeTool.cancel();moveTool.cancel();warpTool.cancel();}
       if(visible)sync();
     },
     dispose(){disposed=true;host.removeAttribute('data-mask-shortcut');clearClipboardNotice();stopAdjustmentPick();exportRequest?.abort();exportMenu.dispose();unsub();stopClipboard();bucketTool.cancel();gradientTool.cancel();cloneTool.dispose();shapeTool.cancel();moveTool.dispose();warpTool.cancel();imageView.dispose();life.abort();painter.dispose();brushBinding.dispose();selection.dispose();brushTiles.dispose();live.dispose();uvGuide.dispose();rulers.dispose();resize.disconnect();stripResize.disconnect();},setPaintMode(next){setMode(next);}};

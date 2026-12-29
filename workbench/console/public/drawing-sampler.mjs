@@ -16,7 +16,7 @@ export function drawingSampleRegion(doc,{u,v},radius){
   return {native,region:[x,y,w,h],cx,cy};
 }
 
-export function drawingSampler({canvas,stage,parameters,signal,choice,settings,changed,context,notice,commit}){
+export function drawingSampler({canvas,stage,parameters,signal,choice,settings,changed,context,notice,commit,onPendingChange}){
   const bar=document.createElement('div'),ring=document.createElement('div');
   ring.className='drawing-color-ring';ring.hidden=true;ring.setAttribute('aria-hidden','true');
   stage.append(ring);
@@ -28,7 +28,10 @@ export function drawingSampler({canvas,stage,parameters,signal,choice,settings,c
   const state=()=>({scope:source.value,layer:source.value==='layer',radius:Number(size.value)});
   let request,timer;
   function cancel(){
-    request?.abort();request=null;clearTimeout(timer);ring.hidden=true;
+    clearTimeout(timer);ring.hidden=true;
+    if(!request)return false;
+    request.abort();request=null;notice();onPendingChange?.();
+    return true;
   }
   function update(){cancel();notice();changed();}
   signal.addEventListener('abort',cancel,{once:true});
@@ -47,7 +50,7 @@ export function drawingSampler({canvas,stage,parameters,signal,choice,settings,c
     const {native,region,cx,cy}=drawingSampleRegion(doc,hit,radius);
     const [x,y,w,h]=region;
     const layers=scope==='layer'?{isolatedImageLayer:layerId}:{sampleScope:scope,sampleLayer:layerId};
-    notice('正在取样…');
+    notice('正在取样…');onPendingChange?.();
     try{
       const response=await fetch('/api/projects/'+origin.id+'/paint/image-live',{method:'POST',signal:controller.signal,
         headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:origin.revision,documentId:origin.imageDocumentId,
@@ -62,7 +65,7 @@ export function drawingSampler({canvas,stage,parameters,signal,choice,settings,c
       if(pixels.length!==w*h*4)throw Error('无法读取图像像素');
       show(hit,before,sampleImagePixel(pixels,[w,h],[x,y,x+w,y+h],cx+.5,cy+.5,radius));
     }catch(error){if(request===controller)notice(error.message);}
-    finally{if(request===controller)request=null;}
+    finally{if(request===controller){request=null;onPendingChange?.();}}
   }
   function sample(hit,origin){
     cancel();
@@ -81,5 +84,5 @@ export function drawingSampler({canvas,stage,parameters,signal,choice,settings,c
     }
     void readRegion(hit,origin,info,radius,scope);return true;
   }
-  return {sample,state,cancel,activate(active){bar.hidden=!active;}};
+  return {sample,state,cancel,pending:()=>!!request,activate(active){bar.hidden=!active;}};
 }
