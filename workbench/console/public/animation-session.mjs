@@ -2,7 +2,7 @@ import {useTraceHistory} from './trace-temporal.mjs';
 import {studio} from './studio-runtime.mjs';
 import {sequenceResolution,animationPaintRequest,readAnimationPaint} from './sequence-paint.mjs';
 import {createExposure} from './uv-selection-geometry.mjs';
-import {poseKeys,applyPose,framePlan} from './animation-edit.mjs';
+import {poseKeys,applyPose,framePlan,editFrame} from './animation-edit.mjs';
 import {animationCommand,editTrack,previewTrack,blankClip,channelKey,editSelectedKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
 import {animationFrames,sampleAnimation,motionWindow,liveMotion} from './paint-delivery-options.mjs';
 import {soundtrack,audioTracks} from './animation-audio.mjs';
@@ -218,7 +218,7 @@ export function createSession(project,getView,error,previewPending){
   const preview=()=>display().catch(e=>{stop();error(e);});
   function seek(n,reason='frame',preserveDraft=false){
     const pending=preserveDraft?{draft,rest,parent,mode}:null;
-    frame=Math.round(Math.min(clip.end,Math.max(clip.start,n)));
+    frame=editFrame(n);
     sample();
     if(pending&&!track()?.locked)({draft,rest,parent,mode}=pending);
     preview();tell(reason);

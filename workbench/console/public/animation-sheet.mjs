@@ -1,6 +1,6 @@
 import {bindGesture,recordedGesture} from './ui-gesture.mjs';
 import {mountWaveform} from './animation-wave.mjs';
-import {snapFrame} from './animation-edit.mjs';
+import {snapFrame,editFrame} from './animation-edit.mjs';
 import {hasChannel,keyId,markKey,visibleKeyIds,visibleClipboard,editSelectedKeys,withCurveHandle} from './animation-keys.mjs';
 import {animationCurves} from './paint-delivery-options.mjs';
 import {same,labels} from './animation-session.mjs';
@@ -176,7 +176,8 @@ export function mountSheet(ctx,s,groups){
     const moving=drag?.shift||delta!==0||drag?.value!=null;
     const time=drag?.conflict||(moving?(drag.duplicate?'复制':'移动')+'  '+count+' 项    '+(delta>0?'+':'')+
       (drag.typed||delta)+' 帧'+(drag.value==null?'':'    数值 '+Number(drag.value.toFixed(5))):
-      s.saving?'正在保存动画':s.missing||((s.frame-start)/fps).toFixed(2)+' s  /  '+((end-start+1)/fps).toFixed(2)+' s');
+      s.saving?'正在保存动画':s.missing||(s.frame<start||s.frame>end?'帧 '+s.frame+'    播放范围 '+start+' – '+end:
+        ((s.frame-start)/fps).toFixed(2)+' s  /  '+((end-start+1)/fps).toFixed(2)+' s'));
     if(clock.textContent!==time)clock.textContent=time;
     clock.classList.toggle('missing',!!(drag?.conflict||s.missing));
     const hint=moving||s.playing?'':valueMode?'拖动关键帧调整帧号和数值':graph?'选中区间起点，设为贝塞尔后拖动手柄':'';
@@ -600,7 +601,7 @@ export function mountSheet(ctx,s,groups){
       ids.add(keyId(track,n,axis));
     }
     const from=path[0][1],at=path.at(-1)[1];
-    if(!selected.some(k=>k[2]===from)||at<s.clip.start||at>s.clip.end)throw Error('关键帧范围不符');
+    if(!selected.some(k=>k[2]===from)||path.some(([,frame])=>frame!==editFrame(frame)))throw Error('关键帧范围不符');
     const before=s.document.revision;
     s.stop();s.setSelection(ids);
     try{
@@ -715,7 +716,7 @@ export function mountSheet(ctx,s,groups){
     if(drag.ease){drag.ease[drag.j]=clamp((e.offsetY-drag.low)/(drag.high-drag.low),0,1);draw();}
     else if(drag.n!=null){
       const n=drag.n+Math.round((e.offsetX-drag.startX)/span);
-      drag.next=snapFrame(clamp(n,s.clip.start,s.clip.end),s.clip,e.altKey?'off':s.snap,s.frame,9/span);
+      drag.next=snapFrame(editFrame(n),s.clip,e.altKey?'off':s.snap,s.frame,9/span);
       if(drag.keyPath&&drag.next!==drag.keyPath.at(-1)[1]&&drag.keyPath.length<=8192)
         drag.keyPath.push([Math.round(performance.now()-drag.started),drag.next]);
       if(drag.scalar&&selection().size===1){

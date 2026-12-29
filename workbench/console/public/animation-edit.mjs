@@ -106,13 +106,17 @@ export function simplifyChannel(track,index,tolerance){
   });
 }
 
+// Playback and export have a range. The project can also store keys and
+// markers outside that range, including frame zero.
+export const editFrame=n=>Math.max(0,Math.min(100000,Math.round(n)));
+
 export function snapFrame(n,clip,mode,playhead,radius){
   if(mode==='off')return n;
-  if(mode==='seconds')return Math.max(clip.start,Math.min(clip.end,clip.start+Math.round((n-clip.start)/clip.fps)*clip.fps));
+  if(mode==='seconds')return editFrame(clip.start+Math.round((n-clip.start)/clip.fps)*clip.fps);
   let best=n;
   for(const m of mode==='markers'?clip.markers||[]:[{frame:playhead}]){
     const d=Math.abs(n-m.frame);
-    if(d<=radius&&m.frame>=clip.start&&m.frame<=clip.end){best=m.frame;radius=d;}
+    if(d<=radius&&editFrame(m.frame)===m.frame){best=m.frame;radius=d;}
   }
   return best;
 }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {animationFrames,sampleAnimation,applyProjectRender} from '../public/paint-delivery-options.mjs';
-import {poseKeys,snapFrame,framePlan,simplifyChannel} from '../public/animation-edit.mjs';
+import {poseKeys,snapFrame,framePlan,simplifyChannel,editFrame} from '../public/animation-edit.mjs';
 import {weightStroke} from '../public/animation-skin.mjs';
 import {bindData} from '../public/animation-rig-data.mjs';
 import {writeMotion} from '../public/animation-exchange.mjs';
@@ -62,6 +62,15 @@ test('snap and simplify preserve unrelated components, holds and handles',()=>{
   assert.equal(simplifyChannel(t,0,0)[2],t.keys[2]);
   assert.equal(snapFrame(4,{...clip,markers:[{frame:5}]},'markers',1,2),5);
   assert.equal(snapFrame(4,clip,'seconds',1,0),1);
+});
+test('editing can reach keys outside the export range without extending a render',()=>{
+  const c={start:10,end:20,fps:24,markers:[{frame:0},{frame:32}]};
+  assert.deepEqual([-1,0,9.6,32,100001].map(editFrame),[0,0,10,32,100000]);
+  assert.equal(snapFrame(1,c,'markers',0,1),0);
+  assert.equal(snapFrame(31,c,'markers',0,1),32);
+  assert.equal(snapFrame(34,c,'seconds',19,2),34);
+  assert.equal(snapFrame(38,c,'cursor',39,2),39);
+  assert.throws(()=>framePlan(c,{end:32}));
 });
 test('action library survives project validation and overlapping lanes fade in priority order',()=>{
   const track=x=>({kind:'opacity',target:'a',keys:[key(1,x)]});

@@ -98,4 +98,19 @@ await withUVBrowser(async({base,project,page,until})=>{
   await until(async()=>writes.length===3&&(await frames()).includes(46),'移动副本');
   assert.deepEqual(await frames(),[1,8,12,19,39,46]);
   console.log('PASS M-01 duplicate preview, cancel and signed time shift');
+  await until(async()=>!(await clock.textContent()).includes('正在保存'),'移动后写回');
+  await press('Shift+ArrowLeft',1);await press('ArrowLeft',0);
+  await press('ArrowLeft',0);await press('Shift+ArrowRight',120);await press('ArrowRight',121);
+  await press('a');await press('g');
+  for(const k of ['1','3','0','Enter'])await press(k);
+  await until(async()=>writes.length===4&&!(await clock.textContent()).includes('正在保存')&&
+    (await frames())[0]===131,'移到播放区间外');
+  await press('Shift+ArrowLeft',1);await press('ArrowDown',131);
+  assert.match(await clock.textContent(),/播放范围 1 – 120/);
+  await press('Space');await until(async()=>await frame()<120,'在设定范围内播放');
+  await press('Escape',131);await press('i');
+  await until(async()=>writes.length===5&&!(await clock.textContent()).includes('正在保存'),'更新区间外的关键帧');
+  assert.deepEqual(await frames(),[131,138,142,149,169,176]);
+  assert.equal((await read()).paint.animation.end,120);
+  console.log('PASS M-01 edit outside the playback range without moving its boundaries');
 });
