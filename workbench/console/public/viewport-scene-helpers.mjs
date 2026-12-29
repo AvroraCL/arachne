@@ -192,6 +192,25 @@ function buildCameraHelper(camData,radius,{id,activeCamera,selected,hovered,aspe
   return group;
 }
 
+// Frame the helper around its transform pivot, excluding the long guide
+// lines to the ground and subject. This also works with overlays hidden.
+export function sceneElementFrameBounds({activeElement,lighting,renderCamera,bookmarks},bounds){
+  if(!activeElement)return null;
+  const empty=bounds?.isEmpty?.()!==false;
+  const radius=empty?1:Math.max(bounds.getSize(new THREE.Vector3()).length()*.5,1e-5);
+  let position,half=radius*.28;
+  if(activeElement.kind==='camera'){
+    const camera=activeElement.id==='main'?renderCamera:bookmarks?.find(b=>b.id===activeElement.id)?.camera;
+    position=camera?.eye;
+  }else if(activeElement.kind==='light'&&lighting?.preset==='custom'){
+    const center=empty?new THREE.Vector3():bounds.getCenter(new THREE.Vector3());
+    const light=renderSceneLightPlan(lighting,center.toArray(),radius).find(l=>l.id===activeElement.id);
+    position=light?.position;
+    if(light&&resolvedLightKind(light)==='area')half=Math.max(half,Math.hypot(light.width,light.height)*.5);
+  }
+  return position?new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(...position),new THREE.Vector3().setScalar(2*half)):null;
+}
+
 function sameCameraEye(a,b){
   if(!a?.eye||!b?.eye)return false;
   return a.eye.every((v,i)=>Math.abs(v-b.eye[i])<1e-4)&&a.target.every((v,i)=>Math.abs(v-b.target[i])<1e-4);

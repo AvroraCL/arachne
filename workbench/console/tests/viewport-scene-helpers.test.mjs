@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as T from 'three';
-import {createViewportSceneHelpers} from '../public/viewport-scene-helpers.mjs';
+import {createViewportSceneHelpers,sceneElementFrameBounds} from '../public/viewport-scene-helpers.mjs';
 import {projectLightRig} from '../public/path-trace-lighting.mjs';
 import {renderLightingDefaults} from '../public/render-lighting.mjs';
 
@@ -15,6 +15,9 @@ test('light icons stay in pixels while area edges follow the rendered emitter an
         position:[.16,-.21,.1],width:.18,height:.06}]};
     helpers.update({lighting,bounds});
     const [light]=projectLightRig(lighting,center,radius);
+    const box=sceneElementFrameBounds({activeElement:{kind:'light',id:'lamp'},lighting},bounds);
+    assert.ok(box.getCenter(new T.Vector3()).distanceTo(light.position)<1e-9);
+    assert.ok(box.getSize(new T.Vector3()).x>=Math.hypot(light.width,light.height)-1e-9);
     const [group]=helpers.root.children;
     assert.ok(group.position.distanceTo(light.position)<1e-9);
     const icon=group.children.find(node=>node.userData.isBillboard);
@@ -37,4 +40,12 @@ test('light icons stay in pixels while area edges follow the rendered emitter an
     }
   }
   helpers.dispose();
+});
+
+test('framing targets the selected camera even when another camera is active',()=>{
+  const renderCamera={eye:[5,1,7]},bookmarks=[{id:'b',camera:{eye:[1,3,4]}}];
+  const frame=id=>sceneElementFrameBounds({activeElement:{kind:'camera',id},renderCamera,bookmarks});
+  assert.deepEqual(frame('b').getCenter(new T.Vector3()).toArray(),bookmarks[0].camera.eye);
+  assert.deepEqual(frame('main').getCenter(new T.Vector3()).toArray(),renderCamera.eye);
+  assert.equal(frame('missing'),null);
 });

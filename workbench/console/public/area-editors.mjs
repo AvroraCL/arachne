@@ -1987,7 +1987,7 @@ export function registerAreaEditors(registry,bridge){
       if(!command||view.dataset.state!=='ready'||modeler.isDragging()||painter.isEditing())return false;
       return navigateView(viewport,command,{
         move:moveView,commit:saveLockedCamera,free:markCameraFree,leaveFrame:leaveCameraFrame,
-        focus(){if(!inModeling()||!modeler.frameSelection())viewport.focusSelected();},
+        focus(){if(project.sceneElement||!inModeling()||!modeler.frameSelection())viewport.focusSelected();},
         local:()=>inModeling()&&modeler.toggleLocalView()
       });
     }
@@ -1998,7 +1998,7 @@ export function registerAreaEditors(registry,bridge){
         direction:cameraFrame?'camera':view.dataset.cameraView==='side'?'right':view.dataset.cameraView,
         orthographic:view.dataset.projection==='orthographic',
         cameraReason:frameButton.disabled?frameButton.title:'',
-        focusReason:inModeling()?(modelState?.hasTransformTarget?'':mode==='edit'?'请先选择网格元素':'请先选择物体'):
+        focusReason:project.sceneElement?'':inModeling()?(modelState?.hasTransformTarget?'':mode==='edit'?'请先选择网格元素':'请先选择物体'):
           viewport.pickedSurface()?'':'请先选择模型表面'
       }),
       run:id=>id==='camera'?toggleProjectFrame():navigate(id)

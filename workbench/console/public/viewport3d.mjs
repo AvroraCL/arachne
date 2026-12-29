@@ -44,7 +44,7 @@ import {layerIsVisible} from './paint-layer-tree.mjs';
 import {touchingPaintBounds,installPaintContactFilter} from './viewport-uv-contact.mjs';
 import {createViewportEnvironment} from './viewport-environment.mjs';
 import {createSolidMaterial,createSolidOutline} from './viewport-solid.mjs';
-import {createViewportSceneHelpers} from './viewport-scene-helpers.mjs';
+import {createViewportSceneHelpers,sceneElementFrameBounds} from './viewport-scene-helpers.mjs';
 import {createElementGizmo} from './viewport-element-gizmo.mjs';
 import {sceneOptions} from './scene-options.mjs';
 import {createObjectOutline} from './viewport-selection.mjs';
@@ -1792,6 +1792,10 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     fit(direction,bounds,Math.abs(direction.y)>.96?new THREE.Vector3(0,0,-1):new THREE.Vector3(0,1,0));
   }
   function focusSelected(){
+    if(sceneHelperArgs?.activeElement){
+      const box=sceneElementFrameBounds(sceneHelperArgs,modelBounds);
+      if(box)return fit(camera.position.clone().sub(controls.target),box,camera.up.clone());
+    }
     if(!model||!selected)return frameAll();
     const bounds=new THREE.Box3(),meshes=[];
     model.updateWorldMatrix(true,true);
