@@ -123,9 +123,9 @@ function materialPreviewText(frame,inspection,preview,revision){
 // Moving to another editor leaves DOM focus on the old canvas or object
 // row. Never delete or duplicate that stale target. Explicit keyboard focus
 // still works when the mouse is parked elsewhere.
-function modelShortcutGuard(host,signal){
+function modelShortcutGuard(host,{signal,restoringFocus}={}){
   let left=false;
-  host.addEventListener('focusin',()=>{left=false;},{signal});
+  host.addEventListener('focusin',()=>{if(!restoringFocus?.())left=false;},{signal});
   host.addEventListener('pointerleave',()=>{left=true;},{signal});
   return event=>{
     if(!left||event.altKey||event.target.closest('input,select,textarea,[contenteditable]'))return false;
@@ -2000,7 +2000,7 @@ export function registerAreaEditors(registry,bridge){
       }),
       run:id=>id==='camera'?toggleProjectFrame():navigate(id)
     });
-    const staleModelShortcut=modelShortcutGuard(host,signal);
+    const staleModelShortcut=modelShortcutGuard(host,{signal});
     function sidebarShortcut(event){
       if(!inModeling()||event.key.toLowerCase()!=='n'||event.defaultPrevented||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||
         event.target.closest('input,select,textarea,[contenteditable],.custom-select')||document.querySelector('dialog[open],.custom-select-menu')||
@@ -3605,7 +3605,8 @@ function createSceneEditor(ctx,animation){
     }
     changed();
   }
-  const staleOutlineShortcut=modelShortcutGuard(list);
+  let restoringOutlineFocus=false;
+  const staleOutlineShortcut=modelShortcutGuard(list,{restoringFocus:()=>restoringOutlineFocus});
   list.addEventListener('keydown',event=>{
     if(event.defaultPrevented||event.isComposing||staleOutlineShortcut(event))return;
     const scene=project.scene;if(!scene||scene.dragging||event.metaKey||event.ctrlKey)return;
@@ -4155,7 +4156,10 @@ function createSceneEditor(ctx,animation){
     ctx.title.textContent=totalObjects+' 个物体';
     if(focusSelector){
       const nextFocus=lastScene?.binding===project.scene?.binding&&list.querySelector(focusSelector);
-      (nextFocus&&!nextFocus.disabled?nextFocus:list).focus({preventScroll:true});
+      // Replacing a button does not mean the pointer returned to this editor.
+      restoringOutlineFocus=true;
+      try{(nextFocus&&!nextFocus.disabled?nextFocus:list).focus({preventScroll:true});}
+      finally{restoringOutlineFocus=false;}
     }
   }
   function sync(){
