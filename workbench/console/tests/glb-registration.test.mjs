@@ -439,6 +439,49 @@ test('OBJ RGB vertex colors survive material and UV splits without tinting uncol
   assert.deepEqual(rows(generated,attrs.COLOR_0,'VEC3'),[[Math.fround(1/255),0,0],[1,Math.fround(128/255),0],[0,0,0]]);
 });
 
+test('OBJ shares only identical texture inputs and retains independent material factors and alpha',{
+  skip:!fs.existsSync(tools)
+},async t=>{
+  const {default:sharp}=await import('sharp');
+  const {unpack}=await import('../mesh-glb.mjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'arachne-obj-shared-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const attachment=(name,bytes)=>{
+    const file=path.join(dir,name);
+    fs.writeFileSync(file,bytes);
+    return {name,path:file};
+  };
+  const channels='norm map.png\nmap_Ke map.png\nmap_Pr map.png';
+  const mtl=['newmtl Body','Kd .6 1 1','map_Kd map.png',channels,
+    'newmtl Roof','Kd 1 1 .2','d .5','map_Kd tex/MAP.png',channels,'Pr .4',
+    'newmtl Trim','map_Kd map.png','map_d mask.png',channels,'map_Pm mask.png',
+    'newmtl Glass','map_Kd map.png','map_d mask.png'].join('\n');
+  const gray=await sharp({create:{width:1,height:1,channels:3,background:'#808080'}}).png().toBuffer();
+  const red=await sharp({create:{width:1,height:1,channels:3,background:'#ff0000'}}).png().toBuffer();
+  const attachments=[attachment('a.mtl',mtl),attachment('map.png',red),attachment('mask.png',gray)];
+  const {doc,bin}=unpack(importObjFixture(t,['mtllib a.mtl','v 0 0 0','v 1 0 0','v 0 1 0',
+    'vt 0 0','vt 1 0','vt 0 1',...['Body','Roof','Trim','Glass'].flatMap(name=>['usemtl '+name,'f 1/1 2/2 3/3'])],{attachments}));
+  const [body,roof,trim,glass]=doc.materials.map(m=>m.pbrMetallicRoughness);
+  assert.equal(doc.materials.length,4);
+  assert.equal(doc.images.length,6,'two color and two packed maps, a normal and an emission map');
+  assert.equal(doc.textures.length,6);
+  for(const texture of [doc.materials[0].normalTexture,doc.materials[0].emissiveTexture]){
+    assert.ok(Number.isInteger(texture.index));
+  }
+  assert.deepEqual(body.baseColorTexture,roof.baseColorTexture);
+  assert.deepEqual(trim.baseColorTexture,glass.baseColorTexture);
+  assert.notDeepEqual(body.baseColorTexture,trim.baseColorTexture);
+  assert.deepEqual(body.metallicRoughnessTexture,roof.metallicRoughnessTexture);
+  assert.notDeepEqual(body.metallicRoughnessTexture,trim.metallicRoughnessTexture);
+  assert.deepEqual(doc.materials[0].normalTexture,doc.materials[1].normalTexture);
+  assert.deepEqual(doc.materials[0].emissiveTexture,doc.materials[1].emissiveTexture);
+  assert.deepEqual(doc.materials.map(m=>m.alphaMode),[undefined,'BLEND','BLEND','BLEND']);
+  assert.deepEqual(roof.baseColorFactor,[1,1,.2,.5]);
+  assert.deepEqual([body.roughnessFactor,roof.roughnessFactor,trim.metallicFactor],[1,.4,1]);
+  const view=doc.bufferViews[doc.images[doc.textures[glass.baseColorTexture.index].source].bufferView];
+  assert.deepEqual([...await sharp(bin.subarray(view.byteOffset,view.byteOffset+view.byteLength)).raw().toBuffer()],[255,0,0,128]);
+});
+
 test('OBJ preserves a finer opacity map when packing base color and transparency',{
   skip:!fs.existsSync(tools)
 },async t=>{

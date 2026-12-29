@@ -1,7 +1,7 @@
 //! Resolve uploaded MTL files and embed their paintable channels in the OBJ GLB.
 
 use crate::bicubic_resize::{bilinear_gray, resize, Kernel};
-use crate::document_png::{encode, luma_byte};
+use crate::document_png::{encode_scanlines, luma_byte};
 use crate::glb_image::Image;
 use crate::obj_import::{statements, values, GlbBuilder};
 use crate::obj_input::Result;
@@ -105,37 +105,65 @@ pub(crate) fn read_materials(
     Ok(materials)
 }
 
-fn load_map(reference: Option<&str>, files: &Attachments) -> Result<Option<Image>> {
-    let Some(reference) = reference.filter(|value| !value.is_empty()) else { return Ok(None); };
-    // Looking up a basename first would silently drop options before a directory.
-    if reference.starts_with('-') && reference.contains(char::is_whitespace) {
-        return Err("MTL 贴图选项暂不能转换，请改用普通图片引用或关闭「保留源贴图」".into());
-    }
-    let Some(path) = files.get(&name_key(reference)) else {
-        return Err(format!("缺少贴图「{reference}」，请连同 OBJ 一起选择，或关闭「保留源贴图」").into());
-    };
-    let file = fs::read(path)?;
-    Ok(Some(Image::decode(&file).map_err(|error| format!("MTL 贴图「{reference}」：{error}"))?))
+// Only remember GLB references during a single import. Color and channel
+// factors belong to each material, and decoded pixels can be released at once.
+type Pair<'a> = (Option<&'a str>, Option<&'a str>);
+
+#[derive(Default)]
+pub(crate) struct TextureCache<'a> {
+    base: HashMap<Pair<'a>, (Value, bool)>,
+    metal_rough: HashMap<Pair<'a>, Value>,
+    normal: HashMap<&'a str, Value>,
+    emission: HashMap<&'a str, Value>,
 }
 
-fn encode_texture<'a>(
+fn cached<K: Eq + std::hash::Hash, V: Clone>(
+    cache: &mut HashMap<K, V>, key: K, build: impl FnOnce() -> Result<V>,
+) -> Result<V> {
+    use std::collections::hash_map::Entry;
+    Ok(match cache.entry(key) {
+        Entry::Occupied(entry) => entry.get().clone(),
+        Entry::Vacant(entry) => entry.insert(build()?).clone(),
+    })
+}
+
+fn map_key<'a>(reference: Option<&str>, files: &'a Attachments) -> Result<Option<&'a str>> {
+    let Some(reference) = reference.filter(|value| !value.is_empty()) else { return Ok(None); };
+    // Looking up a basename first would silently drop options before a directory.
+    let found = files.get_key_value(&name_key(reference));
+    if reference.starts_with('-') && reference.contains(char::is_whitespace)
+        && (found.is_none() || reference.contains(['/', '\\'])) {
+        return Err("MTL 贴图选项暂不能转换，请改用普通图片引用或关闭「保留源贴图」".into());
+    }
+    let Some((key, _)) = found else {
+        return Err(format!("缺少贴图「{reference}」，请连同 OBJ 一起选择，或关闭「保留源贴图」").into());
+    };
+    Ok(Some(key))
+}
+
+fn encode_rows(
     output: &mut GlbBuilder, name: &str, suffix: &str, [width, height]: [usize; 2],
-    format: png::ColorType, row: impl Fn(usize) -> &'a [u8],
+    format: png::ColorType, mut row: impl FnMut(usize, &mut dyn std::io::Write) -> std::io::Result<()>,
 ) -> Result<Value> {
     let mut info = png::Info::with_size(width as u32, height as u32);
     info.color_type = format;
-    let bytes = encode(info, false, row)?;
+    let mut bytes = Vec::new();
+    encode_scanlines(info, &mut bytes, |stream| {
+        for y in 0..height { row(y, stream)?; }
+        Ok(())
+    })?;
     output.texture(format!("{name} · {suffix}"), &bytes)
 }
 
 fn write_rgb_texture(output: &mut GlbBuilder, name: &str, suffix: &str, img: &Image) -> Result<Value> {
-    let [width, height] = img.size;
-    let rgb: Vec<_> = (0..height).flat_map(|y| (0..width).map(move |x| {
-        let [r, g, b, _] = img.pixel(x, y);
-        [r, g, b]
-    })).collect();
-    encode_texture(output, name, suffix, img.size, png::ColorType::Rgb,
-        |row| rgb[row * width..(row + 1) * width].as_flattened())
+    let mut row = vec![[0; 3]; img.size[0]];
+    encode_rows(output, name, suffix, img.size, png::ColorType::Rgb, |y, stream| {
+        for (x, pixel) in row.iter_mut().enumerate() {
+            let [r, g, b, _] = img.pixel(x, y);
+            *pixel = [r, g, b];
+        }
+        stream.write_all(row.as_flattened())
+    })
 }
 
 // Packing maps into one texture must retain the finer grid on each axis.
@@ -151,8 +179,60 @@ fn gray_map(image: &Image, size: [usize; 2]) -> Vec<u8> {
     })
 }
 
-pub(crate) fn write_material(
-    output: &mut GlbBuilder, name: &str, material: Option<&Material>, files: &Attachments, with_maps: bool,
+fn write_base(
+    output: &mut GlbBuilder, name: &str, base: Option<Image>, alpha: Option<Image>,
+) -> Result<(Value, bool)> {
+    let [width, height] = packed_size(&base, &alpha).ok_or("缺少基础色或透明度贴图")?;
+    let mask = alpha.as_ref().map(|image| gray_map(image, [width, height]));
+    drop(alpha);
+    // Only the resampled case needs another complete RGBA buffer.
+    let mut scaled = Vec::new();
+    if let Some(image) = base.as_ref().filter(|image| image.size != [width, height]) {
+        let [w, h] = image.size;
+        scaled.resize(width * height, [0; 4]);
+        resize(|y, row| {
+            for (x, pixel) in row.iter_mut().enumerate() { *pixel = image.pixel(x, y); }
+        }, image.size, [width, height], [0., 0., w as f32, h as f32], Kernel::Bilinear,
+            |i, pixel| scaled[i] = pixel);
+    }
+    let mut row = vec![[255; 4]; width];
+    let mut blend = false;
+    let texture = encode_rows(output, name, "基础色", [width, height], png::ColorType::Rgba, |y, stream| {
+        for (x, pixel) in row.iter_mut().enumerate() {
+            let i = y * width + x;
+            *pixel = if scaled.is_empty() {
+                base.as_ref().map_or([255; 4], |image| image.pixel(x, y))
+            } else { scaled[i] };
+            if let Some(mask) = &mask {
+                pixel[3] = (u16::from(pixel[3]) * u16::from(mask[i]) / 255) as u8;
+            }
+            blend |= pixel[3] < 255;
+        }
+        stream.write_all(row.as_flattened())
+    })?;
+    Ok((texture, blend))
+}
+
+fn write_metal_rough(
+    output: &mut GlbBuilder, name: &str, metal: Option<Image>, rough: Option<Image>,
+) -> Result<Value> {
+    let size = packed_size(&metal, &rough).ok_or("缺少金属度或粗糙度贴图")?;
+    let rough = rough.map(|image| gray_map(&image, size));
+    let metal = metal.map(|image| gray_map(&image, size));
+    let mut row = vec![[255; 3]; size[0]];
+    encode_rows(output, name, "粗糙度和金属度", size, png::ColorType::Rgb, |y, stream| {
+        for (x, pixel) in row.iter_mut().enumerate() {
+            let i = y * size[0] + x;
+            if let Some(values) = &rough { pixel[1] = values[i]; }
+            if let Some(values) = &metal { pixel[2] = values[i]; }
+        }
+        stream.write_all(row.as_flattened())
+    })
+}
+
+pub(crate) fn write_material<'a>(
+    output: &mut GlbBuilder, name: &str, material: Option<&Material>, files: &'a Attachments,
+    cache: &mut TextureCache<'a>, with_maps: bool,
 ) -> Result<Value> {
     let get = |key: &str| material.and_then(|value| value.get(key)).map(String::as_str);
     let scalar = |key, default| -> Result<f64> {
@@ -171,49 +251,37 @@ pub(crate) fn write_material(
     if let Some(emission) = get("Ke") { result["emissiveFactor"] = json!(rgb(emission)?); }
     let mut blend = opacity < 1.;
     if with_maps {
-        let load = |channel| load_map(get(channel), files);
-        let base = load("map_Kd")?;
-        let alpha = load("map_d")?;
-        if let Some([width, height]) = packed_size(&base, &alpha) {
-            let mask = alpha.as_ref().map(|image| gray_map(image, [width, height]));
-            let mut rgba = vec![[255; 4]; width * height];
-            if let Some(image) = &base {
-                let [w, h] = image.size;
-                resize(|y, row| {
-                    for (x, pixel) in row.iter_mut().enumerate() { *pixel = image.pixel(x, y); }
-                }, image.size, [width, height], [0., 0., w as f32, h as f32], Kernel::Bilinear,
-                    |i, pixel| rgba[i] = pixel);
-            }
-            if let Some(mask) = mask {
-                for (pixel, value) in rgba.iter_mut().zip(mask) {
-                    pixel[3] = (u16::from(pixel[3]) * u16::from(value) / 255) as u8;
-                }
-            }
-            blend |= rgba.iter().any(|pixel| pixel[3] < 255);
-            pbr["baseColorTexture"] = encode_texture(output, name, "基础色", [width, height], png::ColorType::Rgba,
-                |row| rgba[row * width..(row + 1) * width].as_flattened())?;
+        let key = |channel| map_key(get(channel), files);
+        let load = |id: &str| -> Result<Image> {
+            let file = fs::read(&files[id])?;
+            Image::decode(&file).map_err(|error| format!("MTL 贴图「{id}」：{error}").into())
+        };
+        let (base, alpha) = (key("map_Kd")?, key("map_d")?);
+        if base.is_some() || alpha.is_some() {
+            let (texture, transparent) = cached(&mut cache.base, (base, alpha), || {
+                write_base(output, name, base.map(load).transpose()?, alpha.map(load).transpose()?)
+            })?;
+            blend |= transparent;
+            pbr["baseColorTexture"] = texture;
         }
-        drop((base, alpha));
-        if let Some(normal) = load("norm")? {
-            result["normalTexture"] = write_rgb_texture(output, name, "法线", &normal)?;
+        if let Some(normal) = key("norm")? {
+            result["normalTexture"] = cached(&mut cache.normal, normal, || {
+                write_rgb_texture(output, name, "法线", &load(normal)?)
+            })?;
         }
-        let metal = load("map_Pm")?;
-        let rough = load("map_Pr")?;
-        if let Some([width, height]) = packed_size(&metal, &rough) {
-            let rough_pixels = rough.as_ref().map(|image| gray_map(image, [width, height]));
-            let metal_pixels = metal.as_ref().map(|image| gray_map(image, [width, height]));
-            let pixels: Vec<_> = (0..width * height).map(|id| [255,
-                rough_pixels.as_ref().map_or(255, |v| v[id]), metal_pixels.as_ref().map_or(255, |v| v[id])
-            ]).collect();
-            pbr["metallicRoughnessTexture"] = encode_texture(output, name, "粗糙度和金属度", [width, height], png::ColorType::Rgb,
-                |row| pixels[row * width..(row + 1) * width].as_flattened())?;
+        let (metal, rough) = (key("map_Pm")?, key("map_Pr")?);
+        if metal.is_some() || rough.is_some() {
+            pbr["metallicRoughnessTexture"] = cached(&mut cache.metal_rough, (metal, rough), || {
+                write_metal_rough(output, name, metal.map(load).transpose()?, rough.map(load).transpose()?)
+            })?;
             if metal.is_some() && get("Pm").is_none() { pbr["metallicFactor"] = json!(1.); }
             if rough.is_some() && get("Pr").is_none() { pbr["roughnessFactor"] = json!(1.); }
         }
-        drop((metal, rough));
-        if let Some(emission) = load("map_Ke")? {
+        if let Some(emission) = key("map_Ke")? {
             if get("Ke").is_none() { result["emissiveFactor"] = json!([1.,1.,1.]); }
-            result["emissiveTexture"] = write_rgb_texture(output, name, "自发光", &emission)?;
+            result["emissiveTexture"] = cached(&mut cache.emission, emission, || {
+                write_rgb_texture(output, name, "自发光", &load(emission)?)
+            })?;
         }
     }
     if blend { result["alphaMode"] = json!("BLEND"); }

@@ -418,6 +418,7 @@ pub(crate) fn convert(config: Config) -> Result<Option<usize>> {
         .filter(|key| paintable.contains(key)).ok_or("所选 OBJ 材质没有可用的 UV")).transpose()?;
     let mut output = GlbBuilder::default();
     let mut slots = HashMap::new();
+    let mut textures = crate::obj_material::TextureCache::default();
     for object in model.objects.iter().filter(|object| !object.faces.is_empty()) {
         let mesh = mesh(&model, object, z_up, &mut generated);
         let position = output.vectors(&mesh.positions, Some(&mesh.welded))?;
@@ -435,7 +436,7 @@ pub(crate) fn convert(config: Config) -> Result<Option<usize>> {
                 let label = if !has_uv && paintable.contains(&key) { format!("{name} · 无 UV") }
                     else { name.to_owned() };
                 let slot = output.materials.len();
-                let mut data = write_material(&mut output, &label, properties.get(name), &files,
+                let mut data = write_material(&mut output, &label, properties.get(name), &files, &mut textures,
                     preserve_textures && has_uv && generated.is_none())?;
                 if generated.is_some() { data["extras"]["arachneGeneratedUV"] = json!(true); }
                 output.materials.push(data);
