@@ -1522,10 +1522,14 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
             material.defines.PAINT_INSPECT_COMPONENT=scalarInspectionComponent[inspectionChannel];
           else delete material.defines.PAINT_INSPECT_COMPONENT;
         }
-        if(sourcePbr){
-          const paintedScalar=slotMaps&&!keep?.has(inspectionChannel);
-          inspectSourceChannel(material,paintedScalar?{...sourcePbr,metalnessMap:slotMaps.scalar,roughnessMap:slotMaps.scalar,
-            roughness:1,metalness:1}:sourcePbr,paintedScalar?null:factors,inspectionChannel);
+        if(original.sourcePbr){
+          // Inspect the same secondary-slot buffers as the lit material.
+          // The active slot already has its own expanded inspection map.
+          const key=sourcePbr?inspectionChannel:'';
+          const painted=!isTarget&&slotMaps&&!keep?.has(key)&&(
+            key==='metallic'||key==='roughness'?slotMaps.scalar:
+            key==='ao'?paintAo:extra(key));
+          inspectSourceChannel(material,original.sourcePbr,factors,key,painted);
         }
         pager.bind(material,name,!maskPreview&&(!inspectionChannel||inspecting),inspectionChannel,displayOpacity,
           tileAlpha&&!alpha&&!original.alphaMap&&original.opaque);

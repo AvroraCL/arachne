@@ -139,7 +139,12 @@ const sourceSamples = {
 function compileSourceChannel(shader) {
   const channel=this.defines?.ARACHNE_SOURCE_CHANNEL;
   if (!channel) return;
-  const readNormal=channel==='normal' ? `
+  const painted=this.defines.ARACHNE_PAINTED_CHANNEL;
+  // The painted detail texture stores height in R and opacity in G.
+  // Painted tangent normals are already the display samples.
+  const sample=painted&&channel==='alpha'?'vec3(texel.g)':
+    painted&&channel==='normal'?'texel.rgb':sourceSamples[channel];
+  const readNormal=channel==='normal'&&!painted ? `
     vec3 normalSample = vec3(0.5, 0.5, 1.0);
     #ifdef USE_MAP
       vec3 tangentNormal = (texel.rgb * 2.0 - 1.0) * vec3(diffuse.rr, 1.0);
@@ -159,24 +164,30 @@ function compileSourceChannel(shader) {
       texel = texture2D(map, vMapUv);
     #endif
     ${readNormal}
-    vec3 value = ${sourceSamples[channel]};
+    vec3 value = ${sample};
     ${vertexFactor}
     diffuseColor.rgb = ${channel==='emission'||channel==='color'?'value':'sRGBTransferEOTF(vec4(value, 1.0)).rgb'};
   `).replace('#include <color_fragment>','');
 }
 
-export function inspectSourceChannel(display,base,patch,channel) {
+export function inspectSourceChannel(display,base,patch,channel,painted) {
   // The caller has restored the ordinary display factors, maps and alpha first.
   const inspect=Object.hasOwn(sourceSamples,channel);
   display.vertexColors=base.vertexColors && (!inspect || channel==='alpha' || channel==='color');
+  if(display.defines)delete display.defines.ARACHNE_PAINTED_CHANNEL;
   if (!inspect) {
     if (display.defines) delete display.defines.ARACHNE_SOURCE_CHANNEL;
     return;
   }
-  display.onBeforeCompile=compileSourceChannel;
   display.defines??={};
   display.defines.ARACHNE_SOURCE_CHANNEL=channel;
   display.alphaMap=null;
+  if(painted){
+    display.defines.ARACHNE_PAINTED_CHANNEL=1;
+    display.map=painted;
+    display.color.setScalar(1);
+    return;
+  }
   switch (channel) {
     case 'roughness':
       display.map=base.roughnessMap;display.color.setScalar(patch?.roughness??base.roughness??1);break;
@@ -223,6 +234,7 @@ export function installScalarInspection(material){
   const compile=material.onBeforeCompile;
   material.onBeforeCompile=function(shader,renderer){
     compile.call(this,shader,renderer);
+    compileSourceChannel.call(this,shader);
     const component=this.defines?.PAINT_INSPECT_COMPONENT;
     if(component)shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',
       'diffuseColor.rgb = diffuseColor.'+component+';\n#include <color_fragment>');
