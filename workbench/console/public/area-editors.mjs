@@ -3187,7 +3187,7 @@ function createSceneEditor(ctx,animation){
   const {host,project,state}=ctx,toolbar=el('div','editor-toolbar editor-scene-tools'),search=el('input'),searchField=el('div','editor-search-field editor-scene-search'),list=el('div','editor-scroll editor-list editor-scene-list'),status=el('output','editor-status-text editor-scene-status');
   const closed=new Set(Array.isArray(state.collapsed)?state.collapsed.slice(0,1000):[]);
   const colClosed=new Set(Array.isArray(state.collapsedCollections)?state.collapsedCollections.slice(0,500):[]);
-  let rootClosed=state.rootCollapsed===true,structureKey='',treeSelection=null,treeActive=null,restoredScroll=false;
+  let rootClosed=state.rootCollapsed===true,structureKey='',treeSelection=null,treeActive=null,treeExtra=null,restoredScroll=false;
   const empty=[],rowViews=new Map();let sourceItems=null,names=null,items=empty,itemKey='',itemVersion=0,lastScene=null,lastTree=null,lastActive=null,sceneRoot=null;
   let matches=0,totalObjects=0,collectionMatches=0,activeExtra=null;
   let renderFlags=null,renderSource=null,renderPending=false,renderDisposed=false,lastRenderKey='',renderRetryAt=0;
@@ -3241,7 +3241,11 @@ function createSceneEditor(ctx,animation){
     }
     const input=document.createElement('input');
     input.type='checkbox';input.checked=!!opts[key];
-    input.onchange=()=>{opts[key]=input.checked;syncFilterControls();changed();};
+    input.onchange=()=>{
+      opts[key]=input.checked;
+      if(key==='syncSelection')treeSelection=treeActive=treeExtra=null;
+      syncFilterControls();changed();
+    };
     row.append(input,el('span','',labelText));
     parent.append(row);
     return {row,input};
@@ -3385,7 +3389,7 @@ function createSceneEditor(ctx,animation){
   const rowIds=()=>[...rowViews.keys()];
   const extraRows=new Map(),collectionViews=[];
   const activeId=()=>treeSelection?treeActive:project.scene?.activeId;
-  const selectedExtra=()=>treeSelection?null:project.sceneElement;
+  const selectedExtra=()=>treeSelection?treeExtra:project.sceneElement;
   function textMatches(candidate,query){
     if(!query)return true;
     const raw=String(candidate||'').normalize('NFKC'),q=query.normalize('NFKC');
@@ -3481,19 +3485,23 @@ function createSceneEditor(ctx,animation){
       const visible=ids.filter(key=>scene.visibility.get(key)==='visible');
       if(scene.selectedIds.length||visible.length)scene.selectMany(visible,visible.includes(id)?id:visible.at(-1)??null);
     }
-    treeSelection=ids;treeActive=id;sync();
+    treeSelection=ids;treeActive=id;treeExtra=null;sync();
   }
   function selectRows(ids,id){
     const scene=project.scene;if(!scene||scene.dragging)return;
-    if(ids.some(item=>scene.visibility.get(item)!=='visible'))selectTreeRows(ids,id);
+    if(!opts.syncSelection||ids.some(item=>scene.visibility.get(item)!=='visible'))selectTreeRows(ids,id);
     else{treeSelection=null;treeActive=null;scene.selectMany(ids,id);}
     focusRow(id);
   }
   function selectExtra(next){
     if(project.scene?.dragging)return;
-    treeSelection=null;treeActive=null;
-    if(project.scene?.selectedIds?.length)project.scene.selectMany([],null);
-    project.selectSceneElement?.(next,'outline');
+    if(opts.syncSelection){
+      treeSelection=null;treeActive=null;
+      if(project.scene?.selectedIds?.length)project.scene.selectMany([],null);
+      project.selectSceneElement?.(next,'outline');
+    }else{
+      treeSelection=[];treeActive=null;treeExtra=next;
+    }
     sync();
     focusOutlineRow(activeExtraRow());
   }
@@ -3574,7 +3582,7 @@ function createSceneEditor(ctx,animation){
     }
     if(event.altKey&&event.code==='KeyA'||keyName.toLowerCase()==='a'){
       stop();
-      if(event.altKey)project.selectSceneElement?.(null,'outline');
+      if(event.altKey&&opts.syncSelection)project.selectSceneElement?.(null,'outline');
       const ids=event.altKey?[]:rowIds().filter(item=>scene.visibility.get(item)==='visible');
       selectRows(ids,ids.includes(id)?id:ids[0]??null);
       return;
@@ -4064,6 +4072,11 @@ function createSceneEditor(ctx,animation){
       sourceItems=source;names=aliases;const next=source.map(item=>({...item,sourceLabel:item.label,label:aliases?.[item.label]||item.label})),serialized=JSON.stringify(next);
       if(serialized!==itemKey){items=next;itemKey=serialized;itemVersion++;}
     }
+    // Freeze both the object selection and any camera or light when the
+    // outliner is independent. Never reuse object IDs after a model change.
+    if(!opts.syncSelection&&treeSelection===null&&scene){
+      treeSelection=[...scene.selectedIds];treeActive=scene.activeId;treeExtra=project.sceneElement;
+    }
     // Selection and visibility updates should keep row identity, scroll and keyboard focus.
     const selection=new Set(treeSelection||scene?.selectedIds||empty),active=activeId();
     const customSearch=!!query&&(opts.exactMatch||opts.caseSensitive);
@@ -4118,15 +4131,16 @@ function createSceneEditor(ctx,animation){
       }
       render.disabled=dragging||renderPending||rendered===null;
     }
-    status.textContent=scene?(filtering()?matches+' / '+totalObjects:totalObjects)+' 个物体'+(collectionMatches?'　'+collectionMatches+' 个集合':'')+'　'+(selection.size+Number(!!activeExtra)+Number(!!rigs.length&&!!animation.joint&&project.document.paint.animation.bones?.some(b=>b.armature&&b.id===animation.joint)))+' 已选':'等待三维视口';
+    status.textContent=scene?(opts.syncSelection?'':'仅大纲　')+(filtering()?matches+' / '+totalObjects:totalObjects)+' 个物体'+(collectionMatches?'　'+collectionMatches+' 个集合':'')+'　'+(selection.size+Number(!!activeExtra)+Number(!!rigs.length&&!!animation.joint&&project.document.paint.animation.bones?.some(b=>b.armature&&b.id===animation.joint)))+' 已选':'等待三维视口';
   }
   search.oninput=changed;
   search.onkeydown=event=>{if(event.key==='Escape'&&search.value){event.preventDefault();event.stopPropagation();clearSearch();}};
   const unsub=project.subscribe(event=>{
     const scene=project.scene;
-    const sceneChanged=event.kind==='scene'&&(scene?.owner!==lastScene?.owner||scene?.binding!==lastScene?.binding||scene?.selectionKey!==lastScene?.selectionKey);
+    const sceneChanged=event.kind==='scene'&&(scene?.owner!==lastScene?.owner||scene?.binding!==lastScene?.binding||
+      opts.syncSelection&&scene?.selectionKey!==lastScene?.selectionKey);
     if(sceneChanged||(event.kind==='sceneElement'&&project.sceneElement&&opts.syncSelection)){
-      treeSelection=null;treeActive=null;
+      treeSelection=treeActive=treeExtra=null;
     }else if(event.kind==='scene'&&scene&&!scene.dragging&&opts.syncSelection&&outlineSelectionReady(treeSelection,lastScene?.visibility,scene.visibility)){
       const ids=treeSelection,id=treeActive;
       treeSelection=null;treeActive=null;

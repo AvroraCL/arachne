@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import {withUVBrowser} from './m01-uv-browser.mjs';
+
+await withUVBrowser(async({base,project,page,until})=>{
+  const revision=async()=> (await (await fetch(base+'/api/projects/'+project)).json()).revision;
+  const initial=await revision();
+  page.setDefaultTimeout(15000);
+  await page.goto(base+'/paint.html?project='+project,{waitUntil:'domcontentloaded'});
+  await page.locator('[data-area-mode=modeling]:enabled').click({timeout:45000});
+  const view=page.locator('.editor-area[data-editor=viewport]:visible .editor-viewport[data-state=ready]').first();
+  const canvas=view.locator('canvas').first();
+  const tree=page.getByLabel('场景物体列表',{exact:true});
+  const rows=tree.locator('[data-scene-object-id]:visible');
+  const button=i=>rows.nth(i).locator('.editor-layer-name');
+  const rowId=async i=>Number(await rows.nth(i).getAttribute('data-scene-object-id'));
+  const active=()=>tree.locator('[data-scene-object-id][data-active-object]').getAttribute('data-scene-object-id');
+  const objects=async()=>JSON.parse(await view.getAttribute('data-object-selection'));
+  const elements=async()=>Number(await view.getAttribute('data-element-count'));
+  await canvas.waitFor({timeout:45000});await button(2).waitFor();
+  const first=await rowId(0),third=await rowId(2);
+  await button(0).click();
+  assert.deepEqual(await objects(),[first]);
+  await canvas.hover();await canvas.press('Tab');
+  const ready=page.locator('[data-editor=viewport]:visible').first().getByRole('button',{name:'建模选择',exact:true});
+  await until(()=>ready.isEnabled(),'进入编辑模式');
+  await canvas.press('3');await canvas.press('a');
+  const faces=await elements();
+  assert.ok(faces>0);
+  const syncSelection=async on=>{
+    const menu=page.getByLabel('大纲筛选与限制开关');
+    await menu.click();
+    await page.getByRole('checkbox',{name:'选区同步',exact:true}).setChecked(on);
+    await menu.click();
+  };
+  await syncSelection(false);
+  await button(1).click();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(Number(await active()),third);
+  const status=page.locator('.editor-scene-status:visible').first();
+  assert.match(await status.textContent(),/^仅大纲/);
+  if(process.env.ARACHNE_OUTLINER_PROOF){
+    const area=tree.locator('xpath=ancestor::*[contains(@class,"editor-area")][1]');
+    await area.screenshot({path:process.env.ARACHNE_OUTLINER_PROOF+'-wide.png'});
+    await page.setViewportSize({width:1120,height:780});
+    await area.screenshot({path:process.env.ARACHNE_OUTLINER_PROOF+'-narrow.png'});
+  }
+  assert.deepEqual(await objects(),[first]);
+  assert.equal(await elements(),faces);
+  await page.keyboard.press('a');
+  assert.equal(await tree.locator('[data-selected-object]').count(),await rows.count());
+  await page.keyboard.press('Alt+a');
+  assert.equal(await tree.locator('[data-selected-object]').count(),0);
+  assert.deepEqual(await objects(),[first]);
+  assert.equal(await elements(),faces);
+  await button(2).click();
+  await canvas.hover();await canvas.press('Alt+a');
+  assert.equal(await elements(),0);
+  assert.equal(Number(await active()),third);
+  await syncSelection(true);
+  assert.equal(Number(await active()),first);
+  assert.doesNotMatch(await status.textContent(),/仅大纲/);
+  assert.equal(await revision(),initial);
+  console.log('PASS M-01 independent outliner keyboard selection and edit-mode components',faces);
+});
