@@ -12,16 +12,17 @@ import {preparePaintGeometry} from './project-model.mjs';
 
 // The browser selects a registered page. Never take a path, asset ID or
 // output size from the request, and do not rebuild shared scene geometry.
-function scalarTileInput(doc,{textureSet,channel,tile,inspectionPixels,strokeBase}){
-  if(!Number.isInteger(tile)||inspectionPixels!==undefined||channelSpecs[channel].type!=='scalar'||
-    (textureSet!==undefined&&typeof textureSet!=='string'))throw Error('需要单通道瓦片');
+function tileInput(doc,{textureSet,channel,tile,inspectionPixels,strokeBase}){
+  const scalar=channelSpecs[channel].type==='scalar';
+  if(!Number.isInteger(tile)||inspectionPixels!==undefined||(!scalar&&strokeBase===true)||
+    (textureSet!==undefined&&typeof textureSet!=='string'))throw Error('需要已登记的瓦片');
   const layout=textureLayout(doc,textureSet??doc.source.material);
   const page=layout.tiles.find(t=>t.number===tile);
   const id=strokeBase===true?page?.layers?.find(l=>l.channel===channel)?.source:tileMap(page,channel)?.asset;
   const file='paint-'+id+'.png';
   if(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id)||doc.paint.assets[id]?.file!==file)
-    throw Error('瓦片缺少已登记的单通道贴图');
-  return {channel,scalarTile:{id,size:tileSize(layout,tile),file:path.join(projectDir(doc.id),'assets',file)}};
+    throw Error('瓦片缺少已登记的通道贴图');
+  return {channel,[scalar?'scalarTile':'rgbTile']:{id,size:tileSize(layout,tile),file:path.join(projectDir(doc.id),'assets',file)}};
 }
 
 // One atlas at a time across all windows. Never return a partial file on a
@@ -33,24 +34,24 @@ export async function exportChannel(doc,body,res,current){
   if(!paintChannels.includes(body.channel))
     throw Error('无效的贴图通道');
   const samples=body.inspectionPixels;
-  const scalar=body.tile===undefined?null:scalarTileInput(doc,body);
-  if(!scalar&&samples!==undefined){
+  const tile=body.tile===undefined?null:tileInput(doc,body);
+  if(!tile&&samples!==undefined){
     if(body.channel!=='color'||!Array.isArray(samples)||!samples.length||samples.length>16384||
       samples.some(n=>!Number.isSafeInteger(n)||n<0||n>=8192**2))throw Error('8K 采样位置无效');
-  }else if(!scalar){
+  }else if(!tile){
     const layout=doc.paint.textureLayout?.[body.textureSet??doc.source.material];
     if(layout?.size!==8192&&!layout?.tiles.some(t=>t.size===8192))throw Error('请先选择 8K 纹理集');
   }
-  if(!scalar&&(doc.source.format!=='glb'||doc.source.preservedSurface))throw Error('8K 烘焙需要已登记的 GLB 模型');
+  if(!tile&&(doc.source.format!=='glb'||doc.source.preservedSurface))throw Error('8K 烘焙需要已登记的 GLB 模型');
   const controller=new AbortController(),{signal}=controller;
   const cancel=()=>{if(!res.writableEnded)controller.abort();};
   res.on('close',cancel);
   running=controller;
   let dir,child;
   try{
-    await using base=scalar?null:await tileBasePreview(doc,body);
+    await using base=tile?null:await tileBasePreview(doc,body);
     let json;
-    if(scalar)json=JSON.stringify(scalar);
+    if(tile)json=JSON.stringify(tile);
     else{
       const scoped=base?.view??textureSetDocument(doc,body.textureSet);
       const input=livePaintInput(scoped,{revision:body.revision,format:'pbr8',resolution:4096});

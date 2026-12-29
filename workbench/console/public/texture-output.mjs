@@ -46,24 +46,20 @@ export function bitmapForTile(blob,channel,{crop=[],...options}={}){
 export async function tilePng(doc,name,number,channel,signal,strokeBase){
   const layout=textureLayout(doc,name),{tiles}=layout,size=tileSize(layout,number);
   const map=tileMap(tiles.find(t=>t.number===number),channel);
-  const scalar=map?.asset&&channelSpecs[channel].type==='scalar';
-  if(scalar||!map&&size===8192){
+  const asset=map?.asset&&doc.paint.assets[map.asset];
+  if(asset&&channelSpecs[channel].type!=='scalar'&&asset.width===size&&asset.height===size)
+    return readTile(doc.id,map.asset,signal);
+  if(map?.asset||!map&&size===8192){
     const r=await fetch('/api/projects/'+doc.id+'/paint/texture-export',{method:'POST',signal,
       headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:doc.revision,
-        textureSet:name===doc.source.material?undefined:name,channel,tile:scalar?number:undefined,strokeBase})});
+        textureSet:name===doc.source.material?undefined:name,channel,tile:map?.asset?number:undefined,strokeBase})});
     if(!r.ok)throw Error((await r.json()).error||'贴图导出失败');
     return r.blob();
   }
-  const asset=map?.asset&&doc.paint.assets[map.asset];
-  const blob=asset&&await readTile(doc.id,map.asset,signal);
-  if(blob&&asset.width===size&&asset.height===size)return blob;
   const canvas=document.createElement('canvas');canvas.width=canvas.height=size;
   const ctx=canvas.getContext('2d');
   try{
-    if(blob){
-      const bitmap=await createImageBitmap(blob,{resizeWidth:size,resizeHeight:size,resizeQuality:'high'});
-      try{ctx.drawImage(bitmap,0,0,size,size);}finally{bitmap.close();}
-    }else if(map?.color){
+    if(map?.color){
       ctx.fillStyle=textureInk(channel,map.color);ctx.fillRect(0,0,size,size);
     }else await stackImage(doc,name,ctx,size,channel,signal);
     return await toPng(canvas);

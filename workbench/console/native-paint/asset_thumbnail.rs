@@ -11,7 +11,7 @@ use std::path::Path;
 const SIDE: usize = 128;
 type Pixel = [u8; 4];
 
-fn rows(
+pub(crate) fn rows(
     png: &mut RasterReader, height: usize,
     mut row: impl FnMut(usize, &[u8]) -> Result<(), DecodingError>,
 ) -> Result<(), DecodingError> {

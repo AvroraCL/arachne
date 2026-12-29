@@ -18,6 +18,7 @@ use std::{
 };
 
 mod scalar;
+mod rgb;
 
 const SIDE: usize = 8192;
 
@@ -122,6 +123,18 @@ pub(crate) fn export_texture_value(mut config: Value, output: impl Write) -> Res
         ChannelPng::new(config["channel"].as_str().unwrap_or_default()).ok_or("贴图通道无效")?;
     if config.get("scalarTile").is_some() {
         return scalar::export(&config, &map, output);
+    }
+    if let Some(tile) = config.get("rgbTile") {
+        let size = tile["size"].as_u64().ok_or("无效瓦片尺寸")?;
+        if !matches!(size, 512 | 1024 | 2048 | 4096 | 8192)
+            || map.format == png::ColorType::Grayscale
+            || config.get("inspectionPixels").is_some()
+        {
+            return Err("需要 RGB 瓦片".into());
+        }
+        let path = Path::new(tile["file"].as_str().ok_or("缺少瓦片贴图")?);
+        LiveFiles::default().check(path, tile["id"].as_str().ok_or("缺少瓦片指纹")?)?;
+        return rgb::write(crate::document_png::open_raster(path)?, &map, size as usize, output);
     }
     let samples = config
         .get("inspectionPixels")
