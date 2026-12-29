@@ -68,7 +68,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     if(!signal.aborted&&state.editable)openProperties(state.origin,state.layer);
   });
   tools.append(edit,properties,apply,cancel,hint,meshHint);parameters.append(tools);
-  let session=null,drag=null,resizing=null,previewTimer=null,composing=false,selecting=null;
+  let session=null,drag=null,resizing=null,previewTimer=null,composing=false,selecting=null,waiting=null;
   function endSelection(){
     selecting?.probe.remove();
     selecting=null;
@@ -175,7 +175,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
       status.textContent='请先解锁「'+hit.lockOwner.name+'」再编辑文字';status.hidden=false;
       return true;
     }
-    if(event)stage.setPointerCapture(event.pointerId);
+    if(event?.type==='pointerdown')stage.setPointerCapture(event.pointerId);
     return editLayer(hit.layer,event);
   }
   stage.addEventListener('pointermove',event=>{
@@ -269,7 +269,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
   },{signal});
   stage.addEventListener('pointerdown',event=>{
     const state=context();
-    if(!state.active||drag||event.button!==0||(event.target!==canvas&&event.target!==stage))return;
+    if(!state.active||drag||waiting||event.button!==0||(event.target!==canvas&&event.target!==stage))return;
     if(session){
       event.preventDefault();event.stopImmediatePropagation();
       void commit();return;
@@ -278,12 +278,12 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     const start=canvasPoint(canvas,event);
     if(!inside(start))return;
     status.hidden=true;
-    if(!event.shiftKey&&editAt(start,event)){
+    if(!state.pendingHit&&!event.shiftKey&&editAt(start,event)){
       event.preventDefault();event.stopImmediatePropagation();return;
     }
     if(!state.canInsert)return;
     drag={draft:createCanvasTextDraft({point:start,fontSize:textDefaults.fontSize}),
-      boxed:false,client:[event.clientX,event.clientY],pointer:event.pointerId};
+      pending:state.pendingHit,origin:state.origin,forceNew:event.shiftKey,boxed:false,client:[event.clientX,event.clientY],pointer:event.pointerId};
     stage.setPointerCapture(event.pointerId);
     stage.focus({preventScroll:true});
     event.preventDefault();event.stopImmediatePropagation();
@@ -295,18 +295,32 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     layout();
   }
   stage.addEventListener('pointermove',updateDrag,{signal});
-  function endDrag(event){
+  async function endDrag(event){
     if(drag?.pointer!==event.pointerId)return;
     if(event.type==='pointerup')updateDrag(event);
     const {point,box}=drag.draft.command({action:'placement'});
+    const {pending,origin,forceNew}=drag;
     drag.draft.close();drag=null;
     if(stage.hasPointerCapture(event.pointerId))stage.releasePointerCapture(event.pointerId);
+    if(event.type!=='pointerup'){layout();return;}
+    if(pending){
+      waiting=origin;layout();onHintsChange();
+      let saved;
+      try{saved=await pending;}catch{} // The layer panel reports a failed write.
+      if(signal.aborted||waiting!==origin)return;
+      waiting=null;onHintsChange();
+      const state=context(),next=state.origin;
+      if(!saved||!state.active||!state.usable||state.pendingHit||saved.revision!==next.revision||
+         next.id!==origin.id||next.documentId!==origin.documentId||next.layerId!==origin.layerId||next.target!==origin.target)return;
+      if(!forceNew&&!box&&editAt(point,event))return;
+    }
     const state=context();
-    if(event.type==='pointerup'&&state.active&&state.usable&&state.canInsert)open(state,null,point,box);
+    if(state.active&&state.usable&&state.canInsert)open(state,null,point,box);
     else layout();
   }
   for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,endDrag,{signal});
   function cancelGesture(){
+    if(waiting){waiting=null;onHintsChange();return true;}
     if(resizing!==null){endResize(false);return true;}
     if(!drag)return false;
     const {draft,pointer}=drag;drag=null;draft.close();
@@ -316,11 +330,12 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
   function cancelEdit(){return cancelGesture()||close();}
   window.addEventListener('blur',()=>{endSelection();cancelGesture();},{signal});
   function hints(){
+    if(waiting)return [['Esc','取消等待图层']];
     if(resizing!==null)return [['Esc','取消段落框调整']];
     if(composing)return [['输入法','确认或取消候选']];
     if(session)return [[menuShortcut('Mod+Enter'),'应用文字'],['Enter','换行'],['Esc','取消文字']];
     return [['单击','编辑或新建'],['拖动','新建段落'],['Shift+单击','新建文字']];
   }
   const canZoom=()=>!!session&&!session.saving&&!composing&&!selecting&&resizing===null;
-  return {layout,editAt,editLayer,commit,hints,canZoom,cancel:cancelEdit,isEditing:()=>!!session||!!drag};
+  return {layout,editAt,editLayer,commit,hints,canZoom,cancel:cancelEdit,isEditing:()=>!!session||!!drag||!!waiting};
 }

@@ -121,6 +121,15 @@ function openEmbeddedSource(project,item){
     target:'pixels',sourceTrail:trail},{reveal:true});
 }
 async function command(project,op){return project.commands([{op:'image',documentId:project.imageContext?.documentId,...op}]);}
+// Image panels and canvases share the same immutable project snapshot. Text
+// picking needs to see a just-clicked eye or lock before resolving a hit.
+const layerHitChanges=new WeakMap();
+function changeLayerHit(project,origin,ops){
+  const snapshot=project.document,write=project.commands(ops,origin);
+  const pending={documentId:origin.documentId,write};
+  layerHitChanges.set(snapshot,pending);
+  return write.finally(()=>{if(layerHitChanges.get(snapshot)===pending)layerHitChanges.delete(snapshot);});
+}
 async function commandAt(project,origin,op){return project.commands([{op:'image',documentId:origin.documentId,...op}],origin);}
 export function imageSelectionOrigin(project){const c=project.imageContext;return {...project.origin(),documentId:c?.documentId,layerId:c?.layerId,target:c?.target,layerIds:c?.layerIds};}
 async function combineImageLayers(project,origin,action,ids){
@@ -2232,7 +2241,9 @@ export function createDocumentEditor(ctx,bridge){
       const layer=editableImageLayer(project),origin=imageSelectionOrigin(project);
       const usable=!!currentDocument(project)&&origin.target!=='mask'&&!space&&!nav&&!bridge.busy()&&
         !pendingImageEdit&&!importing&&!cutting&&!strokeQueue.size&&!selection.isDragging()&&!selection.isTransforming();
-      return {layer,layers:currentDocument(project)?.layers??[],origin,active:mode==='text',usable,editable:usable&&layer?.text&&!layer.locked,canInsert:canInsertImage(project),
+      const pending=layerHitChanges.get(project.document);
+      return {layer,layers:currentDocument(project)?.layers??[],origin,pendingHit:pending?.documentId===origin.documentId?pending?.write:null,
+        active:mode==='text',usable,editable:usable&&layer?.text&&!layer.locked,canInsert:canInsertImage(project),
         color:bridge.foreground(),assets:project.document?.paint.assets??{},fonts:project.document?.paint.textFonts??{},insertion:imageInsertion(project)};
     },
     activate(id){
@@ -2862,7 +2873,7 @@ export function createImagePanel(type,ctx){
       dropNote.removeAttribute('data-blocked');
       dropNote.textContent=visible===null?'':'松开'+(visible?'显示':'隐藏')+'图层，Esc 取消';
     },
-    submit:(ops,origin)=>project.commands(ops,origin)}):null;
+    submit:(ops,origin)=>changeLayerHit(project,origin,ops)}):null;
   if(display){
     const key='arachne-image-layer-thumbnail-size',sizes=[[18,'小'],[28,'中'],[46,'大']];
     function resize(n){rowsHost.style.setProperty('--image-thumb-size',n+'px');}
@@ -3487,7 +3498,7 @@ export function createImagePanel(type,ctx){
     const view={row,preview,textThumb,effectThumb,folderThumb,maskPreview,name,item,clipMark,nearViewport:!thumbnailObserver};
     function setLayer(patch){
       const origin=imageSelectionOrigin(project);
-      void run(()=>commandAt(project,origin,{action:'updateLayer',layerId:item.id,patch}));
+      void run(()=>changeLayerHit(project,origin,[{op:'image',documentId:origin.documentId,action:'updateLayer',layerId:item.id,patch}]));
     }
     const eye=button('',event=>run(()=>display.toggle(view.item,event.altKey)));
     const lock=button('',()=>setLayer({locked:!view.item.locked}));

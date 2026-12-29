@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import {documentClip} from '../public/image-document-size.mjs';
 import {withUVBrowser} from './m01-uv-browser.mjs';
 
-await withUVBrowser(async({base,project,page,data})=>{
+await withUVBrowser(async({base,project,page,data,until})=>{
   const url=base+'/api/projects/'+project,documentId='paragraph';
   const read=async()=>(await fetch(url)).json();
   const seed=await fetch(url+'/paint/commands',{method:'POST',headers:{Origin:base,'Content-Type':'application/json'},
@@ -71,4 +72,40 @@ await withUVBrowser(async({base,project,page,data})=>{
   await input.press('Escape');await input.waitFor({state:'hidden'});
   assert.equal((await read()).revision,original.revision);
   console.log('PASS M-01 cancel paragraph resize and incomplete placement without losing the Chinese draft');
+  const words='逐野号 M-01';
+  await canvas.click();await input.fill(words);
+  await input.dispatchEvent('compositionstart',{data:'号'});
+  for(const key of ['Escape','Enter'])await input.dispatchEvent('keydown',{key,isComposing:true,keyCode:229,ctrlKey:true});
+  assert.ok(await input.isVisible());assert.equal((await read()).revision,original.revision);
+  await input.dispatchEvent('compositionend',{data:'号'});
+  await input.press(mod+'+Enter');await input.waitFor({state:'hidden'});
+  const saved=await read(),doc=saved.paint.imageDocuments[documentId],layer=doc.layers.find(l=>l.text);
+  assert.equal(layer.text.content,words);
+  const eye=page.locator('[data-flow="image.visibility.'+layer.id+'"]');
+  const [left,top,right,bottom]=documentClip(doc),box=await canvas.boundingBox();
+  const center=[box.x+box.width*(layer.x-left)/(right-left),box.y+box.height*(layer.y-top)/(bottom-top)];
+  async function toggleAtText(cancel){
+    const reply=Promise.withResolvers(),fetched=Promise.withResolvers();
+    await page.route('**/paint/commands',async route=>{
+      const response=await route.fetch();fetched.resolve();await reply.promise;
+      await route.fulfill({response});
+    },{times:1});
+    const delivered=page.waitForResponse(res=>res.url().endsWith('/paint/commands'));
+    try{
+      await eye.click();await fetched.promise;
+      await page.mouse.click(...center);
+      assert.ok(!await input.isVisible(),'the old layer must not be edited before visibility is confirmed');
+      assert.ok((await hints()).includes('Esc取消等待图层'));
+      if(cancel)await key('Escape');
+    }finally{reply.resolve();}
+    assert.ok((await delivered).ok());
+  }
+  await toggleAtText(false);await input.waitFor();assert.equal(await input.inputValue(),'');
+  await input.press('Escape');await toggleAtText(true);
+  await until(async()=>/^隐藏 /.test(await eye.getAttribute('aria-label')),'文字图层恢复显示');
+  assert.ok(!await input.isVisible());
+  await page.mouse.click(...center);assert.equal(await input.inputValue(),words);
+  await input.press('Escape');await shot('drawing-text-visible');
+  assert.deepEqual((await read()).paint.imageDocuments[documentId],doc);
+  console.log('PASS M-01 Chinese composition, delayed visibility hit testing and cancellation');
 });
