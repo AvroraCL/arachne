@@ -605,10 +605,14 @@ export function createPaintModeling(report, project = {}) {
       if (!hit?.face) return;
       gizmo.pointerUp(null);
     }
-    error = '';
-    if (!hit?.face) {
-      if(contextMenu)return false;
-      if (mode === 'object' && !event.shiftKey) {
+    const owner=hit?.face&&ownerOf(hit.object);
+    // Only an empty Edit session can acquire its first mesh from the viewport.
+    // A miss, including geometry outside the session, cannot retarget edits.
+    const outside=mode==='edit'&&(selectedObjects.size||hiddenEditOwners.size)&&!selectedObjects.has(owner);
+    if (!owner||outside) {
+      if(contextMenu||event.shiftKey)return false;
+      error='';
+      if (mode === 'object') {
         object = null;
         selectedObjects.clear();
       }
@@ -616,15 +620,13 @@ export function createPaintModeling(report, project = {}) {
       updateSelection();
       return;
     }
-    const owner = ownerOf(hit.object);
-    if (!owner) return;
+    error='';
     if (mode === 'object') {
       if(contextMenu&&selectedObjects.has(owner))return true;
       const material=hit.object.userData.original?.userData.viewportOriginalMaterials?.[hit.face.materialIndex];
       selectObject(owner.userData.modelingId,event.shiftKey,material?.userData.sourceMaterial||material?.name);
       return true;
     }
-    if(selectedObjects.size>1&&!selectedObjects.has(owner))return;
     if (!event.shiftKey||!selectedObjects.has(owner)) selected.clear();
     if (!selectedObjects.has(owner)) {
       selectedObjects.clear();
