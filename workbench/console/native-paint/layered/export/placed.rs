@@ -81,6 +81,35 @@ pub(super) fn render(
     wide: bool,
     target: &str,
 ) -> Result<()> {
+    // Compositing premultiplies RGB and irreversibly clears it at zero alpha.
+    // For a pixel-aligned original in the same profile and depth, stream the
+    // straight samples into a clean PNG, without copying source metadata.
+    if input.embedded_documents[&input.image_document_id]["colorSpace"] == target {
+        let source = layer["asset"]
+            .as_str()
+            .and_then(|id| input.assets.get(id))
+            .ok_or("图像素材缺失")?;
+        let mut png = crate::document_png::open_raster(source)?;
+        let info = png.info();
+        let matches_profile = match info.icc_profile.as_deref() {
+            Some(profile) => profile == crate::icc::profile_bytes(target)?,
+            None => target == "srgb" && (info.srgb.is_some() || info.gama_chunk.is_none()),
+        };
+        let depth = if wide {
+            png::BitDepth::Sixteen
+        } else {
+            png::BitDepth::Eight
+        };
+        if matches_profile
+            && info.coding_independent_code_points.is_none()
+            && info.animation_control.is_none()
+            && !info.interlaced
+            && info.size() == (w as u32, h as u32)
+            && png.output_color_type() == (png::ColorType::Rgba, depth)
+        {
+            return crate::document_photo::write_png_samples(&mut png, file, 1, target, None);
+        }
+    }
     let [x, y, width, height] = default_frame(w as f64, h as f64);
     let longest = width.max(height);
     layer["x"] = json!((x + width / 2.) / 4096.);
@@ -99,4 +128,64 @@ pub(super) fn render(
         .embedded_documents
         .insert(input.image_document_id.clone(), board);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{document_png, glb_surface_cache::StageDir, layered};
+    use std::fs;
+
+    #[test]
+    fn original_extent_roundtrip_keeps_rgb_beneath_zero_alpha() -> Result<()> {
+        for format in ["psd", "ora"] {
+            for bits in [8, 16] {
+                let tmp = StageDir::create(&std::env::temp_dir(), "original-layer-")?;
+                let source = tmp.0.join("asset.png");
+                let mut info = document_png::document_png_info(3, 1, png::ColorType::Rgba, 1, &[]);
+                let samples = [
+                    0xd456u16, 0xa217, 0x6980, 0, 0x739a, 0x77b7, 0x1113, 0x0111, 0x4321, 0x9821,
+                    0x6543, 0xffff,
+                ];
+                let row = if bits == 16 {
+                    info.bit_depth = png::BitDepth::Sixteen;
+                    samples.map(u16::to_be_bytes).as_flattened().to_vec()
+                } else {
+                    samples.map(|n| (n >> 8) as u8).to_vec()
+                };
+                fs::write(&source, document_png::encode(info, false, |_| &row)?)?;
+                let request = json!({
+                    "imageDocumentId":"board","assets":{"placed":source},
+                    "paint":{"imageDocuments":{"board":{
+                        "colorSpace":"srgb","width":2,"height":1,"bitDepth":bits,"layers":[{
+                            "id":"line","kind":"image","asset":"placed","maskEnabled":false,
+                            "x":2047.5/4096.,"y":2047.5/4096.,"scale":3./4096.,"rotation":0.,
+                            "stretch":[1.,1.],"visible":true,"opacity":1.
+                        }]
+                    }}}
+                });
+                let kept = layered::export_copy(
+                    &tmp.0,
+                    format,
+                    request.to_string().as_bytes(),
+                    "srgb",
+                    true,
+                )?;
+                assert_eq!(kept, 1);
+                let reopened = StageDir::create(&tmp.0, "reopened-")?;
+                let path = tmp.0.join("output");
+                let stack = if format == "psd" {
+                    layered::psd::open_in_space(&path, &reopened.0, &mut Vec::new(), false, "srgb")?
+                } else {
+                    layered::ora::open_in_space(&path, &reopened.0, false, "srgb")?
+                };
+                let layer = &stack.layers[0];
+                assert_eq!(layer.x, -1);
+                let mut reader =
+                    document_png::open_raster(reopened.0.join(layer.file.as_deref().unwrap()))?;
+                assert_eq!(reader.next_row()?.unwrap().data(), row, "{format} {bits}");
+            }
+        }
+        Ok(())
+    }
 }

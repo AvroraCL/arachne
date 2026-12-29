@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
+import {zipSync,strToU8} from 'three/addons/libs/fflate.module.js';
 
 await using run=await createTestRun('m01-layered-profile-');
 const original=await openM01Fixture(run.path);
@@ -157,6 +158,33 @@ async function checkPlaced(){
     console.log('PASS M-01',format,'protected and tagged 4K grouped stencil, exact placement and recentered samples');
   }
 }
+// A rendered comparison cannot see RGB stored beneath transparent pixels.
+// Read the saved asset after each import, including the off-board column.
+async function checkStraightSamples(){
+  const id=original.id;
+  const open=async(format,bytes)=>{
+    const stage=await fs.mkdtemp(path.join(projectDir(id),'.file-import-'));
+    await fs.writeFile(path.join(stage,'incoming'),bytes);
+    return importLayeredImage(id,{revision:read(id).revision,name:'Straight.'+format,format},stage);
+  };
+  const raw=Buffer.from([212,162,105,0, 16,142,73,0, 31,29,99,1, 141,255,212,255]);
+  const png=await sharp(raw,{raw:{width:4,height:1,channels:4}}).png().toBuffer();
+  const {documentId}=await open('ora',zipSync({
+    mimetype:strToU8('image/openraster'),
+    'stack.xml':strToU8('<image w="3" h="1"><stack><layer src="data/ink.png" x="-1"/></stack></image>'),
+    'data/ink.png':png
+  },{level:0}));
+  for(const format of ['psd','ora']){
+    const scratch=await fs.mkdtemp(path.join(run.path,'straight-'));
+    const receipt=await exportLayeredImage(read(id),{documentId,format,keepPlaced:true},{scratch});
+    assert.equal(receipt.keptPlaced,1);
+    const {documentId:copy}=await open(format,await fs.readFile(path.join(scratch,'output')));
+    const saved=read(id),layer=saved.paint.imageDocuments[copy].layers[0];
+    const input=await imageExportInput(saved,{documentId:copy,revision:saved.revision});
+    assert.deepEqual(await sharp(input.assets[layer.asset]).raw().toBuffer(),raw);
+    console.log('PASS M-01',format,'saved original-size RGB under zero alpha, on and off board');
+  }
+}
 // PSD layer opacity and mask density have byte storage, even when the
 // channel data is 16-bit. Confirm both the clipping graph and raw result.
 async function checkClippedOpacity(){
@@ -193,6 +221,7 @@ try{
   await checkMask();
   await checkClippedOpacity();
   await checkPlaced();
+  await checkStraightSamples();
   for(const depth of [8,16]){
     await check('display-p3',depth,8192);
     await check('adobe-rgb',depth,1024);
