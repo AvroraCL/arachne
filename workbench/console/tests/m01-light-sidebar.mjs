@@ -20,8 +20,10 @@ await withTransferBrowser(tmp.path,project.id,async({page,until,serverRead})=>{
   const value=async()=>Number(await axis.getAttribute('aria-valuenow',{timeout:3000}));
   const initial=await value();
   const drag=async()=>{
+    // A visible field can still be sliding in over the neighbouring outliner.
+    // Let Playwright verify a stable hit target before reading screen coordinates.
+    await axis.hover();
     const {x,y,width,height}=await axis.boundingBox();
-    await page.mouse.move(x+width/2,y+height/2);
     await page.mouse.down();
     await page.mouse.move(x+width/2+35,y+height/2,{steps:4});
     return [x+width/2+35,y+height/2];
