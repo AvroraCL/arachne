@@ -78,7 +78,8 @@ function enableHeaderScrolling(tools){
   const left=pageButton(-1,'向左滚动工具栏'),right=pageButton(1,'向右滚动工具栏');
   tools.before(left);tools.after(right);
   const overflow=()=>tools.scrollWidth>tools.clientWidth;
-  let pending=0;
+  let pending=0,measure=true;
+  const resized=()=>{measure=true;indicate();};
   function indicate(){
     if(pending)return;
     pending=requestAnimationFrame(refresh);
@@ -87,7 +88,20 @@ function enableHeaderScrolling(tools){
     pending=0;
     if(!tools.isConnected)return;
     // Keep both buttons in the layout while scrolling so tools never jump.
-    const range=tools.scrollWidth-tools.clientWidth,position=tools.scrollLeft;
+    let range=tools.scrollWidth-tools.clientWidth;
+    // Near the breakpoint the arrows themselves can be the only reason
+    // for overflow. Measure once without them, including container styles.
+    if(measure&&!left.hidden&&range>1&&range<=left.offsetWidth+right.offsetWidth+1){
+      const scroll=tools.scrollLeft;
+      left.hidden=right.hidden=true;
+      if(tools.scrollWidth<=tools.clientWidth+1)range=0;
+      else{
+        left.hidden=right.hidden=false;
+        tools.scrollLeft=scroll;
+      }
+    }
+    measure=false;
+    const position=tools.scrollLeft;
     const hidden=range<=1;
     if(left.hidden!==hidden)left.hidden=right.hidden=hidden;
     if(left.disabled!==(position<=1))left.disabled=position<=1;
@@ -95,8 +109,8 @@ function enableHeaderScrolling(tools){
     tools.toggleAttribute('data-more-left',!left.disabled);
     tools.toggleAttribute('data-more-right',!right.disabled);
   };
-  const resize=new ResizeObserver(indicate);resize.observe(tools);
-  const changes=new MutationObserver(indicate);
+  const resize=new ResizeObserver(resized);resize.observe(tools);
+  const changes=new MutationObserver(resized);
   changes.observe(tools,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden']});
   tools.addEventListener('scroll',indicate,{passive:true});
   tools.addEventListener('focusin',event=>{

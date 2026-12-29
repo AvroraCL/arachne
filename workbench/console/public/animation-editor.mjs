@@ -421,7 +421,7 @@ function rangePanel(ctx,range){
     toggle.setAttribute('aria-expanded',String(opening));
     if(opening)requestAnimationFrame(position);
   });
-  let width,component=false;
+  let width=ctx.host.clientWidth,component=false;
   function fit(){
     const compact=width<(component?960:760);
     if(compact===toggle.hidden){
@@ -436,6 +436,9 @@ function rangePanel(ctx,range){
     }
     position();
   }
+  // Avoid a wide first layout which would reserve two scroll buttons
+  // before the observer measures the compact toolbar.
+  fit();
   const resize=new ResizeObserver(([entry])=>{width=entry.contentRect.width;fit();});
   resize.observe(ctx.host);
   return {panel,update(clip,showComponent){
