@@ -54,6 +54,14 @@ Open Material (材质), select a texture set on the right and clear the layer se
 
 Press `C` to cycle channels and `M` for the full material. Hold `Shift` and drag the right mouse button to rotate the environment. Watch the width of highlights. Check roughness separately after a color-only edit.
 
+## Paint only color or roughness
+
+Select the content thumbnail of a paint layer and open Material (材质) in its properties. The first row controls which channels the whole layer contributes. The Brush Writes setting (笔刷写入) affects new strokes only. The 2D canvas and 3D viewport share these choices, saved locally for each project, texture set and layer.
+
+- To touch up the shell, select only base color under 笔刷写入. By default the regular brush skips metallic and roughness and writes to the other enabled channels. If the layer has only metallic, roughness or both enabled, the brush writes to those channels by default.
+- For a matte patch, enable roughness on the layer, check roughness under 笔刷写入 and uncheck the others. Disabled layer channels stay untouched. Painting with a sampled material writes to every enabled layer channel.
+- Select a mask thumbnail to paint grayscale. Right-click the viewport and choose `#404040` in Quick Brush (快捷笔刷). The toolbar shows 灰度 25%. Switch to Mask Fill (蒙版填充) and click the model to fill with the same gray. Black hides the layer and white reveals it.
+
 ## Add edge wear
 
 1. Add a mask to a fill layer and select the mask thumbnail. Under 蒙版效果 add 边缘磨损.
@@ -76,6 +84,8 @@ Color and highlights now follow the same pattern. Edit the source map or node fo
 - In an initialized project material, **Ctrl + Shift + left click** previews an output in the viewport. Repeat to cycle outputs. **Esc** restores the material without changing links or saving a revision.
 - **M** bypasses a node through a compatible input, **H** collapses its controls, and **F2** edits the label and header color. Right-click the canvas to arrange nodes.
 - **Ctrl + G** groups selected nodes. Select one member and right-click 公开参数 to keep its controls visible when collapsing the group with **Tab**. Click the group header, copy and paste into another material for an independent copy. **Ctrl + Alt + G** or **Alt + G** ungroups. With a mixed selection, Tab and ungroup apply to the active node’s group. **Ctrl + J** creates a frame.
+- To link two materials, right-click a group member, choose 共享到材质 and pick a material. Changes to group parameters, internal links and the group name propagate to the other material. To regroup or frame nodes in just one material, first right-click a member and choose 转为独立节点组.
+- Click the group header and press **F2**. Editing only 分组名称 preserves individual node labels. Switching back to a recent material in the same editor restores its node selection. Undoing Delete or Cut reselects the restored nodes.
 
 ### Add grain to the M-01 shell
 
