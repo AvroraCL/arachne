@@ -92,22 +92,45 @@ await withUVBrowser(async({base,project,page,until})=>{
   console.log('M-01 graph: sparse axes, paste, toolbar, I, filtered Delete and key navigation preserved the camera');
 
   await field.fill('');await focus();
-  const delayed=async work=>{
-    const gate=Promise.withResolvers();
-    let waiting=false;
-    await page.route('**/paint/commands*',async route=>{
-      const response=await route.fetch();
-      waiting=true;
-      await gate.promise;
-      await route.fulfill({response});
-    },{times:1});
+  let gate,waiting;
+  await page.route('**/paint/commands*',async route=>{
+    if(!gate||waiting)return route.continue();
+    const response=await route.fetch();
+    waiting=true;
+    await gate.promise;
+    await route.fulfill({response});
+  });
+  const delayed=async(work,{poll=false}={})=>{
+    gate=Promise.withResolvers();
+    waiting=false;
+    // Start a real project poll before the POST and let it read the new
+    // revision while the compact response is still on the wire.
+    const resume=Promise.withResolvers();
+    let polling,pollRevision;
+    if(poll){
+      await page.route('**/paint?knownRevision=*',async route=>{
+        polling=route.request();
+        await resume.promise;
+        const response=await route.fetch();
+        pollRevision=(await response.json()).document?.revision;
+        await route.fulfill({response});
+      },{times:1});
+      await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    }
     try{
+      if(poll)await until(()=>polling,'后台刷新在途');
       await press('ArrowRight');await press('i');
       await until(()=>waiting,'首个插帧请求');
       await press('ArrowRight');await press('ArrowRight');await press('i');
+      if(poll){
+        resume.resolve();
+        const res=await polling.response();
+        assert.equal(res.status(),200);
+        assert.equal(pollRevision,revision+1);
+      }
       assert.match(await area.locator('.motion-clock').textContent(),/正在保存动画/);
       await work();
-    }finally{gate.resolve();}
+    }finally{resume.resolve();gate.resolve();}
   };
   const xValue=page.locator('input[data-flow="motion.object.0"]:visible').first();
   await delayed(async()=>{
@@ -117,7 +140,7 @@ await withUVBrowser(async({base,project,page,until})=>{
     await edit.fill('5.5');await edit.press('Enter');
     await focus();
     assert.equal(await xValue.inputValue(),'5.5');
-  });
+  },{poll:true});
   const after=async count=>{
     revision+=count;
     await until(async()=>!((await area.locator('.motion-clock').textContent()).includes('正在保存'))&&

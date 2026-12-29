@@ -1044,9 +1044,13 @@ function applyDocumentUpdate(nextDoc,{checkCheckpoint=false,imageLayout=false}={
 async function refresh({signal}={}){
   if(!doc)return;
   const {revision}=doc,generation=projectGeneration,sequence=++refreshSequence;
+  // A poll may read the revision that the server has just committed before
+  // the compact write receipt reaches us. Do not replace its merge base.
+  // Recheck after each await, including polls started before the write.
+  const superseded=()=>generation!==projectGeneration||sequence<appliedRefresh||projectWrites.get(doc?.id)>0;
   const headers=snapshotTag?.revision===revision?{'If-None-Match':snapshotTag.value}:{};
   const response=await fetch(route()+'?knownRevision='+revision+'&jobProgress=2',{headers,cache:'no-store',signal});
-  if(generation!==projectGeneration||sequence<appliedRefresh)return;
+  if(superseded()){void response.body?.cancel().catch(()=>{});return;}
   const draft=response.headers.get('X-Arachne-Draft');
   if(draft&&revision===doc.revision&&draftState!==draft){
     draftState=draft;renderProjectState();
@@ -1054,7 +1058,7 @@ async function refresh({signal}={}){
   if(response.status===304){appliedRefresh=sequence;await refreshGeometry();return;}
   const {document,jobs:next,jobUpdates}=await responseJson(response);
   const returnedRevision=document?.revision??revision;
-  if(generation!==projectGeneration||sequence<appliedRefresh||returnedRevision<doc.revision)return;
+  if(superseded()||returnedRevision<doc.revision)return;
   if(jobUpdates){
     if(snapshotTag?.value!==headers['If-None-Match'])return;
     const indices=jobUpdates.map(patch=>jobs.findIndex(job=>job.id===patch.id&&job.status==='running'));
@@ -2663,7 +2667,7 @@ if(agentTicket&&areaSystem&&doc?.id===launchParams.get('project')&&studio.agentA
   }catch(error){workbenchStatus.textContent=error.message;}
 }
 async function pollProject(){
-  if(document.hidden||!doc||busy||polling)return;
+  if(document.hidden||!doc||busy||polling||projectWrites.get(doc.id)>0)return;
   if(cliFollow.defer())return;
   cliFollow.sync();
   polling=true;
