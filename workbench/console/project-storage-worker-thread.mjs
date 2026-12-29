@@ -67,15 +67,17 @@ parentPort.on('message', msg => {
     stopChild();
     process.exit(0);
   }
+  // Even serialization can fail after a successful structured clone.
+  // Register the waiter before preparing the frame so catch can wake it.
+  pending = {id: msg.id, read: storageReply()};
   try {
-    const proc = ensureChild();
     const folderBuf = Buffer.from(msg.folder, 'utf8');
     const payloadBuf = Buffer.from(msg.request ? JSON.stringify(msg.request) : msg.payload);
     const header1 = Buffer.allocUnsafe(4);
     header1.writeUInt32BE(folderBuf.length, 0);
     const header2 = Buffer.allocUnsafe(4);
     header2.writeUInt32BE(payloadBuf.length, 0);
-    pending = {id: msg.id, read: storageReply()};
+    const proc = ensureChild();
     proc.stdin.cork();
     proc.stdin.write(header1);
     proc.stdin.write(folderBuf);

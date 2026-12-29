@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {storageReply} from '../project-storage-frame.mjs';
+import {startDraftWrite,stopProjectStorageWorker} from '../project-storage-worker.mjs';
+import {createTestRun} from './test-run-directory.mjs';
+
+test('unserializable drafts notify the waiter without waiting for a storage timeout',async()=>{
+  await using tmp=await createTestRun('invalid-draft-');
+  const cycle={};
+  cycle.self=cycle;
+  try{
+    for(const request of [cycle,{bad:1n}]){
+      const job=startDraftWrite(tmp.path,request,5000);
+      const result=await job.ready;
+      assert.notEqual(result,'timed-out');
+      assert.throws(()=>job.finish(false),/后台写入中断/);
+    }
+  }finally{stopProjectStorageWorker();}
+});
 
 function frame(data) {
   const header = Buffer.alloc(4);
