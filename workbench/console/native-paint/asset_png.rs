@@ -57,7 +57,7 @@ pub fn copy_export_png(mut reader: impl Read, size: u64, out: impl Write) -> Res
     Ok(size)
 }
 
-fn validate_png(
+pub(crate) fn validate_png(
     mut reader: impl Read,
     size: u64,
     buffer: &mut [u8],

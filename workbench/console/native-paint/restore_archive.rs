@@ -4,7 +4,7 @@ use crate::{archive_json, archive_panorama, archive_sound};
 use crate::archive_json::is_digest;
 use crate::editable_manifest::{MANIFEST, PAINT_FIELDS, PROJECT_FORMAT, REGISTRATION, SURFACE};
 use crate::registration_fingerprint::{find_archive_project, ArchiveGeometry, Source};
-use crate::asset_png::{asset_png_dimensions, ASSET_LIMIT};
+use crate::asset_png::{validate_png, ASSET_LIMIT};
 #[cfg(test)]
 use crate::asset_png::INVALID_ASSET_PNG;
 use crate::registered_uv_matches;
@@ -168,13 +168,12 @@ impl Input {
     }
 
     fn extract(&mut self, name: &str, limit: u64, expected: &str, target: &Path) -> Result<()> {
-        let mut output = OpenOptions::new().write(true).create_new(true).open(target)?;
-        self.transfer(name, limit, Some(expected), &mut output)
+        create_checked(target, |mut file| self.transfer(name, limit, Some(expected), &mut file))
     }
 
-    // Save verification has no consumer for a second on-disk copy of each PNG.
-    // Check its structure and digest in one pass, including the ZIP CRC at EOF.
-    fn verify_png(&mut self, name: &str, expected: &str) -> Result<()> {
+    // Validate PNG chunks, fingerprint and ZIP CRC in the same pass for
+    // verification (sink) and restore (staged file).
+    fn transfer_png(&mut self, name: &str, expected: &str, mut output: impl Write) -> Result<(u32, u32)> {
         struct HashReader<R>(R, Sha256);
         impl<R: Read> Read for HashReader<R> {
             fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
@@ -187,11 +186,19 @@ impl Input {
         let entry = self.zip.by_index(index).map_err(|_| BAD_ZIP)?;
         require(valid_file(&entry), "交付包包含无效的文件条目")?;
         let size = entry.size();
-        let mut reader = HashReader(BufReader::new(entry), Sha256::new());
-        asset_png_dimensions(&mut reader, size, &mut self.buffer)?;
+        let mut reader = BufReader::new(HashReader(entry, Sha256::new()));
+        let dimensions = validate_png(&mut reader, size, &mut self.buffer, &mut output)?;
         require(reader.read(&mut [0]).map_err(|_| BAD_ZIP)? == 0, BAD_ZIP)?;
-        require(digest_hex(reader.1.finalize()) == expected, FINGERPRINT)
+        require(digest_hex(reader.into_inner().1.finalize()) == expected, FINGERPRINT)?;
+        output.flush()?;
+        Ok(dimensions)
     }
+}
+
+// Only clean up files we created, after closing the handle on all platforms.
+fn create_checked<T>(target: &Path, write: impl FnOnce(File) -> Result<T>) -> Result<T> {
+    let file = OpenOptions::new().read(true).write(true).create_new(true).open(target)?;
+    write(file).inspect_err(|_| { let _ = fs::remove_file(target); })
 }
 
 fn valid_file(entry: &ZipFile<'_, BufReader<File>>) -> bool {
@@ -420,12 +427,13 @@ fn unpack_assets<'a>(
         size += bytes;
         require(size <= 2048 * MIB, "交付包的可编辑素材总计不能超过 2 GiB")?;
         let Some(output) = output else {
-            input.verify_png(&member, id)?;
+            input.transfer_png(&member, id, io::sink())?;
             continue;
         };
         let path = output.join(&file);
-        input.extract(&member, ASSET_LIMIT, id, &path)?;
-        let (width, height) = asset_png_dimensions(BufReader::new(File::open(path)?), bytes, &mut input.buffer)?;
+        let (width, height) = create_checked(&path, |file| {
+            input.transfer_png(&member, id, io::BufWriter::with_capacity(64 * 1024, file))
+        })?;
         index.insert(id.as_str(), RestoredAsset { id, file, sha256: id, name, width, height, purpose });
     }
     if let Some(output) = output {
@@ -768,18 +776,19 @@ pub(crate) fn copy_assets(staging: &Path, destination: &Path) -> Result<()> {
         require(is_digest(id), RESTORE_ASSET_HASH)?;
         let file = format!("paint-{id}.png");
         let source = File::open(staging.join(&file))?;
-        let mut output = OpenOptions::new().read(true).write(true).create_new(true).open(destination.join(file))?;
-        let size = io::copy(&mut source.take(ASSET_LIMIT + 1), &mut output)?;
-        require((1..=ASSET_LIMIT).contains(&size), RESTORE_ASSET_HASH)?;
-        output.rewind()?;
-        let mut checksum = Sha256::new();
-        let mut output = output.take(ASSET_LIMIT + 1);
-        loop {
-            let count = output.read(&mut buffer)?;
-            if count == 0 { break; }
-            checksum.update(&buffer[..count]);
-        }
-        require(output.limit() == ASSET_LIMIT + 1 - size && digest_hex(checksum.finalize()) == *id, RESTORE_ASSET_HASH)?;
+        create_checked(&destination.join(file), |mut output| {
+            let size = io::copy(&mut source.take(ASSET_LIMIT + 1), &mut output)?;
+            require((1..=ASSET_LIMIT).contains(&size), RESTORE_ASSET_HASH)?;
+            output.rewind()?;
+            let mut checksum = Sha256::new();
+            let mut output = output.take(ASSET_LIMIT + 1);
+            loop {
+                let count = output.read(&mut buffer)?;
+                if count == 0 { break; }
+                checksum.update(&buffer[..count]);
+            }
+            require(output.limit() == ASSET_LIMIT + 1 - size && digest_hex(checksum.finalize()) == *id, RESTORE_ASSET_HASH)
+        })?;
     }
     Ok(())
 }
@@ -857,7 +866,7 @@ mod tests {
             zip.write_all(bytes).unwrap();
             zip.finish().unwrap();
             let mut input = Input::open(&archive).unwrap();
-            let checked = input.verify_png(&member, &id);
+            let checked = input.transfer_png(&member, &id, io::sink());
             unpack_assets(
                 &mut Input::open(&archive).unwrap(), Some(&dst),
                 &json!({"assets":{(&id):{"path":format!("assets/{file}"),"sha256":id,"name":name,"purpose":purpose}}}),
@@ -868,7 +877,7 @@ mod tests {
                 }
             })?;
             checked?;
-            assert_eq!(input.verify_png(&member, &"0".repeat(64)).unwrap_err().to_string(), FINGERPRINT);
+            assert_eq!(input.transfer_png(&member, &"0".repeat(64), io::sink()).unwrap_err().to_string(), FINGERPRINT);
             Ok::<_, Box<dyn std::error::Error>>((id, file))
         };
         assert_eq!(restore(&pixels, "😀".repeat(51).as_str(), json!("selection")).unwrap_err().to_string(), "交付包素材记录无效");
@@ -880,6 +889,7 @@ mod tests {
         corrupted[pos] ^= 1;
         assert_eq!(restore(&corrupted, "蒙版", json!("selection")).unwrap_err().to_string(), INVALID_ASSET_PNG);
         assert!(!dst.join("assets.json").exists());
+        assert_eq!(fs::read_dir(&dst).unwrap().count(), 0, "invalid PNGs must not block retry");
         let (id, file) = restore(&pixels, "\u{feff} 蒙版 ", json!("selection")).unwrap();
         assert_eq!(fs::read(dst.join(&file)).unwrap(), pixels);
         assert_eq!(read_local_json(&dst.join("assets.json")).unwrap(),
@@ -893,6 +903,10 @@ mod tests {
         assert_eq!(fs::read(published.join(&file)).unwrap(), pixels);
         fs::remove_file(published.join(&file)).unwrap();
         assert_eq!(copy_assets(&dst, &published).unwrap_err().to_string(), RESTORE_ASSET_HASH);
+        assert!(!published.join(&file).exists());
+        fs::write(dst.join(&file), &pixels).unwrap();
+        copy_assets(&dst, &published).unwrap();
+        assert_eq!(fs::read(published.join(&file)).unwrap(), pixels);
         fs::remove_dir_all(folder).unwrap();
     }
 
