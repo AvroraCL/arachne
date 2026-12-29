@@ -1369,10 +1369,28 @@ export async function imageExportInput(doc,request,{scratch,signal}={}){
   return {...input,...resolved};
 }
 export function imageLayoutProbeInput(doc,request){
-  const {revision,documentId,layerIds,point,resolution=256,allHits,nativePixel}=fields(request,['revision','documentId','layerIds','point','resolution','allHits','nativePixel']);
+  const {revision,documentId,layerIds,point,resolution=256,allHits,nativePixel,textMasks}=fields(request,['revision','documentId','layerIds','point','resolution','allHits','nativePixel','textMasks']);
   if(doc.revision!==revision)throw revisionError(doc);
   const image=imageSourceDocument(doc,documentId);
   const plan=prepareImageSample(image.layers,{kind:'layout',layerIds,point,hasPoint:point!==undefined,resolution});
+  if(textMasks!==undefined){
+    if(textMasks!==true||!point||!layerIds?.length)throw Error('文字蒙版取样参数无效');
+    // Text boxes already passed the warped geometry hit test in the canvas.
+    // Sample masks, including group masks, without testing glyph alpha. A
+    // space between letters must still accept a caret. Skip unrelated stacks.
+    const byId=new Map(plan.layers.map(layer=>[layer.id,layer])),wanted=new Set();
+    for(const id of layerIds){
+      const text=byId.get(id);
+      if(!text?.text)throw Error('文字图层已变化，请重新选择');
+      for(let layer=text;layer&&!wanted.has(layer.id);layer=byId.get(layer.parentId))wanted.add(layer.id);
+    }
+    const gradient={kind:'linear',start:[0,0],end:[1,0],colors:['#ffffff','#ffffff'],alpha:[1,1]};
+    plan.layers=plan.layers.filter(layer=>wanted.has(layer.id)).map(layer=>{
+      const {asset,text,styles,blendIf,clipped,...entry}=layer;
+      return text?{...entry,kind:'gradient',gradient}:entry;
+    });
+    plan.assets=plan.layers.flatMap(imageLayerAssets);
+  }
   if(allHits===true&&point)plan.probe.allHits=true;
   if(nativePixel===true&&point)plan.probe.nativePixel=true;
   return {...assembleImageInput(doc,documentId,image,plan),imageLayoutProbe:plan.probe};

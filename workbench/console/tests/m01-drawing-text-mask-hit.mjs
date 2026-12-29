@@ -38,16 +38,18 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   await ed.locator('.document-image-stage[data-preview-revision="'+after.revision+'"]').waitFor();
   await canvas.press('t');
 
-  async function hit(expected,shotName){
+  async function click(dx=0){
     const b=await canvas.boundingBox();
-    await page.mouse.click(b.x+b.width*(.5+(layer.x-.5)*4),b.y+b.height*(.5+(layer.y-.5)*8));
+    await page.mouse.click(b.x+b.width*(.5+(layer.x+dx-.5)*4),b.y+b.height*(.5+(layer.y-.5)*8));
+  }
+  async function hit(expected,shotName,dx=0){
+    await click(dx);
     await input.waitFor({timeout:5000});
     assert.equal(await input.inputValue(),expected);
     if(shotName)await shot(shotName);
     await input.press('Escape');await input.waitFor({state:'hidden'});
   }
-  async function update(...changes){
-    const operations=changes.map(([id,patch])=>edit(documentId,'updateLayer',{layerId:id,patch}));
+  async function apply(operations){
     const result=await post(url+'/paint/commands',{revision:(await read()).revision,operations});
     assert.equal(result.status,200,result.ok?'':await result.text());
     const revision=(await read()).revision;
@@ -55,6 +57,7 @@ await withUVBrowser(async({base,project,page,data,until})=>{
     await ed.locator('.document-image-stage[data-preview-revision="'+revision+'"]').waitFor();
     await canvas.press('t');
   }
+  const update=(...changes)=>apply(changes.map(([id,patch])=>edit(documentId,'updateLayer',{layerId:id,patch})));
   await hit('M-01','drawing-hidden-text-correct');
   assert.equal((await read()).revision,after.revision);
   await update(['folder',{maskDensity:.5}]);
@@ -64,4 +67,34 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   await update(['parent',{opacity:1}]);
   await hit('X-02');
   console.log('PASS M-01 nested opacity and hide-all masks skip hidden text without blocking partial density or disabled masks');
+  await apply([
+    edit(documentId,'removeMask',{layerId:'folder'}),
+    edit(documentId,'createMask',{layerId:'folder',reveal:true,rect:[layer.x+.002,.45,.6,.55]})
+  ]);
+  const reference=await read();
+  await hit('M-01','drawing-partial-text-correct');
+  await hit('X-02',null,.005);
+  for(const cancel of [()=>page.keyboard.press('Escape'),()=>page.evaluate(()=>window.dispatchEvent(new Event('blur')))]){
+    let fetched=false;
+    const release=Promise.withResolvers(),done=Promise.withResolvers();
+    await page.route('**/paint/image-layout-probe',async route=>{
+      try{
+        const response=await route.fetch();fetched=true;await release.promise;
+        await route.fulfill({response});
+      }finally{done.resolve();}
+    },{times:1});
+    try{
+      await click();await until(()=>fetched,'延迟文字蒙版取样');
+      assert.ok(await input.isHidden());
+      await ed.getByText('正在检查文字蒙版…',{exact:true}).waitFor({timeout:2500});
+      assert.ok((await ed.locator('.editor-shortcut-item:visible').allTextContents()).includes('Esc取消蒙版取样'));
+      await cancel();
+    }finally{release.resolve();}
+    await done.promise;
+    await page.evaluate(()=>new Promise(requestAnimationFrame));
+    assert.ok(await input.isHidden());
+  }
+  await hit('M-01');
+  assert.equal((await read()).revision,reference.revision);
+  console.log('PASS M-01 partial group masks pick the correct text on each side and Esc or blur cancels a delayed hit');
 });

@@ -11,7 +11,7 @@ const inside=point=>point.every(n=>n>=0&&n<=1);
 // Use the same top-to-bottom traversal as the Layers panel, including collapsed
 // groups. The text tool also accepts spaces between letters and paragraph lines.
 function textAt(state,point){
-  if(!state.layers.some(layer=>layer.text))return null;
+  if(!state.layers.some(layer=>layer.text))return [];
   // Keep explicit editing in the Layers panel available. For canvas hits,
   // inherit hidden ancestors just like an eye toggle, including zero opacity
   // and a fully black mask without any strokes, gradient or bitmap.
@@ -20,13 +20,22 @@ function textAt(state,point){
       !layer.maskStrokes?.length&&!layer.maskGradient&&!layer.maskRaster;
     return hidden||layer.opacity===0?{...layer,visible:false}:layer;
   });
+  const candidates=[],byId=new Map(layers.map(layer=>[layer.id,layer]));
   for(const {layer,visible,lockOwner} of layerTreeRows(layers)){
     if(!layer.text||!visible)continue;
     const placement=imagePlacement(layer,state.assets);
     const target=placement&&warpPoint(layer.warp,placement.toLayer(point),true);
-    if(target&&inside(target))return {layer,lockOwner};
+    if(!target||!inside(target))continue;
+    let masked=false;
+    for(let item=layer;item;item=byId.get(item.parentId)){
+      if(item.maskEnabled&&item.maskDensity!==0&&(item.maskStrokes?.length||item.maskGradient||item.maskRaster)){
+        masked=true;break;
+      }
+    }
+    candidates.push({layer,lockOwner,masked});
+    if(!masked)break;
   }
-  return null;
+  return candidates;
 }
 
 // The first press lands on the canvas before a textarea exists. Let the
@@ -100,18 +109,18 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
   signal.addEventListener('abort',()=>{
     clearTimeout(previewTimer);
     endSelection();
-    session?.draft.close();drag?.draft.close();
+    waiting?.controller?.abort();session?.draft.close();drag?.draft.close();
     session=drag=resizing=null;
   },{once:true});
   function layout(){
     const state=context();
     if(!session&&(!state.active||status.dataset.lockRevision!==String(state.origin.revision)))status.hidden=true;
     tools.hidden=!state.active&&!session;
-    const loading=waiting?.kind==='font';
+    const loading=waiting?.kind==='font'||waiting?.kind==='mask';
     apply.hidden=!session;
     cancel.hidden=!session&&!loading;
     hint.hidden=!!session&&resizing===null;
-    hint.textContent=loading?'正在载入工程字体…':resizing!==null?'Esc 取消段落框调整':'点文字编辑 · 点空白新建 · 拖动创建段落';
+    hint.textContent=waiting?.kind==='mask'?'正在检查文字蒙版…':loading?'正在载入工程字体…':resizing!==null?'Esc 取消段落框调整':'点文字编辑 · 点空白新建 · 拖动创建段落';
     meshHint.hidden=!meshEditing();
     properties.hidden=session?!session.layer&&!input.value.trim():!state.layer?.text;
     properties.disabled=loading||(session?session.saving:!state.editable);
@@ -211,18 +220,49 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     void open(state,state.layer,[layer.x,layer.y],null,event);
     return true;
   }
-  function editAt(point,event){
-    const state=context();
-    if(!state.usable||session||drag)return false;
-    const hit=textAt(state,point);
-    if(!hit)return false;
+  function editHit(hit,state,event){
     if(hit.lockOwner){
       status.dataset.lockRevision=state.origin.revision;
       status.textContent='请先解锁「'+hit.lockOwner.name+'」再编辑文字';status.hidden=false;
       return true;
     }
-    if(event?.type==='pointerdown')stage.setPointerCapture(event.pointerId);
     return editLayer(hit.layer,event);
+  }
+  async function pickMasked(state,point,candidates,event){
+    const {origin}=state,request=waiting={kind:'mask',controller:new AbortController(),pointer:event?.pointerId};
+    stage.focus({preventScroll:true});layout();onHintsChange();
+    let result,error;
+    try{
+      const response=await fetch('/api/projects/'+origin.id+'/paint/image-layout-probe',{method:'POST',
+        headers:{'Content-Type':'application/json'},signal:request.controller.signal,
+        body:JSON.stringify({revision:origin.revision,documentId:origin.documentId,point,
+          layerIds:candidates.map(hit=>hit.layer.id),resolution:512,nativePixel:true,textMasks:true,allHits:true})});
+      if(response.status!==204){
+        result=await response.json();
+        if(!response.ok||!Array.isArray(result.hits))throw Error(result.error||'无法检查文字蒙版');
+      }
+    }catch(e){error=e;}
+    if(signal.aborted||waiting!==request)return;
+    waiting=null;layout();onHintsChange();
+    const current=context(),next=current.origin;
+    if(!current.usable||current.active!==state.active||current.pendingHit||origin.id!==next.id||
+       origin.documentId!==next.documentId||origin.revision!==next.revision||origin.layerId!==next.layerId||
+       origin.target!==next.target)return;
+    if(error){status.dataset.lockRevision=next.revision;status.textContent=error.message;status.hidden=false;return;}
+    if(!result)return;
+    const hit=candidates.find(({layer})=>result.hits.includes(layer.id));
+    if(hit)editHit(hit,current,event);
+    else if(current.active&&current.canInsert)void open(current,null,point);
+  }
+  function editAt(point,event){
+    const state=context();
+    if(!state.usable||session||drag||waiting)return false;
+    const candidates=textAt(state,point),hit=candidates[0];
+    if(!hit)return false;
+    if(event?.type==='pointerdown')stage.setPointerCapture(event.pointerId);
+    if(!hit.masked)return editHit(hit,state,event);
+    void pickMasked(state,point,candidates,event);
+    return true;
   }
   stage.addEventListener('pointermove',event=>{
     if(selecting?.pointer!==event.pointerId||!session)return;
@@ -230,6 +270,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
     input.setSelectionRange(Math.min(start,end),Math.max(start,end),end<start?'backward':'forward');
   },{signal});
   for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,event=>{
+    if(type==='pointercancel'&&waiting?.kind==='mask'&&waiting.pointer===event.pointerId)cancelGesture();
     if(selecting?.pointer===event.pointerId)endSelection();
   },{signal});
   function close(){
@@ -366,7 +407,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
   }
   for(const type of ['pointerup','pointercancel','lostpointercapture'])stage.addEventListener(type,endDrag,{signal});
   function cancelGesture(){
-    if(waiting){waiting=null;layout();onHintsChange();return true;}
+    if(waiting){waiting.controller?.abort();waiting=null;layout();onHintsChange();return true;}
     if(resizing!==null){endResize(false);return true;}
     if(!drag)return false;
     const {draft,pointer}=drag;drag=null;draft.close();
@@ -376,7 +417,7 @@ export function createImageCanvasText({stage,canvas,parameters,signal,context,ac
   function cancelEdit(){return cancelGesture()||close();}
   window.addEventListener('blur',()=>{endSelection();cancelGesture();},{signal});
   function hints(){
-    if(waiting)return [['Esc',waiting.kind==='font'?'取消等待字体':'取消等待图层']];
+    if(waiting)return [['Esc',waiting.kind==='mask'?'取消蒙版取样':waiting.kind==='font'?'取消等待字体':'取消等待图层']];
     if(resizing!==null)return [['Esc','取消段落框调整']];
     if(composing)return [['输入法','确认或取消候选']];
     if(session)return [[menuShortcut('Mod+Enter'),'应用文字'],['Enter','换行'],['Esc','取消文字']];
