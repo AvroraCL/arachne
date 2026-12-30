@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
-import {unpack,worldMatrix} from '../mesh-glb.mjs';
+import {unpack,worldMatrix,loadPart} from '../mesh-glb.mjs';
 import {graphPlan,fromChain,makeNode} from '../public/geometry-graph.mjs';
 
 const archive=readFileSync(new URL('../../../examples/m01/M-01.arcd',import.meta.url));
@@ -120,4 +120,130 @@ test('M-01 scatter spacing is measured in world millimetres',async()=>{
     points.push(point);
   }
   assert.ok(points.length>1&&points.length<320);
+});
+
+function withPath(type){
+  const g=fromChain([{type}]);
+  attach(g,'curve','path',{mode:'poly',points:'0,0,0; 0,0,10; 0,0,400'});
+  attach(g,'resample','uniform',{count:5},[['path','uniform','curve'],['uniform','n1','curve']]);
+  if(type==='curveMesh')attach(g,'profile','section',{shape:'rectangle'},[['section','n1','profile']]);
+  return g;
+}
+test('M-01 path follows equal distances and creates closed rectangular and elliptic sweeps',async()=>{
+  const g=withPath('curveArray'),p=await preview(g);
+  const {matrices}=p.visibleParts[0].packed;
+  assert.equal(matrices.length,80);
+  for(let i=1;i<5;i++)assert.ok(Math.abs(matrices[i*16+13]-matrices[13]-i*.1)<1e-6);
+  const sweep=withPath('curveMesh');
+  for(const shape of ['rectangle','ellipse']){
+    sweep.nodes.at(-1).shape=shape;
+    if(shape==='ellipse')Object.assign(sweep.nodes[3],makeNode('curve','path',[0,0]));
+    const next=await preview(sweep),save=await evaluateMesh(source,{operation:op(sweep)});
+    assert.equal(next.faceCount,shape==='rectangle'?18:50);
+    assert.equal(save.faceCount,next.faceCount);
+    assert.equal((await evaluateMesh(save.bytes,{operation:op(sweep),index:0})).faceCount,next.faceCount);
+  }
+});
+test('M-01 vector components, comparisons, remapping, noise and switching drive instance scale',async()=>{
+  const g=fromChain([{type:'line',count:4},{type:'transform'}]);
+  attach(g,'vector','a',{source:'position'});
+  attach(g,'vector','b',{x:1,z:0});
+  attach(g,'vectorMath','dot',{operation:'dot'},[['a','dot','a'],['b','dot','b']]);
+  attach(g,'component','x',{},[['dot','x','input']]);
+  attach(g,'noise','noise',{frequency:.006,seed:47},[['a','noise','input']]);
+  attach(g,'remap','map',{start:2,end:4},[['noise','map','input']]);
+  attach(g,'value','one',{value:1});
+  attach(g,'math','test',{operation:'greaterEqual'},[['x','test','a'],['one','test','b']]);
+  attach(g,'switch','if',{},[['test','if','condition'],['map','if','yes'],['one','if','no'],['if','n2','factor']]);
+  const a=(await preview(g)).geometryDebug.nodes[2].samples.map(s=>s[1]);
+  assert.equal(a[0],1);assert.ok(a.slice(1).every(v=>v>=2&&v<=4));assert.notEqual(a[1],a[2]);
+  assert.deepEqual((await preview(g)).geometryDebug.nodes[2].samples.map(s=>s[1]),a);
+});
+
+import {packGroup,unpackGroup,groupParameters} from '../public/geometry-groups.mjs';
+test('M-01 grouped parameters survive nesting, JSON reuse and ungrouping',async()=>{
+  const g=fromChain([{type:'line',count:2},{type:'transform',angle:15},{type:'ring',count:4}]);
+  const first=await preview(g);
+  packGroup(g,new Set(['n1','n2']),'inner');
+  const outer=packGroup(g,new Set(['inner','n3']),'outer');
+  assert.deepEqual((await preview(g)).visibleParts[0].packed.matrices,first.visibleParts[0].packed.matrices);
+  outer.published=['inner/n1/count'];
+  const asset=JSON.parse(JSON.stringify(g)),group=asset.nodes.find(n=>n.type==='group');
+  const [p]=groupParameters(group);p.node[p.key]=3;
+  const save=await evaluateMesh(source,{operation:op(asset,true)});
+  assert.equal(unpack(save.bytes).doc.nodes.length,doc.nodes.length+11);
+  let seq=0;
+  unpackGroup(asset,group,()=> 'split'+ ++seq);
+  const next=await preview(asset);
+  assert.equal(next.visibleParts[0].packed.matrices.length,12*16);
+  assert.equal(next.faceCount,save.faceCount);
+});
+
+test('M-01 face field splits slots, writes UV and preserves named streams on reopen',async()=>{
+  const original=loadPart(unpack(source),node);
+  const target=doc.materials.findIndex((m,i)=>m.name&&i!==original.material);
+  const g=fromChain([{type:'store'},{type:'material',material:doc.materials[target].name},{type:'uv',plane:'xz',u:.25}]);
+  threshold(g,'n1','value',8,5);
+  attach(g,'named','read',{},[['read','n2','selection'],['read','n3','v']]);
+  const p=await preview(g);
+  assert.equal(p.visibleParts.length,2);
+  const save=await evaluateMesh(source,{operation:op(g)}),file=unpack(save.bytes);
+  const parts=[loadPart(file,node,0),loadPart(file,node,1)];
+  assert.deepEqual(parts.map(m=>m.material),[original.material,target]);
+  assert.equal(parts[0].faces.size,6);
+  assert.equal(parts[1].faces.size,original.faces.size-6);
+  for(const [i,m] of parts.entries())for(const face of m.faces.values())for(const c of face){
+    assert.equal(c.extra._ARACHNE_776569676874[0],i);
+    assert.equal(c.uv.y,i);
+  }
+  const joined=fromChain([{type:'material',material:doc.materials[target].name},{type:'join'}]);
+  joined.links.push({from:'n0',to:'n2',input:'other'});
+  assert.equal((await preview(joined)).visibleParts.length,2);
+});
+
+test('M-01 live graph reuses upstream cages and invalidates linked fields, rewires and revisions',async()=>{
+  const g=fromChain([{type:'offset'},{type:'line',count:6},{type:'material',material:doc.materials[0].name}]);
+  threshold(g,'n1','factor',8,5);
+  const session={};
+  const run=async(bytes=source)=>evaluateMesh(bytes,{operation:op(g),preview:true,previewEncoding:'binary32',gpuInstances:true},null,session);
+  const hits=r=>r.geometryDebug.nodes.filter(n=>n.cached).map(n=>n.id);
+  const first=await run();
+  assert.deepEqual(hits(first),[]);
+  assert.equal(first.visibleParts[0].packed.matrices.length,96);
+  g.nodes[1].position[0]+=30;g.nodes[2].count=4;
+  const changed=await run();
+  assert.deepEqual(hits(changed),['n0','n1']);
+  assert.deepEqual(changed.visibleParts,(await preview(g)).visibleParts);
+  g.nodes.find(n=>n.id==='v').value=12;
+  const field=await run();
+  assert.deepEqual(hits(field),['n0']);
+  assert.deepEqual(field.visibleParts,(await preview(g)).visibleParts);
+  g.links.find(l=>l.input==='factor').from='v';
+  assert.deepEqual(hits(await run()),['n0']);
+  assert.deepEqual(hits(await run(Buffer.from(source))),[]);
+  assert.deepEqual((await run()).visibleParts,(await preview(g)).visibleParts);
+});
+
+test('M-01 large noise field keeps sample order across parallel chunks and an uneven tail',async()=>{
+  const {availableParallelism}=await import('node:os');
+  const {geometryGraph}=await import('../public/uv-selection-geometry.mjs');
+  const {sampleFields}=await import('../geometry-field-runner.mjs');
+  const g=fromChain([{type:'line',count:33013,x:1},{type:'transform'}]);
+  attach(g,'vector','pos',{source:'position'});
+  attach(g,'noise','noise',{},[['pos','noise','input']]);
+  attach(g,'remap','map',{start:1,end:3},[['noise','map','input'],['map','n2','factor']]);
+  const request={operation:op(g,true),preview:true,previewEncoding:'binary32',gpuInstances:true};
+  const result=await evaluateMesh(source,request);
+  if(availableParallelism()>1)assert.equal(result.geometryDebug.nodes[2].parallel,true);
+  const matrices=result.visibleParts[0].packed.matrices;
+  assert.equal(matrices.length,33013*16);
+  const samples=Array.from({length:33013},(_,i)=>[i,0,0,0,0,1,0,0,i]);
+  const {fieldCode}=await import('../public/geometry-graph.mjs');
+  const field=fieldCode(graphPlan(g),'map');
+  const packed=await sampleFields(field,samples,null,{});
+  for(let i=0;i<samples.length;i+=8192){
+    const expected=geometryGraph({op:'fields',field,samples:samples.slice(i,i+8192)});
+    assert.deepEqual(Array.from(packed.slice(i,i+8192)),expected);
+  }
+  for(const i of [0,8191,8192,16383,16384,33012])assert.ok(Math.abs(matrices[i*16]-packed[i])<1e-5);
 });

@@ -1,3 +1,6 @@
+import {sampleFields} from './geometry-field-runner.mjs';
+import {materialIndex,bindAttributes,domainCorners,editAttributes} from './geometry-attributes.mjs';
+import {evaluatePath,followCurve,sweep} from './geometry-curves.mjs';
 import {Box3,Euler,Matrix3,Matrix4,Quaternion,Vector3} from 'three';
 import {fieldCode,graphPlan,types} from './public/geometry-graph.mjs';
 import {capacity,geometryGraph,geometryNodes} from './public/uv-selection-geometry.mjs';
@@ -17,8 +20,11 @@ function checkSize(g,count,shared){
     throw Error('实例数量超出可用面数或内存预算');
 }
 function mergeSlots(left,right){
-  for(const [i,m] of left.entries()){
-    const ids=new Map(),other=right[i];
+  for(const [i,other] of right.entries()){
+    const matches=m=>m.material===other.material&&JSON.stringify(m.channelNames)===JSON.stringify(other.channelNames);
+    const m=left[i]&&matches(left[i])?left[i]:left.find(matches);
+    if(!m){left.push(other);continue;}
+    const ids=new Map();
     for(const f of other.faces.values()){
       const face=f.map(c=>{
         if(!ids.has(c.id))ids.set(c.id,m.nextVertex++);
@@ -77,11 +83,14 @@ function snapshot(g,relative){
   }
   return {vertices,polygons};
 }
-function surface(parts,matrix){
+function surface(parts,matrix,corners){
   const result=[];
   for(const mesh of parts)for(const face of mesh.faces.values()){
     const points=face.map(c=>[...c.p.clone().applyMatrix4(matrix).toArray(),c.uv.x,c.uv.y]);
-    for(const tri of triangles(face))result.push(tri.map(k=>points[k]));
+    for(const tri of triangles(face)){
+      result.push(tri.map(k=>points[k]));
+      corners?.push(tri.map(k=>face[k]));
+    }
   }
   return result;
 }
@@ -90,7 +99,7 @@ function placement([x,y,z,turn,size]){
 }
 // Retain the shared mesh until a topology operation or a heterogeneous join.
 // A branch that edits geometry always gets its own cage, including UV corners.
-export async function evaluateGraph(inputs,op,ctx){
+export async function evaluateGraph(inputs,op,ctx,initial){
   const {doc,transform,indexSelection,copyCage,viewer,inspect}=ctx;
   const plan=graphPlan(op.graph,viewer),results=new Map(),debug={viewer:plan.root,nodes:[]};
   const world=worldMatrix(doc,op.node),bounds=new Box3();
@@ -122,13 +131,10 @@ export async function evaluateGraph(inputs,op,ctx){
     const parts=Array.from({length:ctx.primitiveCount(id)},(_,i)=>ctx.part(id,i));
     return {parts,matrix:world.clone().invert().multiply(worldMatrix(doc,id))};
   }
-  function sample(id,domain,rows,info){
+  async function sample(id,domain,rows,info,mesh){
     const field=fieldCode(plan,id);
-    const values=[];
-    for(let i=0;i<rows.length;i+=8192){
-      const chunk=rows.slice(i,i+8192);
-      values.push(...(field.length?geometryGraph({op:'fields',samples:chunk,field}):chunk.map(()=>1)));
-    }
+    const records=mesh&&field.some(x=>x.type==='named')?domainCorners(mesh,domain):null;
+    const values=await sampleFields(field,rows,records,info);
     if(inspect&&id){
       const examples=rows.slice(0,8);
       (info.fields??=[]).push({id,domain,samples:examples.map((r,i)=>[r,values[i]])});
@@ -140,9 +146,16 @@ export async function evaluateGraph(inputs,op,ctx){
   }
   async function evaluate(n,info){
     const ports=plan.inputs.get(n.id),get=name=>results.get(ports.get(name));
-    if(n.type==='source')return base(inputs);
+    if(n.type==='source')return initial??base(inputs);
+    if(['curve','profile','resample'].includes(n.type))return evaluatePath(n,get('curve'));
     const g=get('geometry'),ms=g.matrices;
+    if(n.type==='curveArray')return followCurve(g,get('curve'),n.align,op.shared,checkSize);
+    if(n.type==='curveMesh'){
+      const result=sweep(g,get('curve'),get('profile'),n.caps,inverse,indexSelection);
+      checkSize(result,ms.length,op.shared);return result;
+    }
     if(n.type==='output')return g;
+    if(n.type==='group')return evaluateGraph(inputs,{...op,graph:n.graph},{...ctx,viewer:undefined,inspect:false},g);
     if(n.type==='join'){
       const other=get('other');
       if(g.meshes===other.meshes){
@@ -159,7 +172,8 @@ export async function evaluateGraph(inputs,op,ctx){
       const matrices=[],field=ports.get('density');
       if(n.type==='scatter'){
         const {parts,matrix}=external();
-        const tris=surface(parts,relative.clone().multiply(matrix));
+        const code=fieldCode(plan,field),corners=code.some(x=>x.type==='named')?[]:null;
+        const tris=surface(parts,relative.clone().multiply(matrix),corners);
         // Legacy scatter sequences sample once per input instance, in order.
         if(ms.length>1&&!n.align&&!field&&!n.minDistance){
           const rows=geometryNodes({nodes:[{type:'scatter',seed:n.seed,count:n.count*ms.length}],
@@ -167,7 +181,7 @@ export async function evaluateGraph(inputs,op,ctx){
           return {meshes:g.meshes,matrices:rows.map((r,i)=>placement(r).multiply(ms[Math.floor(i/n.count)]))};
         }
         const {rows,samples}=geometryGraph({op:'scatter',triangles:tris,count:n.count,seed:n.seed,
-          minDistance:n.minDistance,field:fieldCode(plan,field)});
+          minDistance:n.minDistance,field:bindAttributes(code,corners)});
         if(!rows.length)throw Error('密度蒙版未留下散布点，请调整密度或数量');
         info.domain='surface';info.samples=samples;info.field=field;
         for(const [x,y,z,nx,ny,nz] of rows){
@@ -178,8 +192,8 @@ export async function evaluateGraph(inputs,op,ctx){
         }
       }else if(n.type==='transform'){
         const rows=ms.map((m,i)=>row(new Vector3().setFromMatrixPosition(m),up.clone().transformDirection(m),i));
-        const pick=sample(ports.get('selection'),'instance',rows,info);
-        const factors=sample(ports.get('factor'),'instance',rows,info);
+        const pick=await sample(ports.get('selection'),'instance',rows,info);
+        const factors=await sample(ports.get('factor'),'instance',rows,info);
         const rot=new Quaternion().setFromEuler(new Euler(n.rx*deg,n.angle*deg,-n.ry*deg,'YXZ'));
         const delta=axis(n.x,n.y,n.z).multiplyScalar(.001);
         for(const [i,m] of ms.entries()){
@@ -201,8 +215,15 @@ export async function evaluateGraph(inputs,op,ctx){
       }
       return {meshes:g.meshes,matrices};
     }
+    // Uniform material assignment does not depend on transformed coordinates.
+    if(n.type==='material'&&!ports.has('selection')){
+      const material=materialIndex(doc,n.material);
+      return {meshes:g.meshes.map(m=>({...m,material})),matrices:ms};
+    }
     const parts=bake(g);
-    if(n.type==='subdivide'){
+    if(['uv','material','store'].includes(n.type)){
+      await editAttributes(parts,n,ports,ctx,metric,pivot,sample,meshSamples,row,info);
+    }else if(n.type==='subdivide'){
       subdivideSlots(parts,{type:'subdivide',count:n.count});
     }else if(n.type==='boolean'){
       if(parts.some(m=>m.channelNames?.length))throw Error('布尔暂不支持附加顶点属性，请先使用静态副本');
@@ -223,7 +244,7 @@ export async function evaluateGraph(inputs,op,ctx){
       for(const [i,mesh] of parts.entries()){
         transform(mesh,metric);
         const rows=meshSamples(mesh,domain,pivot,start);
-        const values=sample(ports.get(vertex?'factor':'selection'),domain,rows,info);
+        const values=await sample(ports.get(vertex?'factor':'selection'),domain,rows,info,mesh);
         start+=rows.length;
         if(vertex){
           const points=new Map();
@@ -254,17 +275,25 @@ export async function evaluateGraph(inputs,op,ctx){
   }
   const uses=new Map();
   for(const n of plan.order)for(const id of plan.inputs.get(n.id).values())uses.set(id,(uses.get(id)??0)+1);
+  const cache=!initial&&ctx.cache;
   for(const n of plan.order){
-    if(types[n.type].output==='field')continue;
+    const entry=cache&&cache.visit(n,plan.inputs.get(n.id));
+    if(['field','vector'].includes(types[n.type].output))continue;
     const t=performance.now(),info={id:n.id};
     let g;
-    try{g=await evaluate(n,info);}catch(error){throw Error(types[n.type].label+'：'+error.message,{cause:error});}
+    if(entry?.result){
+      g=entry.result;
+      Object.assign(info,entry.info,{cached:true});
+    }else try{g=await evaluate(n,info);}catch(error){throw Error(types[n.type].label+'：'+error.message,{cause:error});}
+    if(cache)cache.keep(entry,g,info);
     results.set(n.id,g);
     for(const id of plan.inputs.get(n.id).values()){
       uses.set(id,uses.get(id)-1);if(!uses.get(id))results.delete(id);
     }
     if(inspect){
-      info.ms=performance.now()-t;info.faces=faces(g.meshes)*g.matrices.length;info.instances=g.matrices.length;
+      info.ms=performance.now()-t;
+      if(!g.meshes){debug.nodes.push(info);continue;}
+      info.faces=faces(g.meshes)*g.matrices.length;info.instances=g.matrices.length;
       if(!info.samples){
         info.domain='instance';
         info.samples=g.matrices.slice(0,8).map((m,i)=>[row(new Vector3().setFromMatrixPosition(m),up.clone().transformDirection(m),i),1]);
@@ -278,5 +307,8 @@ export async function evaluateGraph(inputs,op,ctx){
     }
   }
   const g=results.get(plan.root);
-  return {meshes:g.meshes,transforms:local(g),debug:inspect?debug:undefined};
+  if(initial)return g;
+  const transforms=local(g);
+  if(cache)cache.commit();
+  return {meshes:g.meshes,transforms,debug:inspect?debug:undefined};
 }
