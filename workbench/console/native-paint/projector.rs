@@ -360,6 +360,55 @@ struct Receiver {
     face: u32,
 }
 
+fn gpu_accessibility(
+    triangles: &[Triangle], receivers: &[Receiver], normals: &[Point], counts: &[usize],
+) -> Option<(Vec<f32>, Vec<f32>)> {
+    use crate::gpu::bake;
+    if !bake::enabled(receivers.len(), true) || triangles.len() > 1_000_000 { return None; }
+    let samples: Vec<_> = receivers.iter().map(|r| {
+        let [x,y,z] = r.point.map(f32::to_bits);
+        [x,y,z,r.face]
+    }).collect();
+    let mut sums = vec![0.; normals.len()];
+    let grids = sky_views().filter_map(|basis| {
+        let mut data = Vec::with_capacity(9 + normals.len() + triangles.len()*10);
+        data.extend_from_slice(basis.as_flattened());
+        let mut facing = 0;
+        for ((&normal, &count), sum) in normals.iter().zip(counts).zip(&mut sums) {
+            let w = dot(normal, basis[2]).max(0.);
+            data.push(w);
+            *sum += w;
+            if w > 0. { facing += count; }
+        }
+        if facing == 0 { return None; }
+        let project = |point| basis.map(|axis| dot(point, axis));
+        let grid = Occluders::new(triangles.iter().map(|t| t.map(project)), facing > DENSE_SAMPLES);
+        let base = data.len();
+        for f in grid.faces {
+            data.extend(f.origin);
+            data.extend(f.weight_a);
+            data.extend(f.weight_b);
+            data.push(f.denominator);
+            data.extend(f.depths);
+        }
+        // CSR offsets into the same index buffer, followed by face addresses.
+        let size = grid.cells.len();
+        let refs: usize = grid.cells.iter().map(Vec::len).sum();
+        if refs > 16_000_000 { return Some((vec![], vec![])); }
+        let mut index = Vec::with_capacity(size + 2 + refs);
+        index.resize(size + 2, 0);
+        index[0] = grid.bins as u32;
+        for (i, cell) in grid.cells.iter().enumerate() {
+            index[1+i] = index.len() as u32;
+            index.extend(cell.iter().map(|&f| (base + 10*f) as u32));
+        }
+        index[size+1] = index.len() as u32;
+        Some((data,index))
+    });
+    let result = bake::compute(bake::Kind::Sky, &samples, grids)?;
+    Some((result.into_iter().map(f32::from_bits).collect(), sums))
+}
+
 fn accessibility(
     triangles: &[Triangle],
     receivers: &[Receiver],
@@ -421,7 +470,8 @@ pub(crate) fn bake_ao_atlas(
         counts[face] += 1;
         receivers.push(Receiver { point: normalize(atlas.points[id]), face: face as u32 });
     }
-    let (visible, weights) = accessibility(&projected, &receivers, normals, &counts);
+    let (visible, weights) = gpu_accessibility(&projected, &receivers, normals, &counts)
+        .unwrap_or_else(|| accessibility(&projected, &receivers, normals, &counts));
     let mut pixels = vec![255; atlas.side * atlas.side];
     for ((&id, receiver), value) in atlas.ids.iter().zip(&receivers).zip(visible) {
         let byte = (value / weights[receiver.face as usize].max(1e-8) * 255.0).round_ties_even() as u8;
@@ -433,6 +483,21 @@ pub(crate) fn bake_ao_atlas(
 #[cfg(test)]
 mod ao_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires a hardware compute adapter"]
+    fn gpu_bake_sky_matches_cpu_with_partial_occlusion() {
+        let roof = [[[-0.3, -0.3, 0.05], [0.3, -0.3, 0.05], [0., 0.3, 0.05]]];
+        let samples: Vec<_> = (0..65539).map(|i| Receiver {
+            point: [((i%256) as f32-128.)/500., ((i/256) as f32-128.)/500., 0.], face: 0
+        }).collect();
+        let normals = [[0.,0.,1.]];
+        let counts = [samples.len()];
+        let (a,w) = accessibility(&roof,&samples,&normals,&counts);
+        let (b,v) = gpu_accessibility(&roof,&samples,&normals,&counts).unwrap();
+        assert_eq!(w,v);
+        assert!(a.iter().zip(b).all(|(x,y)| (x-y).abs()<1e-5));
+    }
 
     #[test]
     fn untextured_roof_shadows_a_receiver_and_empty_uvs_stay_white() {

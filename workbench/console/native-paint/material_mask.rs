@@ -556,18 +556,18 @@ fn curvature(point: [f32; 3], triangle: &Triangle, angles: &[f32; 3], width: f32
 
 pub(crate) fn bake_mesh_atlases(
     atlas: &crate::mesh_bake::BakeUv, triangles: &[Triangle], angles: &[[f32; 3]],
-    palette: &[[u8; 3]], crease_width: f32,
+    palette: &[[u8; 3]], crease_width: f32, surface: Option<&[u32]>,
 ) -> (Vec<[u8; 4]>, Vec<u8>) {
     let len = atlas.side * atlas.side;
     let mut colors = vec![[0; 4]; len];
     let mut result = vec![128; len];
-    for &id in &atlas.ids {
+    for (sample,&id) in atlas.ids.iter().enumerate() {
         let index = id as usize;
         let face = atlas.owners[index] as usize;
         let offset = atlas.png_index(index);
         let [r, g, b] = palette[face];
         colors[offset] = [r, g, b, 255];
-        result[offset] = curvature(atlas.points[index], &triangles[face], &angles[face], crease_width);
+        result[offset] = surface.map_or_else(|| curvature(atlas.points[index], &triangles[face], &angles[face], crease_width), |pixels| pixels[sample] as u8);
     }
     (colors, result)
 }

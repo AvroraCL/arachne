@@ -1,6 +1,7 @@
 //! Process-local compute worker for dense, already tiled material passes.
 //! Keep the same backend for every band. Commit only a completed readback.
 mod cache;
+pub(crate) mod bake;
 use futures_executor::block_on;
 use std::{
     sync::{
@@ -74,6 +75,7 @@ pub(crate) struct Effect {
     pub mode: u8,
 }
 struct Worker {
+    bakes: [Option<wgpu::ComputePipeline>; 2],
     device: Device,
     queue: wgpu::Queue,
     passes: [[wgpu::ComputePipeline; 2]; 2],
@@ -171,6 +173,7 @@ impl Worker {
             );
         }
         Some(Self {
+            bakes: [None, None],
             device,
             queue,
             passes,

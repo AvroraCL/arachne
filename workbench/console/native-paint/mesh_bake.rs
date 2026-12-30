@@ -221,7 +221,12 @@ fn bake_maps(folder: &Path, Config { source, resolution, id_source, only }: Conf
     let geometry = BakeGeometry::read(&source, &atlas)?;
     let want = |name: &str| only.as_deref().map_or(matches!(name,"id"|"curvature"|"ao"), |k| k=="all" || k==name);
     let row = |y| y * resolution..(y + 1) * resolution;
-    if want("id") || want("curvature") {
+    if want("ao") {
+        let ao = bake_ao_atlas(&geometry.triangles, &geometry.normals, &atlas);
+        fs::write(folder.join("ao.png"), encode(png_info(resolution, png::ColorType::Grayscale), false, |y| &ao[row(y)])?)?;
+    }
+    let mut surface = None;
+    if want("id") || want("curvature") || (want("worldNormal") && crate::gpu::bake::enabled(atlas.ids.len(), false)) {
         let colors = match if want("id") {id_source} else {IdSource::Material} {
             IdSource::Material => {
                 let digest = Sha256::digest(source.material.as_bytes());
@@ -239,17 +244,19 @@ fn bake_maps(folder: &Path, Config { source, resolution, id_source, only }: Conf
         if want("curvature") && !crease_angles(&geometry.receivers, &geometry.normals, &nodes, &geometry.low,
             (geometry.extent * 1e-6) as f32, &mut angles) {
             return Err("网格烘焙的边缘坐标超出范围".into());
-    }
-        let (id, curvature) = bake_mesh_atlases(&atlas, &geometry.receivers, &angles, &colors, (geometry.extent * 0.01) as f32);
-        if want("id") { fs::write(folder.join("id.png"), encode(png_info(resolution, png::ColorType::Rgba), false, |y| id[row(y)].as_flattened())?)?; }
-        if want("curvature") { fs::write(folder.join("curvature.png"), encode(png_info(resolution, png::ColorType::Grayscale), false, |y| &curvature[row(y)])?)?; }
-    }
-    if want("ao") {
-        let ao = bake_ao_atlas(&geometry.triangles, &geometry.normals, &atlas);
-        fs::write(folder.join("ao.png"), encode(png_info(resolution, png::ColorType::Grayscale), false, |y| &ao[row(y)])?)?;
+        }
+        let width = (geometry.extent * 0.01) as f32;
+        if want("curvature") || want("worldNormal") {
+            surface = gpu_surface(&atlas, &geometry, &angles, width);
+        }
+        if want("id") || want("curvature") {
+            let (id, curvature) = bake_mesh_atlases(&atlas, &geometry.receivers, &angles, &colors, width, surface.as_deref());
+            if want("id") { fs::write(folder.join("id.png"), encode(png_info(resolution, png::ColorType::Rgba), false, |y| id[row(y)].as_flattened())?)?; }
+            if want("curvature") { fs::write(folder.join("curvature.png"), encode(png_info(resolution, png::ColorType::Grayscale), false, |y| &curvature[row(y)])?)?; }
+        }
     }
     if want("worldNormal") || want("position") || want("thickness") {
-        bake_detail_maps(folder, &geometry, &atlas, want)?;
+        bake_detail_maps(folder, &geometry, &atlas, want, surface.as_deref())?;
     }
     Ok(())
 }
@@ -500,17 +507,37 @@ mod tests {
 
 // Position retains the model aspect ratio. Thickness measures the first
 // back surface along the inward face normal, ignoring self-intersections.
-fn bake_detail_maps(folder: &Path, geo: &BakeGeometry, uv: &BakeUv, want: impl Fn(&str)->bool) -> Result<()> {
+fn gpu_surface(uv: &BakeUv, geo: &BakeGeometry, angles: &[Point], width: f32) -> Option<Vec<u32>> {
+    use crate::gpu::bake;
+    if !bake::enabled(uv.ids.len(), false) || geo.receivers.len() > 1_000_000 || !(width > 0.) { return None; }
+    let samples: Vec<_> = uv.ids.iter().map(|&i| {
+        let i = i as usize;
+        let [x,y,z] = uv.points[i].map(f32::to_bits);
+        [x,y,z,uv.owners[i] as u32]
+    }).collect();
+    let mut data = Vec::with_capacity(geo.receivers.len()*15);
+    for ((triangle, angle), normal) in geo.receivers.iter().zip(angles).zip(&geo.normals) {
+        data.extend_from_slice(triangle.as_flattened());
+        data.extend_from_slice(angle);
+        data.extend_from_slice(normal);
+    }
+    bake::compute(bake::Kind::Surface, &samples, std::iter::once((data,vec![width.to_bits()])))
+}
+
+fn bake_detail_maps(folder: &Path, geo: &BakeGeometry, uv: &BakeUv, want: impl Fn(&str)->bool, surface: Option<&[u32]>) -> Result<()> {
     use crate::mesh_vectors::{cross,difference,unit};
     let side = uv.side;
     let byte = |v:f64| (255.*v.clamp(0.,1.)).round() as u8;
     for name in ["position","worldNormal"] {
         if !want(name) { continue; }
         let mut rgb = vec![[0;3];side*side];
-        for &i in &uv.ids {
+        for (sample,&i) in uv.ids.iter().enumerate() {
             let i=i as usize;
             rgb[uv.png_index(i)] = if name=="position" {
                 std::array::from_fn(|k|byte(f64::from(uv.points[i][k]-geo.low[k])/geo.extent))
+            } else if let Some(packed) = surface {
+                let [_,r,g,b] = packed[sample].to_le_bytes();
+                [r,g,b]
             } else {
                 geo.normals[uv.owners[i] as usize].map(|v|byte(0.5+0.5*f64::from(v)))
             };
