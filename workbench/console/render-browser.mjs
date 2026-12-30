@@ -103,3 +103,47 @@ export async function launchRenderBrowser({executablePath,args=[],timeout}={}){
   }
   return launch(args.filter(flag=>flag!==vulkan));
 }
+
+// Only the workbench opts in. Standalone CLI helpers must exit immediately.
+// Lease one process exclusively, never a page, profile or project context.
+let reuse=false,idle;
+export function enableRenderReuse(){reuse=true;}
+function takeIdle(){
+  const slot=idle;
+  idle=undefined;
+  clearTimeout(slot?.timer);
+  return slot;
+}
+export async function stopRenderReuse(){
+  reuse=false;
+  await takeIdle()?.browser.close().catch(()=>{});
+}
+export async function leaseRenderBrowser(options){
+  const key=JSON.stringify([options.executablePath,options.args]);
+  const slot=takeIdle();
+  let browser;
+  if(slot?.key===key&&slot.browser.isConnected()&&Date.now()<slot.until)browser=slot.browser;
+  else{
+    await slot?.browser.close().catch(()=>{});
+    browser=await launchRenderBrowser(options);
+  }
+  // Do not keep renewing a system fallback after the Vulkan retry deadline.
+  const until=slot?.browser===browser?slot.until:
+    options.args.includes('--use-angle=vulkan')&&retryVulkanAt>Date.now()?retryVulkanAt:Infinity;
+  let released;
+  return {browser,release(success){return released??=finish(success);}};
+  async function finish(success){
+    if(success&&reuse&&browser.isConnected()){
+      try{
+        await Promise.all(browser.contexts().map(context=>context.close()));
+        if(reuse&&!idle&&browser.isConnected()&&!browser.contexts().length){
+          const timer=setTimeout(()=>{takeIdle();void browser.close().catch(()=>{});},15000);
+          timer.unref();
+          idle={browser,key,timer,until};
+          return;
+        }
+      }catch{/* Discard the process if teardown fails. */}
+    }
+    await browser.close().catch(()=>{});
+  }
+}

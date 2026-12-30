@@ -93,3 +93,24 @@ test('software Vulkan is rejected, system fallback keeps sandbox and explicit CP
   const cpu=await launchRenderBrowser({args:['--use-angle=swiftshader']});
   assert.deepEqual(cpu.options.args,['--use-angle=swiftshader']);
 });
+
+test('workbench reuses only idle healthy processes and discards every job context',async t=>{
+  const {enableRenderReuse,leaseRenderBrowser,stopRenderReuse}=await import('../render-browser.mjs');
+  t.mock.method(chromium,'launch',async()=>({
+    open:true,pages:[],isConnected(){return this.open;},contexts(){return this.pages;},async close(){this.open=false;}
+  }));
+  enableRenderReuse();t.after(stopRenderReuse);
+  const opts={args:['--enable-gpu']},a=await leaseRenderBrowser(opts),b=await leaseRenderBrowser(opts);
+  assert.notEqual(a.browser,b.browser);
+  a.browser.pages.push({async close(){a.browser.pages=[];}});
+  await a.release(true);await b.release(false);
+  assert.equal(b.browser.open,false);
+  const c=await leaseRenderBrowser(opts);
+  assert.equal(c.browser,a.browser);assert.equal(c.browser.pages.length,0);
+  await c.release(true);
+  const d=await leaseRenderBrowser({args:['--use-angle=swiftshader']});
+  assert.equal(c.browser.open,false);
+  d.browser.pages.push({async close(){throw Error('lost');}});
+  await d.release(true);
+  assert.equal(d.browser.open,false);
+});

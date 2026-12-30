@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import {scratchRoot} from './workbench-scratch.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {hardwareRenderArgs,launchRenderBrowser} from './render-browser.mjs';
+import {hardwareRenderArgs,leaseRenderBrowser} from './render-browser.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {openRenderInputs} from './path-trace-inputs.mjs';
 import {openRenderPreview} from './render-preview.mjs';
@@ -68,19 +68,20 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
   const memoryMiB=Number.isSafeInteger(budget)&&budget>0
     ?Math.min(budget,capacity.memoryMiB):capacity.memoryMiB;
   signal?.throwIfAborted();
-  let inputs,browser,closing,timeout,preview,expired=false;
-  const closeBrowser=()=>closing??=browser?.close().catch(()=>{});
+  let inputs,lease,success=false,timeout,preview,expired=false;
+  const closeBrowser=()=>lease?.release(false);
   const onAbort=()=>void closeBrowser();
   try{
     const {width,height,bitDepth,pngSpace,exrSpace,fileFormat,oidn,device}=input.settings;
     const cpu=device==='cpu';
     const window=oidn?renderBands(input.settings,input.region)[0]:null;
     inputs=await openRenderInputs(files,{signal,oidn:window?{width:window.span,height:window.size,cpu}:undefined});
-    browser=await launchRenderBrowser({
+    lease=await leaseRenderBrowser({
       ...(process.env.ARACHNE_BROWSER?{executablePath:process.env.ARACHNE_BROWSER}:{}),
       args:cpu?['--enable-unsafe-swiftshader','--use-angle=swiftshader']:
         [...hardwareRenderArgs(),'--enable-unsafe-swiftshader']
     });
+    const {browser}=lease;
     registerBrowser?.(browser);
     signal?.addEventListener('abort',onAbort,{once:true});
     timeout=renderWatchdog(()=>{expired=true;void closeBrowser();});
@@ -192,6 +193,7 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
     }finally{
       if(scratch)await fs.rm(scratch,{recursive:true,force:true});
     }
+    success=true;
     return result;
   }catch(error){
     signal?.throwIfAborted();
@@ -201,7 +203,7 @@ async function renderAttempt(input,files,{glassMaps,signal,onSample,onDenoise,re
     timeout?.stop();
     preview?.close();
     signal?.removeEventListener('abort',onAbort);
-    await Promise.all([closeBrowser(),inputs?.close()]);
     registerBrowser?.(null);
+    await Promise.all([lease?.release(success&&!expired&&!signal?.aborted),inputs?.close()]);
   }
 }

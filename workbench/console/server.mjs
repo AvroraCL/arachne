@@ -1,3 +1,4 @@
+import {enableRenderReuse,stopRenderReuse} from './render-browser.mjs';
 import {textFonts} from './public/image-text-style.mjs';
 import {drawingUsage} from './public/drawing-links.mjs';
 import {sendWorkerBVH} from './vendor-bvh.mjs';
@@ -1375,6 +1376,7 @@ server.listen(PORT,'127.0.0.1',()=>console.log(`阿拉克涅 Web 控制台 ${loc
 const updateTimer=updates.auto?setInterval(()=>updates.auto().catch(e=>console.error(e.message)),3600000).unref():null;
 if(updateTimer)setTimeout(()=>updates.auto().catch(e=>console.error(e.message)),12000).unref();
 let stopping=false;
+enableRenderReuse();
 async function shutdown(code=0){
   if(stopping)return;
   stopping=true;clearInterval(updateTimer);updates.stop?.();
@@ -1386,6 +1388,7 @@ async function shutdown(code=0){
   stopLivePaint();stopViewport();stopModelGeometry();stopMeshWorker();
   try{flushAllProjects();}
   catch(error){console.error('退出前写入工程恢复草稿失败',error);code=1;}
+  await stopRenderReuse();
   try{await stop();}
   catch(error){console.error('无法清理工作台后台任务',error);code=1;}
   finally{
