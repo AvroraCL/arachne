@@ -1,4 +1,4 @@
-import {InstancedMesh} from 'three';
+import {InstancedMesh,Frustum,Matrix4} from 'three';
 
 // InstancedMesh normal transforms require orthogonal axes. Fall back to
 // individual draws for shear, reflections and singular transforms.
@@ -30,8 +30,10 @@ export function instanceBatches(root){
     }
     return false;
   }
-  function draw(scene,render){
-    const hidden=[],added=[];
+  const frustum=new Frustum(),clip=new Matrix4();
+  function draw(scene,render,camera){
+    let prepared=false;
+    const hidden=[],added=[],rejected=[];
     try{
       for(const g of groups){
         const {members,geometry}=g;
@@ -48,9 +50,21 @@ export function instanceBatches(root){
         for(const cohort of buckets.values()){
           if(cohort.length<2)continue;
           const start=hidden.length;
+          const cull=cohort.length>=32&&camera&&!camera.isArrayCamera&&!cohort[0].castShadow;
+          if(cull&&!prepared){
+            camera.updateWorldMatrix(true,false);
+            clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+            frustum.setFromProjectionMatrix(clip,camera.coordinateSystem,camera.reversedDepth);
+            prepared=true;
+          }
+          // Reject individual instances before upload. Keep off-camera shadow
+          // casters, explicitly unculled leaves and displaced surfaces.
           for(const m of cohort){
             m.updateWorldMatrix(true,false);
-            if(supported(m.matrixWorld))hidden.push(m);
+            if(!supported(m.matrixWorld))continue;
+            if(cull&&m.frustumCulled&&!m.material.displacementMap&&!frustum.intersectsObject(m)){
+              rejected.push(m);
+            }else hidden.push(m);
           }
           const count=hidden.length-start;
           if(count<2){hidden.length=start;continue;}
@@ -88,9 +102,11 @@ export function instanceBatches(root){
         }
         while(g.pool.length>used)g.pool.pop().dispose();
       }
+      for(const m of rejected)m.visible=false;
       for(const m of hidden)m.visible=false;
       return render();
     }finally{
+      for(const m of rejected)m.visible=true;
       for(const m of hidden)m.visible=true;
       for(const b of added)b.removeFromParent();
     }

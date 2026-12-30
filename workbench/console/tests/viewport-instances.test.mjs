@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Group,Mesh,BoxGeometry,MeshStandardMaterial,Scene} from 'three';
+import {Group,Mesh,BoxGeometry,MeshStandardMaterial,Scene,PerspectiveCamera} from 'three';
 import {instanceBatches} from '../public/viewport-instances.mjs';
 
 test('raster batches preserve picking and restore the scene even after draw failure',()=>{
@@ -42,5 +42,27 @@ test('independent opaque cohorts skip static matrices and update only moved inst
     assert.equal(attrs()[0].version,versions[0]);
     assert.deepEqual(attrs()[1].updateRanges,[{start:16,count:16}]);
   });
+  batches.dispose();
+});
+
+test('large batches cull offscreen instances, preserve shadow casters and follow camera changes',()=>{
+  const root=new Group(),scene=new Scene(),g=new BoxGeometry(),mat=new MeshStandardMaterial();
+  const camera=new PerspectiveCamera(60,1,0.1,50);
+  scene.add(root);
+  for(let i=0;i<100;i++){
+    const m=new Mesh(g,mat);
+    m.position.set(i<4?0:100,0,-5);
+    root.add(m);
+  }
+  root.children[4].frustumCulled=false;
+  const batches=instanceBatches(root);
+  const count=()=>scene.children[1].count;
+  assert.equal(batches.draw(scene,count,camera),5);
+  camera.position.x=100;
+  assert.equal(batches.draw(scene,count,camera),96);
+  assert.throws(()=>batches.draw(scene,()=>{throw Error('stop');},camera),/stop/);
+  assert.ok(root.children.every(m=>m.visible));
+  for(const m of root.children)m.castShadow=true;
+  assert.equal(batches.draw(scene,count,camera),100);
   batches.dispose();
 });

@@ -149,7 +149,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
  function drawRealtime(){
    environment?.followHull(previewModel||model,trail);
    if(!animationLook?.enabled||!toonPass||(!sequenceActive&&(unlit||inspectionChannel||maskPreview))){
-     if(batches&&!unlit&&!inspectionChannel&&!maskPreview)batches.draw(scene,drawMaterialScene);
+     if(batches&&!unlit&&!inspectionChannel&&!maskPreview)batches.draw(scene,drawMaterialScene,doc?.paint.renderLighting?.world?null:camera);
      else drawMaterialScene();
      return;
    }
@@ -226,7 +226,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   const renderRaster=()=>renderer.render(scene,camera);
   function renderAdapter(){
-    if(batches)batches.draw(scene,renderRaster);
+    if(batches)batches.draw(scene,renderRaster,camera);
     else renderRaster();
   }
   function channelBindings(material){
