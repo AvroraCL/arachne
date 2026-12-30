@@ -4,6 +4,7 @@ import {installTraceUnlit} from './trace-unlit.mjs';
 import {installGlassOptics} from './path-trace-glass.mjs';
 import {installTraceMapUsage} from './trace-map-usage.mjs';
 import {useFrameAttributes} from './trace-frame-attributes.mjs';
+import {specializeTraceShader} from './uv-selection-geometry.mjs';
 import {traceCompiler} from './trace-compiler.mjs';
 import {stableTraceLights} from './trace-sampling-sequence.mjs';
 let backend;
@@ -133,6 +134,11 @@ export async function createPathTracingEngine(renderer){
   installTraceMapUsage(engine._pathTracer.material);
   installSecondaryUv(engine._pathTracer.material);
   installTraceOcclusion(engine._pathTracer.material);
+  // Three already keys programs by ARACHNE_MAPS. Only specialize a cache
+  // miss, after all UV, atlas and motion patches, never the reusable source.
+  engine._pathTracer.material.onBeforeCompile=program=>{
+    program.fragmentShader=specializeTraceShader(program.fragmentShader,program.defines.ARACHNE_MAPS);
+  };
   // In 0.0.24 a fresh gradient reports a white top but has empty pixels.
   // Seed both poles so the first white backdrop survives the cache check.
   const background=new library.GradientEquirectTexture(16);

@@ -54,3 +54,21 @@ test('同一组通道换贴图、换顺序及更新纹理不会触发着色器�
   assert.notEqual(shader.defines.ARACHNE_MAPS,both);
   shader.dispose();left.dispose();right.dispose();a.dispose();b.dispose();
 });
+
+test('Rust specializes the final beauty and shadow material paths without altering the template',async()=>{
+  const {specializeTraceShader}=await import('../public/uv-selection-geometry.mjs');
+  const {traceMapChannels}=await import('../public/trace-map-usage.mjs');
+  const shader=setup(),template=shader.fragmentShader;
+  const solid=specializeTraceShader(template,0);
+  assert.doesNotMatch(solid,/ARACHNE_MAPS|readTextureTransform\( tex, firstTextureTransformIdx/);
+  for(const [i,name] of traceMapChannels.entries()){
+    const source=specializeTraceShader(template,1<<i);
+    const enabled=Array.from(source.matchAll(/ARACHNE_MAPS & \d+\) != 0 && material\.(\w+) != - 1/g),m=>m[1]);
+    assert.deepEqual(enabled,Array(['map','metalnessMap','transmissionMap','alphaMap'].includes(name)?2:1).fill(name));
+    assert.equal(source.split('readTextureTransform( tex, firstTextureTransformIdx').length,2);
+    assert.ok(source.includes('m.'+name+'Transform = m.'+name));
+  }
+  assert.equal(specializeTraceShader(template,65535),template);
+  assert.equal(shader.fragmentShader,template);
+  shader.dispose();
+});

@@ -112,7 +112,11 @@ export function installStudioFloor(engine){
   if(!uniforms.studioMaterial){
     uniforms.studioMaterial={value:-1};
     uniforms.studioSweep={value:new THREE.Vector4()};
-    material.onBeforeCompile=compileStudioFloor;
+    const before=material.onBeforeCompile;
+    material.onBeforeCompile=function(shader,renderer){
+      compileStudioFloor(shader);
+      before?.call(this,shader,renderer);
+    };
     material.needsUpdate=true;
   }
 }

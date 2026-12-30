@@ -2571,6 +2571,14 @@ export function sequencePaintSize(edge,slots,animated=false,memoryMiB=capacity.m
 }
 export const planRenderTextures=(sizes,limits)=>projectJSON('plan_render_textures',{sizes,limits});
 export const planTexturePages=(slots,gpuMiB,maxEdge)=>projectJSON('plan_texture_pages',{slots,gpuMiB,maxEdge});
+export function specializeTraceShader(source,mask){
+  // Older or cached kernels still have the GLSL guards.
+  if(!kernel?.specialize_trace_shader||!Number.isInteger(mask)||mask===0xffff)return source;
+  return withKernelBytes(encoder.encode(source),(pointer,length)=>{
+    const result=kernel.specialize_trace_shader(pointer,length,mask);
+    return result?kernelReply(result,bytes=>decoder.decode(bytes)):source;
+  });
+}
 export function renderTextureShader(source,layers,sequence=false){
   requireKernel();
   return withKernelBytes(encoder.encode(source),(pointer,length)=>

@@ -224,6 +224,7 @@ mod animation;
 mod numeric_expression;
 mod render_project;
 mod render_texture_atlas;
+mod trace_shader;
 mod texture_page_budget;
 mod texture_pages;
 mod coat_profile;
@@ -1854,6 +1855,14 @@ mod wasm {
             Ok(plan) => reply(&plan),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn specialize_trace_shader(pointer: *const u8, length: usize, mask: u32) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        std::str::from_utf8(bytes).ok()
+            .and_then(|source| super::trace_shader::specialize(source, mask))
+            .map_or(0, |shader| reply_bytes(shader.into_bytes()))
     }
 
     #[no_mangle]
