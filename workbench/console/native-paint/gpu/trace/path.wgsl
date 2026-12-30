@@ -3,63 +3,158 @@ struct Hit {t:f32, id:u32, uv:vec2f}
 @group(0) @binding(0) var<storage,read> tris:array<Triangle>;
 @group(0) @binding(2) var<storage,read_write> pixels:array<vec4f>;
 @group(0) @binding(3) var<uniform> config:vec4u;
+@group(0) @binding(4) var<storage,read> studio:array<vec4f>;
 var<private> state:u32;
 fn rand()->f32 {
     state=state*747796405u+2891336453u;
     let word=((state>>((state>>28u)+4u))^state)*277803737u;
     return f32((word>>22u)^word)*2.3283064e-10;
 }
-fn sphere()->vec3f {
-    let a=rand()*6.2831853;
-    let z=rand()*2.-1.;
-    let r=sqrt(max(0.,1.-z*z));
-    return vec3f(r*cos(a),r*sin(a),z);
+const PI=3.14159265;
+const GROUND=0xfffffffeu;
+const MISS=0xffffffffu;
+struct Surface { base:vec3f, metal:f32, n:vec3f, rough:f32, emission:vec3f, ao:f32 }
+fn surface(t:Triangle,uv:vec2f,face:vec3f)->Surface{
+    var n=t.na.xyz*(1.-uv.x-uv.y)+t.nb.xyz*uv.x+t.nc.xyz*uv.y;
+    n=select(face,normalize(n),dot(n,n)>1e-8);
+    n=select(n,-n,dot(n,face)<0.);
+    return Surface(t.color.xyz,t.na.w,n,t.nb.w,vec3f(t.a.w,t.b.w,t.c.w),1.);
 }
-fn radiance(eye:vec3f,ray:vec3f)->vec3f {
+fn sceneHit(o:vec3f,d:vec3f)->Hit{
+    let hit=closest(o,d);
+    if(studio[6].x>0.&&abs(d.y)>1e-8){
+        let dist=(studio[5].w-o.y)/d.y;
+        if(dist>1e-5&&dist<hit.t&&all(abs(o.xz+dist*d.xz)<vec2f(40.))){
+            return Hit(dist,GROUND,vec2f(0));
+        }
+    }
+    return hit;
+}
+fn sky(d:vec3f)->vec3f{
+    let t=0.5*d.y+0.5;
+    return studio[4].xyz*studio[4].w*(0.45+0.55*t*t);
+}
+fn frame(n:vec3f)->mat3x3f{
+    let u=normalize(cross(select(vec3f(0,1,0),vec3f(1,0,0),abs(n.y)>0.99),n));
+    return mat3x3f(u,cross(n,u),n);
+}
+fn distribution(nh:f32,a2:f32)->f32{
+    let x=nh*nh*(a2-1.)+1.;
+    return a2/(PI*x*x);
+}
+fn masking(c:f32,a2:f32)->f32{
+    return 2.*c/(c+sqrt(a2+(1.-a2)*c*c));
+}
+// BRDF times cosine, followed by the mixture sampling density.
+fn evaluate(s:Surface,v:vec3f,l:vec3f,p:f32)->vec4f{
+    let h=normalize(l+v);
+    let nv=max(dot(s.n,v),1e-4);
+    let nl=max(dot(s.n,l),0.);
+    let nh=max(dot(s.n,h),0.);
+    let vh=max(dot(v,h),1e-5);
+    let f0=mix(vec3f(0.04),s.base,s.metal);
+    let f=f0+(1.-f0)*pow(clamp(1.-vh,0.,1.),5.);
+    let alpha=s.rough*s.rough;
+    let a2=alpha*alpha;
+    let d=distribution(nh,a2);
+    let spec=f*d*masking(nv,a2)*masking(nl,a2)/(4.*nv);
+    let diffuse=(1.-f)*s.base*(1.-s.metal)*nl/PI;
+    return vec4f(diffuse+spec,mix(nl/PI,d*nh/(4.*vh),p));
+}
+fn powerWeight(a:f32,b:f32)->f32{return a*a/max(1e-20,a*a+b*b);}
+fn radiance(eye:vec3f,ray:vec3f)->vec3f{
     var o=eye;
     var d=ray;
     var throughput=vec3f(1);
     var total=vec3f(0);
+    var lastPdf=0.;
+    let count=(arrayLength(&studio)-7u)/4u;
     for(var depth=0u;depth<config.w;depth++){
-        let hit=closest(o,d);
-        if(hit.id==0xffffffffu){
-            if(depth==0u){return vec3f(0.21586);}
-            return total+throughput*(0.15+0.065*d.y);
+        let hit=sceneHit(o,d);
+        // Pair explicit area-light sampling with BSDF paths hitting an emitter.
+        if(depth>0u){
+            for(var k=7u;k<arrayLength(&studio);k+=4u){
+                let pos=studio[k];
+                if(pos.w!=0.){continue;}
+                let normal=normalize(pos.xyz);
+                let cosine=dot(d,normal);
+                if(cosine<=0.){continue;}
+                let dist=dot(pos.xyz-o,normal)/cosine;
+                if(dist<=0.||dist>=hit.t){continue;}
+                let q=o+d*dist-pos.xyz;
+                let u=studio[k+2u].xyz;
+                let v=studio[k+3u].xyz;
+                if(abs(dot(q,u))<=0.5*dot(u,u)&&abs(dot(q,v))<=0.5*dot(v,v)){
+                    let pdf=dist*dist/(cosine*length(cross(u,v))*f32(count));
+                    total+=throughput*studio[k+1u].xyz*studio[k+1u].w*powerWeight(lastPdf,pdf);
+                }
+            }
         }
-        let t=tris[hit.id];
-        let base=t.color.xyz;
-        var face=normalize(cross(t.b.xyz-t.a.xyz,t.c.xyz-t.a.xyz));
-        face=select(face,-face,dot(face,d)>0.);
-        var n=t.na.xyz*(1.-hit.uv.x-hit.uv.y)+t.nb.xyz*hit.uv.x+t.nc.xyz*hit.uv.y;
-        n=select(face,normalize(n),dot(n,n)>1e-8);
-        n=select(n,-n,dot(n,face)<0.);
-        o=o+hit.t*d+face*1.5e-5;
-        let metal=clamp(t.na.w,0.,1.);
-        let rough=clamp(t.nb.w,0.06,1.);
-        let light=normalize(vec3f(0.5,1.,0.32)+0.19*sphere());
-        let nl=max(dot(n,light),0.);
-        let diffuse=base*(1.-metal);
-        let spec=mix(vec3f(0.04),base,metal);
-        total+=throughput*vec3f(t.a.w,t.b.w,t.c.w);
-        if(nl>0.&&closest(o,light).id==0xffffffffu){
-            let h=normalize(light-d);
-            let power=2./(rough*rough)-2.;
-            let gloss=pow(max(dot(n,h),1e-6),power)*(power+2.)/8.;
-            total+=throughput*(diffuse+spec*gloss)*nl*0.31;
+        if(hit.id==MISS){
+            return total+throughput*select(sky(d),studio[4].xyz,depth==0u);
         }
-        if(depth+1u==config.w){
-            total+=throughput*(diffuse+spec)*0.15;
-            break;
-        }
-        let p=0.15+metal*0.85;
-        if(rand()<p){
-            d=normalize(reflect(d,n)+sphere()*rough*rough);
-            throughput*=spec/p;
+        var face=vec3f(0,1,0);
+        var s=Surface(studio[5].xyz,0.,face,0.78,vec3f(0),1.);
+        let point=o+d*hit.t;
+        if(hit.id==GROUND){
+            if(depth==0u){
+                let behind=dot(point.xz,studio[1].xz);
+                let sweep=1.-smoothstep(2.5/18.,1.,2.5/max(2.5,behind));
+                let fade=max(sweep,smoothstep(18.,36.,length(point.xz)));
+                total+=throughput*studio[4].xyz*fade;
+                throughput*=1.-fade;
+                if(fade>=1.){break;}
+            }
+            if(d.y>0.){face=-face;s.n=face;}
         }else{
-            d=normalize(n+sphere());
-            throughput*=diffuse/(1.-p);
+            let t=tris[hit.id];
+            face=normalize(cross(t.b.xyz-t.a.xyz,t.c.xyz-t.a.xyz));
+            face=select(face,-face,dot(face,d)>0.);
+            s=surface(t,hit.uv,face);
         }
-        if(dot(d,face)<=0.){break;}
+        s.metal=clamp(s.metal,0.,1.);
+        s.rough=clamp(s.rough,0.05,1.);
+        let p=0.25+0.75*s.metal;
+        o=point+face*1.5e-5;
+        total+=throughput*s.emission;
+        let last=depth+1u==config.w;
+        if(count!=0u){
+            let k=7u+4u*min(count-1u,u32(rand()*f32(count)));
+            let pos=studio[k];
+            let c=studio[k+1u];
+            let u=studio[k+2u];
+            let v=studio[k+3u];
+            var delta=pos.xyz-o;
+            if(pos.w==0.){delta+=u.xyz*(rand()-0.5)+v.xyz*(rand()-0.5);}
+            if(pos.w==1.){delta=normalize(pos.xyz)*1e6;}
+            let l=normalize(delta);
+            let distance2=max(1e-10,dot(delta,delta));
+            let cosine=dot(normalize(pos.xyz),l);
+            if(dot(l,s.n)>0.&&dot(l,face)>0.&&sceneHit(o,l).t>=sqrt(distance2)){
+                let bsdf=evaluate(s,-d,l,p);
+                var gain=f32(count)/distance2;
+                if(pos.w==0.){
+                    let invPdf=gain*max(0.,cosine)*length(cross(u.xyz,v.xyz));
+                    gain=invPdf*select(powerWeight(1.,bsdf.w*invPdf),1.,last);
+                }else if(pos.w==1.){gain=f32(count);}
+                else if(pos.w==3.){gain*=smoothstep(u.w,max(u.w+1e-6,v.w),cosine);}
+                total+=throughput*bsdf.xyz*c.xyz*c.w*gain;
+            }
+        }
+        if(last){break;}
+        let phi=2.*PI*rand();
+        let r=rand();
+        let spec=rand()<p;
+        let a=s.rough*s.rough;
+        let z=select(sqrt(1.-r),sqrt((1.-r)/(1.+(a*a-1.)*r)),spec);
+        let q=sqrt(max(0.,1.-z*z));
+        let h=frame(s.n)*vec3f(cos(phi)*q,sin(phi)*q,z);
+        let l=select(h,reflect(d,h),spec);
+        if(dot(l,face)<=0.||dot(l,s.n)<=0.){break;}
+        let bsdf=evaluate(s,-d,l,p);
+        lastPdf=bsdf.w;
+        throughput*=bsdf.xyz*s.ao/max(1e-8,lastPdf);
+        d=l;
     }
     return total;
 }
@@ -68,15 +163,16 @@ fn trace(@builtin(global_invocation_id) id:vec3u){
     if(any(id.xy>=config.xy)){return;}
     let index=id.y*config.x+id.x;
     let size=vec2f(config.xy);
-    let back=normalize(vec3f(1.,0.75,1.));
-    let right=normalize(cross(vec3f(0,1,0),back));
-    let up=cross(back,right);
-    let eye=back*1.12/sin(radians(19.*min(1.,size.x/size.y)));
     var value=pixels[index];
     state=index+u32(value.w)*0x9e3779b9u;
-    for(var i=0u;i<min(4u,config.z-u32(value.w));i++){
-        let xy=(vec2f(id.xy)+vec2f(rand(),rand())-size*0.5)*2.*tan(radians(19.))/size.y;
-        value=vec4f(value.xyz+radiance(eye,normalize(right*xy.x-up*xy.y-back)),value.w);
+    let steps=min(4u,config.z-u32(value.w));
+    for(var i=0u;i<steps;i++){
+        let xy=(vec2f(id.xy)+vec2f(rand(),rand())-size*0.5)*2.*studio[0].w/size.y;
+        let shift=studio[2].xyz*xy.x-studio[3].xyz*xy.y;
+        let ortho=studio[1].w!=0.;
+        let o=studio[0].xyz+select(vec3f(0),shift,ortho);
+        let d=normalize(studio[1].xyz+select(shift,vec3f(0),ortho));
+        value=vec4f(value.xyz+radiance(o,d),value.w);
     }
-    pixels[index]=vec4f(value.xyz,min(value.w+4.,f32(config.z)));
+    pixels[index]=vec4f(value.xyz,value.w+f32(steps));
 }

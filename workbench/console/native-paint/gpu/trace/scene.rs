@@ -19,7 +19,23 @@ fn load(input: impl Read) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-pub(super) fn triangles(path: &Path) -> Result<Vec<Triangle>> {
+pub(super) fn archive_input(path: &Path) -> Result<Value> {
+    if !path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("arcd"))
+    {
+        return Ok(Value::Null);
+    }
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path)?)?;
+    let manifest: Value =
+        serde_json::from_reader(archive.by_name("editable/manifest.json")?.take(32 << 20))?;
+    let paint = &manifest["paint"];
+    Ok(
+        json!({"lighting":paint["renderLighting"],"settings":{"camera":paint["renderCamera"]},"appearance":paint["renderAppearance"]}),
+    )
+}
+
+pub(super) fn triangles(path: &Path) -> Result<(Vec<Triangle>, [[f64; 3]; 2])> {
     let file = std::fs::File::open(path)?;
     let data = if path
         .extension()
@@ -123,7 +139,7 @@ pub(super) fn triangles(path: &Path) -> Result<Vec<Triangle>> {
             return Err("non-finite preview data".into());
         }
     }
-    Ok(tris)
+    Ok((tris, [lo, hi]))
 }
 
 // Preorder traversal. A miss jumps to the first node beyond the subtree.

@@ -2,6 +2,7 @@
 //! on the existing renderer until they can be reproduced here.
 mod hardware;
 mod scene;
+mod studio;
 use super::{preference, Worker};
 use serde_json::{json, Value};
 use std::{
@@ -30,6 +31,7 @@ fn render(
     triangles: &[scene::Triangle],
     nodes: &[scene::Node],
     params: [u32; 4],
+    studio: &studio::Studio,
 ) -> Result<Vec<u8>> {
     let [width, height, samples, _] = params;
     let device = &gpu.device;
@@ -58,6 +60,7 @@ fn render(
         accel.as_entire_binding()
     };
     let config = init(bytemuck::cast_slice(&params), Usage::UNIFORM);
+    let rig = init(bytemuck::cast_slice(&studio.uniforms), Usage::STORAGE);
     let size = u64::from(width) * u64::from(height) * 16;
     let create = |usage| {
         device.create_buffer(&wgpu::BufferDescriptor {
@@ -73,6 +76,10 @@ fn render(
         label: None,
         layout: &pipeline.get_bind_group_layout(0),
         entries: &[
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: rig.as_entire_binding(),
+            },
             wgpu::BindGroupEntry {
                 binding: 0,
                 resource: data.as_entire_binding(),
@@ -128,20 +135,12 @@ fn render(
         return Err("GPU preview failed".into());
     }
     let mapped = slice.get_mapped_range();
-    let mut rgb = Vec::with_capacity(size as usize / 16 * 3);
+    let mut rgb = Vec::with_capacity(size as usize / 16 * 4);
     for px in bytemuck::cast_slice::<_, [f32; 4]>(&mapped) {
         if px[3] != samples as f32 || !px.iter().all(|v| v.is_finite()) {
             return Err("incomplete sample pass".into());
         }
-        for c in &px[..3] {
-            let x = (c / px[3]).clamp(0., 1.);
-            let y = if x <= 0.0031308 {
-                12.92 * x
-            } else {
-                1.055 * x.powf(1. / 2.4) - 0.055
-            };
-            rgb.push((y * 255.).round() as u8);
-        }
+        rgb.extend(studio.display(px));
     }
     Ok(rgb)
 }
@@ -168,7 +167,9 @@ pub fn native_preview(
         return Err("preview output already exists".into());
     }
     let start = Instant::now();
-    let mut triangles = scene::triangles(model)?;
+    let input = scene::archive_input(model)?;
+    let (mut triangles, bounds) = scene::triangles(model)?;
+    let studio = studio::Studio::new(&input, bounds, width, height)?;
     let params = [width, height, samples, bounces];
     let attempt = |gpu: &Worker, triangles: &mut [scene::Triangle], ray: bool| -> Result<_> {
         let mut nodes = Vec::new();
@@ -177,7 +178,7 @@ pub fn native_preview(
         }
         let ready = start.elapsed().as_millis();
         Ok((
-            render(gpu, triangles, &nodes, params)?,
+            render(gpu, triangles, &nodes, params, &studio)?,
             ready,
             format!("{:?}", gpu.info.backend),
             if ray { "hardware" } else { "bvh" },
@@ -209,11 +210,11 @@ pub fn native_preview(
     let rendered = start.elapsed().as_millis();
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, width, height);
-    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_color(png::ColorType::Rgba);
     encoder.write_header()?.write_image_data(&rgb)?;
     std::fs::File::create_new(output)?.write_all(&bytes)?;
     Ok(
-        json!({"backend":backend,"traversal":used,"triangles":triangles.len(),"samples":samples,"setupMs":ready,"renderMs":rendered-ready,"totalMs":start.elapsed().as_millis(),"preview":output,"scope":"registration-only"}),
+        json!({"camera":studio.view,"backend":backend,"traversal":used,"triangles":triangles.len(),"samples":samples,"setupMs":ready,"renderMs":rendered-ready,"totalMs":start.elapsed().as_millis(),"preview":output,"scope":"registration-only"}),
     )
 }
 
@@ -231,7 +232,7 @@ fn validates_shader() {
 #[test]
 fn m01_bvh_covers_the_registration_once() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/m01/M-01.arcd");
-    let mut triangles = scene::triangles(&path).unwrap();
+    let (mut triangles, _) = scene::triangles(&path).unwrap();
     assert_eq!(triangles.len(), 88736);
     let mut nodes = Vec::new();
     scene::build(&mut triangles, 0, &mut nodes);
