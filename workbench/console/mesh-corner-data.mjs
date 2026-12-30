@@ -70,13 +70,14 @@ export function readCornerData(doc,part,skin,count,read){
   for(const [name,id] of Object.entries(attrs)){
     if(['POSITION','NORMAL','TEXCOORD_0'].includes(name))continue;
     const a=doc.accessors[id],type=a?.type;
-    const valid=/^TEXCOORD_[1-9]\d*$/.test(name)?type==='VEC2':
+    const valid=/^_ARACHNE_(?:[A-F0-9]{2}){1,192}$/.test(name)?type==='SCALAR'&&a.componentType===5126:
+      /^TEXCOORD_[1-9]\d*$/.test(name)?type==='VEC2':
       /^COLOR_\d+$/.test(name)?['VEC3','VEC4'].includes(type):
       ['JOINTS_0','WEIGHTS_0','TANGENT'].includes(name)&&type==='VEC4';
     if(!valid||a.count!==count)throw Error('该网格的顶点属性暂不支持编辑：'+name);
     if(name==='JOINTS_0'&&(![5121,5123].includes(a.componentType)||a.normalized))
       throw Error('蒙皮骨骼索引格式无效');
-    streams.push({name,data:read(id,type),size:Number(type[3])});
+    streams.push({name,data:read(id,type),size:type==='SCALAR'?1:Number(type[3])});
   }
   for(const [index,target] of (part.targets??[]).entries()){
     if(!target||!Object.keys(target).length)throw Error('形态键为空');
@@ -159,5 +160,5 @@ export function writeCornerData(mesh,out){
     });
   }
   return Object.fromEntries(names.map((name,i)=>[name,
-    out.attribute(buffers[i],'VEC'+sample[name].length,name==='JOINTS_0'?5123:5126)]));
+    out.attribute(buffers[i],sample[name].length===1?'SCALAR':'VEC'+sample[name].length,name==='JOINTS_0'?5123:5126)]));
 }

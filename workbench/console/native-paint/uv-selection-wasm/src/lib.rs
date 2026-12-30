@@ -885,6 +885,15 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn geometry_fields(pointer: *const u8, length: usize, header: usize) -> u64 {
+        let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
+        match super::geometry_graph::packed(bytes, header) {
+            Ok(data) => reply_bytes(data),
+            Err(error) => reply(&serde_json::json!({"error":error})),
+        }
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn geometry_graph(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         reply(&super::geometry_graph::process(bytes))

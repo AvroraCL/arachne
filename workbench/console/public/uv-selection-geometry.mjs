@@ -1884,6 +1884,13 @@ export const planArrangement=request=>projectJSON('plan_arrangement',request);
 export const planMeshFaces=request=>projectJSON('plan_mesh_faces',request);
 export const looseEdges=request=>projectJSON('loose_edges',request);
 export const modelTools=request=>projectJSON('model_tools',request);
+export function geometryFields(field,rows){
+  return projectReply('geometry_fields',field,bytes=>{
+    if(decoder.decode(bytes.subarray(0,8))!=='FIELD001')return readProjectJSON(bytes);
+    if((bytes.length-8)*9!==rows.byteLength)throw Error('属性场输出行数不符');
+    return new Float64Array(bytes.slice(8).buffer);
+  },new Uint8Array(rows.buffer,rows.byteOffset,rows.byteLength));
+}
 export const geometryGraph=request=>projectJSON('geometry_graph',request);
 export const geometryNodes=request=>projectJSON('geometry_nodes',request);
 export const modifierOrder=request=>projectJSON('modifier_order',request);

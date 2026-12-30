@@ -576,7 +576,8 @@ export function registerAreaEditors(registry,bridge){
       return true;
     }
     let previewingMesh=false;
-    const meshHooks={request:(origin,body)=>bridge.editMesh(origin,body,doc=>{
+    const meshHooks={materials:()=>[...new Set(modeler.viewportRows().flatMap(item=>item.materials))],
+      request:(origin,body)=>bridge.editMesh(origin,body,doc=>{
         if(body.operation&&!body.preview)remember(body.operation,doc);
         if(body.operation?.type==='loop'&&mode==='edit')chooseElement('edge');
         modeler.reselectMesh(doc);
