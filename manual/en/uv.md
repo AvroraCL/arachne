@@ -168,3 +168,5 @@ Extrusion checks narrow gaps if the first pass finds no space. If the atlas is s
 Each UV editor remembers the last channel viewed for each texture set. For example, copy and pack UV 2 for `Signal` on M-01, switch to `Porcelain`, then reopen the project. Switching back to `Signal` restores UV 2.
 
 Parametric graphics use the paint channel, UV 1. Select an island in a secondary channel and choose UV → 从所选 UV 创建参数化图形（涂装 UV 1）. The editor locates the graphic using the corresponding mesh corners. If different seams prevent a one-to-one match, switch to UV 1 and reselect the region. The entire selection must fit on tile 1001 in UV 1. For wireframes spanning several tiles, use UV → 导出所选 UV to save each tile separately.
+
+In 参数化图形, choose 对侧 to pair opposite panels. Selecting just one panel again keeps its mirror settings. Islands with identical bounds in UV 1 share one graphic and receive the same color where they overlap. To paint the two sides independently, first separate those islands in UV 1.

@@ -1,6 +1,6 @@
 import {layoutMarking,convertMarkingUnits} from './uv-selection-geometry.mjs';
 import {markingLayer,markKinds,markAnchors,markLimit,markControls,axisSpan,markEdits,
-  defaultMark,formatMeasure,pixelSize,markRequest,sameRegion} from './marking-layer.mjs';
+  defaultMark,formatMeasure,pixelSize,markRequest,markingTargets,sameRegion} from './marking-layer.mjs';
 import {createMarkingPreview} from './marking-preview.mjs';
 import {workspaceIcons as icons} from './workspace-icons.mjs';
 import {enhanceSelectMenu,syncSelectMenu} from './paint-select.mjs';
@@ -326,6 +326,7 @@ export function showMarkingDialog({project,slot,layer,regions=[],foreground,pare
     const prompt=editing?.convert?'应用将替换原来的单个 UV 选区，可撤销':
       layer&&layer.maskStrokes.length>1?'仅修改底图，保留后续笔触':
       layer&&(layer.visible===false||layer.maskEnabled===false)?'原图层或蒙版已隐藏':
+      targets.some(t=>t.shared>1)?'共用 UV 的区域只创建一个图形，重叠处会同时着色':
       targets.length>1?'共享尺寸和样式，镜像仅作用于当前区域':'';
     notify(invalid||note||prompt,!!invalid&&!loading);
     updateFields();
@@ -422,8 +423,11 @@ export function showMarkingDialog({project,slot,layer,regions=[],foreground,pare
         values=next.map(t=>({region:t.region,px:pixelSize(t.region),reason:'no_model'}));
       }
       targets=next.map((t,i)=>{
-        const island=islands.find(item=>sameRegion(item.region,t.region));
-        return {...values[i],label:island?.label||t.label||'选定区域',flips:t.flips,reflection:t.reflection};
+        const exact=islands.filter(item=>item.region.every((v,j)=>v===t.region[j]));
+        const shared=Math.max(t.shared??1,exact.length);
+        const island=exact[0]??islands.find(item=>sameRegion(item.region,t.region));
+        const label=shared>1?'共用 UV · '+shared+' 个岛':island?.label||t.label||'选定区域';
+        return {...values[i],label,shared,flips:t.flips,reflection:t.reflection};
       });
       current=Math.max(0,targets.length-1);
       if(auto&&targets.length){mark=defaultMark(mark.kind,currentTarget());auto=false;}
@@ -507,7 +511,7 @@ export function showMarkingDialog({project,slot,layer,regions=[],foreground,pare
   dialog.showModal();
   const preview=createMarkingPreview({root:dialog,project,doc,slot,layer,signal,pick,move,notice:m=>notify(m,true)});
   preview.setView(regions.length?'uv':glb?'model':'uv');
-  void choose(regions.map(region=>({region})),true).then(()=>{
+  void choose(markingTargets(regions),true).then(()=>{
     if(signal.aborted)return;
     if(regions.length&&targets.length)preview.setView('flat');
   });

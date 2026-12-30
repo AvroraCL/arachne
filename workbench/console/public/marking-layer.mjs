@@ -18,6 +18,19 @@ export const markKinds={
 };
 export const markAnchors=['top-left','top','top-right','left','center','right','bottom-left','bottom','bottom-right'];
 export const markLimit=16;
+// A mask addresses texture pixels. Identical bounds from stacked islands
+// are a single target, even when the islands belong to different objects.
+// Keep near matches separate so a slightly offset marking is never lost.
+export function markingTargets(regions){
+  const targets=new Map();
+  for(const region of regions){
+    const key=JSON.stringify(region),target=targets.get(key);
+    if(target)target.shared++;
+    else targets.set(key,{region,shared:1});
+  }
+  return [...targets.values()];
+}
+
 export const sameRegion=(a,b)=>!!a&&!!b&&a.every((v,i)=>Math.abs(v-b[i])<1e-7);
 export const formatMeasure=(n,places=2)=>String(Number(n.toFixed(places)));
 export const pixelSize=([l,t,r,b])=>[4096*(r-l),4096*(b-t)];

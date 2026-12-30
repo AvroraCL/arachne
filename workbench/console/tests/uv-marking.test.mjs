@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {uvTopology} from '../public/uv-topology.mjs';
+import {markingTargets} from '../public/marking-layer.mjs';
 import {markingRegions} from '../public/uv-marking.mjs';
 
 const part={node:1,primitive:0,indices:[0,1,2,3,4,5],corners:[0,1,2,3,4,5],
@@ -33,4 +34,11 @@ test('primary marking rejects mixed tiles instead of clipping the selection into
     assert.throws(()=>frame(mode,ids,null,shifted),/1001/);
   assert.deepEqual(frame(2,[0],null,shifted),[[0,0,.5,.5]]);
   assert.deepEqual(frame(3,[1]),[[.5,.5,1,1]]);
+});
+
+test('only identical paint boxes share one marking target, preserving order',()=>{
+  const a=[.1,.3,.5,.7],b=[.1,.3,.5,.70000001],c=[.1,.5,.6,.9];
+  assert.deepEqual(markingTargets([a,b,a.slice(),c,a]),[
+    {region:a,shared:3},{region:b,shared:1},{region:c,shared:1}
+  ]);
 });
