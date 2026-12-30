@@ -25,6 +25,7 @@ pub(super) fn permission(p: &str) -> bool {
             | "paint.write"
             | "design.read"
             | "file.output"
+            | "gpu.compute"
             | "file.input"
             | "animation.read"
             | "animation.write"

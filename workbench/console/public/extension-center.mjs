@@ -148,7 +148,7 @@ export async function connectExtensions(hooks){
   }
   catch(e){host.report(e.message);}
 }
-const names={'design.read':'读取参数化部件、尺寸与建模记录','file.output':'生成供下载的 CAD 文件','file.input':'读取手动选择的文件内容','render.external':'将带贴图的场景交给本机渲染器','brush.read':'读取笔刷和笔尖清单','brush.write':'创建工程笔刷','mesh.read':'读取顶点、三角面和 UV','mesh.write':'修改顶点或替换网格与 UV','render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'修改动画片段和插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
+const names={'design.read':'读取参数化部件、尺寸与建模记录','gpu.compute':'使用受限 GPU 属性场计算（可回退至 CPU）','file.output':'生成供下载的 CAD 文件','file.input':'读取手动选择的文件内容','render.external':'将带贴图的场景交给本机渲染器','brush.read':'读取笔刷和笔尖清单','brush.write':'创建工程笔刷','mesh.read':'读取顶点、三角面和 UV','mesh.write':'修改顶点或替换网格与 UV','render.read':'读取渲染信息和结果','render.run':'提交后台渲染任务','animation.read':'读取动画轨道','animation.write':'修改动画片段和插入关键帧','paint.read':'读取绘制图层','paint.write':'新建绘制层和绘制笔触','model.read':'读取模型物体','model.write':'修改网格','material.read':'读取材质','material.write':'修改材质','texture.read':'读取纹理','process':'本机程序','panel':'隔离面板'};
 const permissions=m=>m.permissions.map(k=>studio.locale==='en'?k:names[k]).join(' / ');
 function describe(parent,row){
   const m=row.manifest;

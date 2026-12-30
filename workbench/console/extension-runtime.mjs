@@ -217,7 +217,7 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
     current();
     const params={args,slots,project,revision:doc.revision,preview,...await pluginContext(doc,manifest.permissions,args,signal)};
     current();
-    const result=await rpc(entry,pkg,command,params,signal,async dir=>{
+    const invoke=()=>rpc(entry,pkg,command,params,signal,async dir=>{
       if(manifest.permissions.includes('texture.read')&&args.tiles){
         const {materializeTiles}=await import('./extension-textures.mjs');
         params.tiles=await materializeTiles(origin,doc,args.tiles,dir,signal);
@@ -225,6 +225,11 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
       current();
     },async(dir,value)=>{
       current();
+      if(Object.hasOwn(value,'gpuCompute')){
+        ensure(manifest.permissions.includes('gpu.compute'),'插件未获 GPU 计算权限');
+        ensure(!params.gpuResult&&Object.keys(value).length===1,'每次执行仅允许一个独立计算请求');
+        ensure(Array.isArray(value.gpuCompute?.rows)&&value.gpuCompute.rows.length<=131072,'插件计算最多 131072 个采样');
+      }
       if(manifest.permissions.includes('file.output')&&value.outputFormat!==undefined){
         ensure(!preview&&!Object.hasOwn(value,'edits')&&!Object.hasOwn(value,'aepAction'),'预览或修改工程时不能输出文件');
         const {publishOutput}=await import('./extension-output.mjs');
@@ -232,6 +237,15 @@ export async function executeExtension(manager,input,{read,notify,host,signal,or
       }
       return value;
     });
+    let result=await invoke();
+    if(Object.hasOwn(result,'gpuCompute')){
+      const {computeFields}=await import('./gpu-fields.mjs');
+      current();
+      const {backend,values}=await computeFields(result.gpuCompute,signal);
+      current();
+      params.gpuResult={backend,values:Array.from(values)};
+      result=await invoke();
+    }
     ({edits,...data}=result);
     if(Object.hasOwn(result,'aepAction')){
       ({action}=await nativePolicy({...policy,action:result.aepAction,edits},signal));

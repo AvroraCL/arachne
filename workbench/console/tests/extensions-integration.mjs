@@ -35,7 +35,7 @@ const server=spawn(process.execPath,['server.mjs','--port',String(port)],{
   stdio:['pipe','inherit','inherit'],env:{...process.env,ARACHNE_SERVICE_STDIN:'1',ARACHNE_PLUGIN_PYTHON:python,ARACHNE_ALLOW_EXTERNAL_DATA:'1',ARACHNE_DATA_DIR:tmp.path}
 });
 const done=once(server,'close');
-const bin=path.resolve(process.platform==='win32'?'arachne.exe':'arachne');
+const bin=process.env.ARACHNE_CLI||path.resolve(process.platform==='win32'?'arachne.exe':'arachne');
 // Do not block socket cleanup or Playwright while the CLI renders large tiles.
 const cli=async(...args)=>JSON.parse((await exec(bin,
   [...args,'--data-dir',tmp.path,'--json'],{encoding:'utf8',timeout:180000,windowsHide:true})).stdout);
@@ -350,6 +350,42 @@ try{
   assert.ok((await plugin('context','--project',project)).context.slots.includes(slot.name));
   await assert.rejects(run('camo.textures'));
   // A trusted program can propose the same typed operation, without direct access to the document.
+  // AEP fields run in the host. Check the permission boundary and one-round limit.
+  await fs.writeFile(path.join(tmp.path,'field.py'),`import json, sys
+r=json.load(sys.stdin)
+p=r["params"]
+out={"gpuCompute":{"rows":[[3,0,0,0,0,1,0,0,0]],"field":[{"type":"attribute","column":0}]}}
+if r["method"].endswith("dense"):
+    if "gpuResult" in p:
+        values=p["gpuResult"]["values"]
+        out={"count":len(values),"last":values[-1],"backend":p["gpuResult"]["backend"]}
+    else:
+        out["gpuCompute"]["rows"]=[[i,0,0,0,0,1,0,0,0] for i in range(65539)]
+if "gpuResult" in p and r["method"].endswith("sample"):
+    out={"computed":p["gpuResult"]}
+print(json.dumps({"jsonrpc":"2.0","id":r["id"],"result":out}))
+`);
+  for(const allowed of [false,true]){
+    const id=allowed?'field-ok':'field-denied';
+    const plugin={api:1,id,name:'Fields',version:'1.0.0',executable:'field.py',
+      permissions:allowed?['process','gpu.compute']:['process'],
+      commands:['sample','repeat','dense'].map(id=>({id,label:id,kind:'rpc'}))};
+    await ui({action:'install',package:await makePackage(plugin,tmp.path,['field.py'])});
+    const grant=(await ui({action:'inspect',id})).pending;
+    await ui({action:'approve',id,token:grant.token,trust:grant.digest});
+    if(!allowed)await assert.rejects(run(id+'.sample','--preview'),/GPU/);
+    else{
+      const sample=await run(id+'.sample','--preview');
+      assert.deepEqual(sample.data.computed,{backend:'cpu',values:[3]});
+      await assert.rejects(run(id+'.repeat','--preview'),/独立计算/);
+      const {data}=await run(id+'.dense','--preview');
+      assert.equal(data.count,65539);
+      assert.equal(data.last,65538);
+      assert.ok(['cpu','gpu'].includes(data.backend));
+      console.log('PASS AEP field permission, bounded continuation and dense batch',data.backend);
+    }
+    await ui({action:'remove',id});
+  }
   const rpc={api:1,id:'fade',name:'Fade',version:'1.0.0',permissions:['process','animation.read','animation.write','paint.read','file.input'],
     executable:'fade.py',commands:[{id:'apply',label:'Fade',kind:'rpc'},
       {id:'batch',label:'Batch',kind:'rpc',parameters:{source:'file'}}]};

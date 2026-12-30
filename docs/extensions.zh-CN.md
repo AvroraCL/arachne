@@ -232,3 +232,19 @@ port.postMessage({type: 'viewport.mips', chains: [{slot, levels}]}, [rgba])
 ```json
 {"aepAction":{"kind":"animation.batch","args":{"tracks":[{"track":"shape","target":"FACE_ID","keys":[{"frame":15,"values":[0.7],"interpolation":"linear"}]}]}}}
 ```
+
+## 共享属性场计算（开发版）
+
+需要对大量采样点求值时，已单独信任的本机 `rpc` 插件可以申请 `process` 和 `gpu.compute`。工作台只接受内置几何节点指令。读取工程网格仍需另行申请 `mesh.read`。
+
+第一次调用只返回计算请求。下面是 JSON-RPC 的 `result` 部分，对位置 X 乘以 2。
+
+```json
+{"gpuCompute":{"rows":[[3,0,0,0,0,1,0,0,0]],"field":[{"type":"attribute","column":0},{"type":"value","value":2},{"type":"math","operation":"multiply","a":0,"b":1}]}}
+```
+
+工作台会在新的临时目录再次启动同一命令，传入原参数和 `params.gpuResult`。本例返回 `{"backend":"cpu","values":[6]}`。请在第二次调用直接返回结果或提出工程操作，首次调用不要产生副作用。每条命令只允许一轮计算，不能与导出、写入请求合并。
+
+- 每行按顺序给出位置 XYZ、法线 XYZ、UV 和索引，共 9 个有限数值，列和指令均从 0 编号。结果按行返回最后一个节点的首分量。
+- 插件限 1 至 131,072 行，字段描述不超过 64 KiB 和 128 条指令，整个插件回执仍限 4 MiB。
+- 至少 65,536 行且不超过 32 条受支持指令时可使用 GPU 单精度计算。支持常量、列、标量四则运算、最值、重映射、向量、分量和噪波。小批量、条件、命名属性及 GPU 不可用时使用 Rust 双精度计算。精度敏感的判断请使用 CPU。不能提交自定义着色器。

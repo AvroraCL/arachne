@@ -236,3 +236,19 @@ Grant `animation.read` and `animation.write`. Get IDs from `animation.list`. Bot
 ```json
 {"aepAction":{"kind":"animation.batch","args":{"tracks":[{"track":"shape","target":"FACE_ID","keys":[{"frame":15,"values":[0.7],"interpolation":"linear"}]}]}}}
 ```
+
+## Shared field evaluation (development builds)
+
+A trusted native `rpc` command can request `process` and `gpu.compute` to evaluate geometry field instructions on numeric samples. Reading project mesh data still requires `mesh.read`.
+
+Return only the compute request on the first invocation. This JSON-RPC `result` doubles the X coordinate.
+
+```json
+{"gpuCompute":{"rows":[[3,0,0,0,0,1,0,0,0]],"field":[{"type":"attribute","column":0},{"type":"value","value":2},{"type":"math","operation":"multiply","a":0,"b":1}]}}
+```
+
+The host runs the same command again in a fresh directory with the original parameters and `params.gpuResult`. The example yields `{"backend":"cpu","values":[6]}`. Avoid side effects in the first invocation. Return the final result or proposed edit on the second. Only one round is allowed. A compute request cannot include exports or edits.
+
+- Each row contains nine finite numbers in order, position XYZ, normal XYZ, UV and index. Columns and instructions are zero-based. The host returns the first component of the last node for each row in input order.
+- Supply 1 to 131,072 rows. The graph is limited to 64 KiB and 128 instructions. The whole reply must fit in 4 MiB.
+- Batches of at least 65,536 rows and up to 32 supported instructions can use single-precision GPU arithmetic. Operations include values, columns, basic arithmetic, min/max, remapping, vectors, components and noise. Small batches, conditions, named attributes and unavailable devices use the double-precision Rust evaluator. Use CPU for precision-sensitive decisions. Custom shaders are not accepted.
