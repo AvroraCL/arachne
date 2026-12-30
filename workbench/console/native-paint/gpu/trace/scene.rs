@@ -7,7 +7,7 @@ use crate::{
 use std::io::Read;
 
 const MAX_BYTES: u64 = 512 << 20;
-pub(super) type Triangle = [[f32; 4]; 7];
+pub(super) type Triangle = [[f32; 4]; 9];
 pub(super) type Node = [[f32; 4]; 2];
 
 fn load(input: impl Read) -> Result<Vec<u8>> {
@@ -35,7 +35,11 @@ pub(super) fn archive_input(path: &Path) -> Result<Value> {
     )
 }
 
-pub(super) fn triangles(path: &Path) -> Result<(Vec<Triangle>, [[f64; 3]; 2])> {
+pub(super) fn triangles(
+    path: &Path,
+    input: &Value,
+    atlas: &atlas::Atlas,
+) -> Result<(Vec<Triangle>, [[f64; 3]; 2])> {
     let file = std::fs::File::open(path)?;
     let data = if path
         .extension()
@@ -50,6 +54,7 @@ pub(super) fn triangles(path: &Path) -> Result<(Vec<Triangle>, [[f64; 3]; 2])> {
     let hierarchy = Hierarchy::from_model(&model);
     let worlds = hierarchy.worlds()?;
     let mut tris = Vec::new();
+    let mut bound = std::collections::HashSet::new();
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for part in &model.plan.primitives {
@@ -63,15 +68,38 @@ pub(super) fn triangles(path: &Path) -> Result<(Vec<Triangle>, [[f64; 3]; 2])> {
         let cof = [cross(y, z), cross(z, x), cross(x, y)];
         let mat = &metadata["materials"][part.material as usize];
         let pbr = &mat["pbrMetallicRoughness"];
+        let name = mat["name"].as_str().unwrap_or_default();
         let mut color = [1f32; 4];
+        let slot = atlas.slots.get(name).copied().unwrap_or(0);
+        color[3] = slot as f32;
+        if slot != 0 {
+            bound.insert(slot);
+        }
+        if slot > 0 && p.uv.is_none() && atlas.words[slot..slot + 6].iter().any(|v| *v != 0) {
+            return Err("贴图材质缺少 UV".into());
+        }
+        let factors = &input["sourceMaterials"][name];
         let emissive = std::array::from_fn::<_, 3, _>(|i| {
             mat["emissiveFactor"][i].as_f64().unwrap_or(0.) as f32
         });
         for i in 0..3 {
             color[i] = pbr["baseColorFactor"][i].as_f64().unwrap_or(1.) as f32;
         }
-        let metal = pbr["metallicFactor"].as_f64().unwrap_or(1.) as f32;
-        let rough = pbr["roughnessFactor"].as_f64().unwrap_or(1.) as f32;
+        let mut metal = pbr["metallicFactor"].as_f64().unwrap_or(1.) as f32;
+        let mut rough = pbr["roughnessFactor"].as_f64().unwrap_or(1.) as f32;
+        if name != input["material"].as_str().unwrap_or_default() {
+            if factors["color"].is_string() {
+                color[..3].copy_from_slice(
+                    &studio::color(&factors["color"], "#ffffff")?.map(|v| v as f32),
+                );
+            }
+            if let Some(v) = factors["metallic"].as_f64() {
+                metal = v as f32;
+            }
+            if let Some(v) = factors["roughness"].as_f64() {
+                rough = v as f32;
+            }
+        }
         // Use the transformed local box for the same framing as the workbench.
         let mut min = [f64::INFINITY; 3];
         let mut max = [f64::NEG_INFINITY; 3];
@@ -91,7 +119,7 @@ pub(super) fn triangles(path: &Path) -> Result<(Vec<Triangle>, [[f64; 3]; 2])> {
                 difference(points[1], points[0]),
                 difference(points[2], points[0]),
             ));
-            let mut tri = [[0.; 4]; 7];
+            let mut tri = [[0.; 4]; 9];
             for i in 0..3 {
                 let n = p.normals.as_ref().map_or(face, |normals| {
                     let v = normals.vector::<3>(ids[i] as usize);
@@ -99,6 +127,11 @@ pub(super) fn triangles(path: &Path) -> Result<(Vec<Triangle>, [[f64; 3]; 2])> {
                         dot(v, [cof[0][j], cof[1][j], cof[2][j]])
                     }))
                 });
+                if let Some(uv) = &p.uv {
+                    let pair = uv.vector::<2>(ids[i] as usize);
+                    tri[7 + i / 2][i % 2 * 2..i % 2 * 2 + 2]
+                        .copy_from_slice(&pair.map(|v| v as f32));
+                }
                 tri[i] = [
                     points[i][0] as f32,
                     points[i][1] as f32,
@@ -123,6 +156,9 @@ pub(super) fn triangles(path: &Path) -> Result<(Vec<Triangle>, [[f64; 3]; 2])> {
                 hi[j] = hi[j].max(corner[j]);
             }
         }
+    }
+    if bound.len() != atlas.slots.len() {
+        return Err("模型中找不到冻结的涂装材质".into());
     }
     let size = difference(hi, lo);
     let radius = dot(size, size).sqrt() * 0.5;

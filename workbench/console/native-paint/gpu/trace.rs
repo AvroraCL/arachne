@@ -1,5 +1,5 @@
-//! Independent GLB studio preview. Project material stacks and animation stay
-//! on the existing renderer until they can be reproduced here.
+//! Shared native path tracer for registered model previews and frozen workbench frames.
+mod atlas;
 mod hardware;
 mod scene;
 mod studio;
@@ -17,6 +17,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn shader(ray: bool) -> String {
     [
         include_str!("trace/path.wgsl"),
+        include_str!("trace/texture.wgsl"),
         if ray {
             include_str!("trace/hardware.wgsl")
         } else {
@@ -32,6 +33,7 @@ fn render(
     nodes: &[scene::Node],
     params: [u32; 4],
     studio: &studio::Studio,
+    atlas: &atlas::Atlas,
 ) -> Result<Vec<u8>> {
     let [width, height, samples, _] = params;
     let device = &gpu.device;
@@ -60,6 +62,7 @@ fn render(
         accel.as_entire_binding()
     };
     let config = init(bytemuck::cast_slice(&params), Usage::UNIFORM);
+    let textures = init(bytemuck::cast_slice(&atlas.words), Usage::STORAGE);
     let rig = init(bytemuck::cast_slice(&studio.uniforms), Usage::STORAGE);
     let size = u64::from(width) * u64::from(height) * 16;
     let create = |usage| {
@@ -76,6 +79,10 @@ fn render(
         label: None,
         layout: &pipeline.get_bind_group_layout(0),
         entries: &[
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: textures.as_entire_binding(),
+            },
             wgpu::BindGroupEntry {
                 binding: 4,
                 resource: rig.as_entire_binding(),
@@ -154,12 +161,53 @@ pub fn native_preview(
     bounces: u32,
     traversal: &str,
 ) -> Result<Value> {
+    let input = scene::archive_input(model)?;
+    trace(
+        model,
+        output,
+        [width, height, samples, bounces],
+        traversal,
+        &input,
+        &Value::Null,
+    )
+}
+
+pub fn trace_frame(mut reader: impl std::io::Read, output: &Path) -> Result<()> {
+    let request: Value = serde_json::from_reader(std::io::Read::take(&mut reader, 16 << 20))?;
+    let input = &request["input"];
+    let files = &request["files"];
+    let model = Path::new(
+        files["/input/model.glb"]
+            .as_str()
+            .ok_or("missing registered model")?,
+    );
+    let settings = &input["settings"];
+    let params = serde_json::from_value(json!([
+        settings["width"],
+        settings["height"],
+        settings["samples"],
+        settings["maxBounces"]
+    ]))?;
+    let report = trace(model, output, params, "auto", input, files)?;
+    println!("{report}");
+    Ok(())
+}
+
+fn trace(
+    model: &Path,
+    output: &Path,
+    params: [u32; 4],
+    traversal: &str,
+    input: &Value,
+    files: &Value,
+) -> Result<Value> {
+    let [width, height, samples, bounces] = params;
     if !matches!(traversal, "auto" | "bvh" | "hardware")
         || width == 0
         || height == 0
         || u64::from(width) * u64::from(height) > 8_388_608
         || !(1..=256).contains(&samples)
-        || !(1..=8).contains(&bounces)
+        || !(1..=if files.is_null() { 8 } else { 32 }).contains(&bounces)
     {
         return Err("invalid preview settings".into());
     }
@@ -167,9 +215,10 @@ pub fn native_preview(
         return Err("preview output already exists".into());
     }
     let start = Instant::now();
-    let input = scene::archive_input(model)?;
-    let (mut triangles, bounds) = scene::triangles(model)?;
-    let studio = studio::Studio::new(&input, bounds, width, height)?;
+    let atlas = atlas::Atlas::new(input, files)?;
+    let texture_ms = start.elapsed().as_millis();
+    let (mut triangles, bounds) = scene::triangles(model, input, &atlas)?;
+    let studio = studio::Studio::new(input, bounds, width, height)?;
     let params = [width, height, samples, bounces];
     let attempt = |gpu: &Worker, triangles: &mut [scene::Triangle], ray: bool| -> Result<_> {
         let mut nodes = Vec::new();
@@ -178,7 +227,7 @@ pub fn native_preview(
         }
         let ready = start.elapsed().as_millis();
         Ok((
-            render(gpu, triangles, &nodes, params, &studio)?,
+            render(gpu, triangles, &nodes, params, &studio, &atlas)?,
             ready,
             format!("{:?}", gpu.info.backend),
             if ray { "hardware" } else { "bvh" },
@@ -214,7 +263,7 @@ pub fn native_preview(
     encoder.write_header()?.write_image_data(&rgb)?;
     std::fs::File::create_new(output)?.write_all(&bytes)?;
     Ok(
-        json!({"camera":studio.view,"backend":backend,"traversal":used,"triangles":triangles.len(),"samples":samples,"setupMs":ready,"renderMs":rendered-ready,"totalMs":start.elapsed().as_millis(),"preview":output,"scope":"registration-only"}),
+        json!({"textureMs":texture_ms,"maps":atlas.count,"atlasBytes":atlas.words.len()*4,"camera":studio.view,"backend":backend,"traversal":used,"triangles":triangles.len(),"samples":samples,"setupMs":ready,"renderMs":rendered-ready,"totalMs":start.elapsed().as_millis(),"preview":output,"scope":if files.is_null(){"registration-only"}else{"project"}}),
     )
 }
 
@@ -232,7 +281,12 @@ fn validates_shader() {
 #[test]
 fn m01_bvh_covers_the_registration_once() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/m01/M-01.arcd");
-    let (mut triangles, _) = scene::triangles(&path).unwrap();
+    let (mut triangles, _) = scene::triangles(
+        &path,
+        &Value::Null,
+        &atlas::Atlas::new(&Value::Null, &Value::Null).unwrap(),
+    )
+    .unwrap();
     assert_eq!(triangles.len(), 88736);
     let mut nodes = Vec::new();
     scene::build(&mut triangles, 0, &mut nodes);

@@ -1,4 +1,4 @@
-struct Triangle { a:vec4f,b:vec4f,c:vec4f,na:vec4f,nb:vec4f,nc:vec4f,color:vec4f }
+struct Triangle { a:vec4f,b:vec4f,c:vec4f,na:vec4f,nb:vec4f,nc:vec4f,color:vec4f,uv01:vec4f,uv2:vec4f }
 struct Hit {t:f32, id:u32, uv:vec2f}
 @group(0) @binding(0) var<storage,read> tris:array<Triangle>;
 @group(0) @binding(2) var<storage,read_write> pixels:array<vec4f>;
@@ -110,7 +110,7 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
             let t=tris[hit.id];
             face=normalize(cross(t.b.xyz-t.a.xyz,t.c.xyz-t.a.xyz));
             face=select(face,-face,dot(face,d)>0.);
-            s=surface(t,hit.uv,face);
+            s=materialMaps(t,hit.uv,surface(t,hit.uv,face));
         }
         s.metal=clamp(s.metal,0.,1.);
         s.rough=clamp(s.rough,0.05,1.);

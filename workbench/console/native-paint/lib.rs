@@ -6,7 +6,7 @@ pub mod capacity;
 mod gpu;
 mod gpu_fields;
 pub use gpu_fields::gpu_fields;
-pub use gpu::trace::native_preview;
+pub use gpu::trace::{native_preview,trace_frame};
 pub use gpu::configure as configure_gpu;
 
 #[no_mangle]
