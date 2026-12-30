@@ -54,13 +54,20 @@ await withUVBrowser(async({base,project,page,data,until})=>{
   assert.deepEqual(layer.channels,{color:true,metallic:false,roughness:true});
   assert.deepEqual(layer.documentMaps,{color:'first'});
   assert.ok(!(await live(enabled.revision)).equals(disabled));
-  assert.equal(await bind.textContent(),'已应用');assert.ok(await bind.isDisabled());
+  await until(async()=>await bind.textContent()==='已应用'&&await bind.isDisabled(),'材质绑定状态同步');
   const original=await undo(enabled.revision);
   assert.ok((await live(original.revision)).equals(disabled));
 
   await select('原始贴图');
   assert.equal(await bind.textContent(),'替换贴图');assert.ok(await bind.isEnabled());
   await shot('drawing-bind-replace');
+  await page.locator('[data-image-layer-id="ink"] .document-layer-select').click();
+  await canvas.hover();
+  await canvas.press((process.platform==='darwin'?'Meta':'Control')+'+t');
+  await ed.locator('.document-parameter-strip').getByRole('button',{name:'应用',exact:true}).waitFor({timeout:5000});
+  assert.ok(await bind.isDisabled(),'不能用自由变换前的旧图覆盖材质');
+  assert.equal((await read()).revision,original.revision);
+  await canvas.press('Escape');
   await bind.click();
   const applied=await updated(original.revision),replaced=applied.paint.layers.find(l=>l.name==='原始贴图');
   assert.deepEqual(replaced.documentMaps,{color:'first'});

@@ -220,6 +220,7 @@ export function createDocumentEditor(ctx,bridge){
   const destination=choice('材质引用图层',[],'',value=>{destinationChoice=value;syncBind();});
   const bind=button('应用至材质',()=>{const origin=imageSelectionOrigin(project),materialLayerId=destination.value||undefined,newLayerId=materialLayerId?undefined:crypto.randomUUID(),targetChannel=channel.value,imageName=currentDocument(project)?.name;void run(async()=>{
     if(!origin.documentId||!imageName)throw Error('请先打开图像文档');
+    if(!canSwitchImage())throw Error('请先完成或取消当前编辑，再应用至材质');
     const warning=uvGuide.bindingWarning(project.document.source.material);
     if(warning&&!window.confirm(warning))return;
     const operations=[{op:'image',action:'bind',documentId:origin.documentId,channel:targetChannel,...(materialLayerId?{materialLayerId}:{newLayerId})}];
@@ -252,10 +253,10 @@ export function createDocumentEditor(ctx,bridge){
     const layer=doc?.paint.layers.find(item=>item.id===destination.value);
     const key=channel.value,bound=layer?.documentMaps?.[key],same=!!id&&bound===id;
     const active=same&&layer.channels?.[key],replacing=bound||layer?.maps?.[key];
-    bind.disabled=!currentDocument(project)||writing()||active;
+    bind.disabled=!currentDocument(project)||writing()||layoutTransform||active;
     bind.textContent=active?'已应用':same?'启用通道':replacing?'替换贴图':'应用至材质';
     bind.setAttribute('aria-label',bind.textContent);
-    bind.title=active?'修改此贴图会同步到已绑定通道':same?'此通道已绑定当前图像，但尚未启用':
+    bind.title=layoutTransform?'请先应用或取消自由变换':active?'修改此贴图会同步到已绑定通道':same?'此通道已绑定当前图像，但尚未启用':
       replacing?'以当前图像文档替换此通道的贴图':'应用至材质';
   }
   const copy=button('复制图像选区',()=>copySelection()),paste=button('粘贴为图像层',()=>pasteSelection());
@@ -1980,7 +1981,7 @@ export function createDocumentEditor(ctx,bridge){
   moveTool=createImageMoveTool({stage,canvas,parameters,signal,rulers,selection,settings:state.move,
     onTransformState(active,linked,waiting=false){
       if(active===layoutTransform&&layoutLinked===linked&&layoutWaiting===waiting)return;
-      layoutTransform=active;layoutLinked=linked;layoutWaiting=waiting;syncToolName();
+      layoutTransform=active;layoutLinked=linked;layoutWaiting=waiting;syncToolName();syncBind();
       if(!active)restoreTool();
     },
     async warp(kind,convert){
