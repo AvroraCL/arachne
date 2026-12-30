@@ -10,10 +10,11 @@ export async function loadFilter(guided=false){
 // while the tracer accumulates, then pick up the newest complete sample.
 const interval=250;
 export function createViewportDenoiser(renderer,refresh,load=loadFilter){
-  let filter,pending,shown,unavailable=false,lastStart=-Infinity;
+  let filter,pending,shown,spare,unavailable=false,lastStart=-Infinity;
   function clear(){
     pending?.controller.abort();
     pending=null;
+    spare=null;
     shown?.texture.dispose();
     shown=null;
     lastStart=-Infinity;
@@ -21,7 +22,11 @@ export function createViewportDenoiser(renderer,refresh,load=loadFilter){
   async function run(frame,target){
     const {width,height,controller:{signal}}=frame;
     try{
-      const data=new Float32Array(width*height*4);
+      // Lease the input until both the read and inference have completed.
+      // An aborted job may still be writing after the next camera starts.
+      const length=width*height*4;
+      const data=spare?.length===length?spare:new Float32Array(length);
+      spare=null;
       // Submit the read before yielding, or the next tile may overwrite it
       // while the weights load. Never feed filtered pixels into accumulation.
       const [model]=await Promise.all([
@@ -33,9 +38,12 @@ export function createViewportDenoiser(renderer,refresh,load=loadFilter){
       if(signal.aborted)return;
       const pixels=output.data;
       restoreTraceAlpha(pixels,data,true);
-      const texture=new DataTexture(pixels,width,height,RGBAFormat,FloatType);
+      const texture=shown?.texture??new DataTexture(pixels,width,height,RGBAFormat,FloatType);
+      texture.image.data=pixels;
       texture.needsUpdate=true;
-      shown?.texture.dispose();
+      // A filter can return the input (or another view of its buffer).
+      // That storage remains live until the displayed result changes.
+      if(pixels.buffer!==data.buffer)spare=data;
       shown={texture,width,height,samples:frame.samples};
     }catch(error){
       if(signal.aborted)return;

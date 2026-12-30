@@ -36,7 +36,13 @@ pub fn library_path() -> Result<PathBuf> {
     Ok(std::env::current_exe()?.with_file_name(name))
 }
 
-pub fn denoise(pixels: &mut [u8], width: usize, height: usize, cpu: bool) -> Result<()> {
+pub fn denoise<T>(
+    pixels: &mut [u8],
+    width: usize,
+    height: usize,
+    cpu: bool,
+    consume: impl FnOnce(&[u8]) -> T,
+) -> Result<T> {
     if !(1..=8192).contains(&width)
         || !(1..=8192).contains(&height)
         || pixels.len() != width * height * 16
@@ -44,7 +50,7 @@ pub fn denoise(pixels: &mut [u8], width: usize, height: usize, cpu: bool) -> Res
         return Err("降噪图像尺寸无效".into());
     }
     // SAFETY: signatures follow oidn.h. All objects drop before the library.
-    // The device buffer owns the data during synchronous execution. FLOAT3
+    // Both storage paths outlive synchronous execution and consume(). FLOAT3
     // with a 16-byte pixel stride excludes alpha from the in-place filter.
     unsafe {
         let lib = Library::new(library_path()?)?;
@@ -83,21 +89,50 @@ pub fn denoise(pixels: &mut [u8], width: usize, height: usize, cpu: bool) -> Res
         api!(oidnCommitDevice, unsafe extern "C" fn(Handle))(device.0);
         check(device.0)?;
         let release_buffer = api!(oidnReleaseBuffer, Release);
-        let buffer = Object(
-            api!(oidnNewBuffer, unsafe extern "C" fn(Handle, usize) -> Handle)(
-                device.0,
-                pixels.len(),
-            ),
-            release_buffer,
-        );
+        // On a GPU attempt retain the original for CPU recovery. OIDN's
+        // default buffer is managed or pinned host memory, so we can send
+        // its result directly without a full-frame oidnReadBuffer copy.
+        let shared = cpu
+            && pixels.as_ptr().align_offset(4) == 0
+            && lib
+                .get::<unsafe extern "C" fn(Handle, *const c_char) -> bool>(b"oidnGetDeviceBool")
+                .is_ok_and(|get| get(device.0, c"systemMemorySupported".as_ptr()));
         check(device.0)?;
-        if buffer.0.is_null() {
-            return Err("OIDN 显存不足".into());
-        }
-        api!(
-            oidnWriteBuffer,
-            unsafe extern "C" fn(Handle, usize, usize, *const u8)
-        )(buffer.0, 0, pixels.len(), pixels.as_ptr());
+        let shared_buffer = if shared {
+            let create = api!(
+                oidnNewSharedBuffer,
+                unsafe extern "C" fn(Handle, *mut u8, usize) -> Handle
+            );
+            let candidate = Object(
+                create(device.0, pixels.as_mut_ptr(), pixels.len()),
+                release_buffer,
+            );
+            (check(device.0).is_ok() && !candidate.0.is_null()).then_some(candidate)
+        } else {
+            None
+        };
+        let shared = shared_buffer.is_some();
+        let buffer = if let Some(buffer) = shared_buffer {
+            buffer
+        } else {
+            let owned = Object(
+                api!(oidnNewBuffer, unsafe extern "C" fn(Handle, usize) -> Handle)(
+                    device.0,
+                    pixels.len(),
+                ),
+                release_buffer,
+            );
+            check(device.0)?;
+            if owned.0.is_null() {
+                return Err("OIDN 显存不足".into());
+            }
+            api!(
+                oidnWriteBuffer,
+                unsafe extern "C" fn(Handle, usize, usize, *const u8)
+            )(owned.0, 0, pixels.len(), pixels.as_ptr());
+            check(device.0)?;
+            owned
+        };
         let release_filter = api!(oidnReleaseFilter, Release);
         let filter = Object(
             api!(
@@ -145,10 +180,18 @@ pub fn denoise(pixels: &mut [u8], width: usize, height: usize, cpu: bool) -> Res
         check(device.0)?;
         api!(oidnExecuteFilter, unsafe extern "C" fn(Handle))(filter.0);
         check(device.0)?;
-        api!(
-            oidnReadBuffer,
-            unsafe extern "C" fn(Handle, usize, usize, *mut u8)
-        )(buffer.0, 0, pixels.len(), pixels.as_mut_ptr());
-        check(device.0)
+        drop(filter);
+        if shared {
+            drop(buffer);
+            return Ok(consume(pixels));
+        }
+        let data = api!(oidnGetBufferData, unsafe extern "C" fn(Handle) -> *const u8)(buffer.0);
+        check(device.0)?;
+        if data.is_null() {
+            return Err("OIDN 无法读取结果".into());
+        }
+        // The source write initialized all bytes (including alpha), and the
+        // host-visible buffer cannot be released before the callback returns.
+        Ok(consume(std::slice::from_raw_parts(data, pixels.len())))
     }
 }

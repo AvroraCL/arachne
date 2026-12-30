@@ -73,7 +73,7 @@ test('a texture request waits for a free render connection instead of being drop
   }finally{release();}
 });
 
-test('native OIDN accepts only one authenticated frame, preserves alpha and reduces noise',async t=>{
+for(const cpu of [true,false])test('native OIDN '+(cpu?'CPU':'auto')+' accepts only one authenticated frame, preserves alpha and reduces noise',async t=>{
   const library=process.env.ARACHNE_OIDN_LIBRARY||path.join(import.meta.dirname,'../oidn',
     process.platform==='win32'?'bin/OpenImageDenoise.dll':'lib/libOpenImageDenoise.'+(process.platform==='darwin'?'dylib':'so'));
   if(!existsSync(library)||!existsSync(paintToolsPath()))return t.skip('requires npm run install:oidn and the native tools');
@@ -84,7 +84,7 @@ test('native OIDN accepts only one authenticated frame, preserves alpha and redu
     frame.fill(.4+.2*seed/2**32,i,i+3);
     frame[i+3]=(i%16)/16;
   }
-  const service=await openRenderInputs({},{oidn:{width,height,cpu:true}});
+  const service=await openRenderInputs({},{oidn:{width,height,cpu}});
   t.after(()=>service.close());
   const send=(body,headers=service.headers)=>fetch(service.origin+'/denoise-oidn',{method:'POST',headers,body});
   assert.equal((await send(frame.subarray(0,4),{})).status,403);

@@ -92,21 +92,32 @@ fn serve(mut stream: TcpStream, host: &str, manifest: &Manifest) -> io::Result<(
             }
             let mut pixels = vec![0; size];
             reader.read_exact(&mut pixels)?;
-            let run = |bytes: &mut [u8], cpu| {
-                crate::oidn::denoise(bytes, config.width, config.height, cpu)
+            let mut run = |bytes: &mut [u8], cpu| {
+                crate::oidn::denoise(
+                    bytes,
+                    config.width,
+                    config.height,
+                    cpu,
+                    |output| -> io::Result<()> {
+                        write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
+                        stream.write_all(output)
+                    },
+                )
             };
-            if let Err(error) = run(&mut pixels, config.cpu).or_else(|error| {
+            // Never retry a network failure after sending response headers.
+            return match run(&mut pixels, config.cpu).or_else(|error| {
                 if config.cpu {
                     Err(error)
                 } else {
                     run(&mut pixels, true)
                 }
             }) {
-                let text = format!("OIDN 降噪失败：{error}");
-                return write!(stream,"HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",text.len());
-            }
-            write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")?;
-            return stream.write_all(&pixels);
+                Ok(sent) => sent,
+                Err(error) => {
+                    let text = format!("OIDN 降噪失败：{error}");
+                    write!(stream,"HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",text.len())
+                }
+            };
         }
     }
     if request.method != Some("GET") {

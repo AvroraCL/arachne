@@ -84,3 +84,34 @@ test('skip intermediate tiles but finish if the limit is lowered mid-pass',async
   assert.equal(reads,1);
   ai.dispose();
 });
+
+test('steady samples reuse both input and texture, cancellation keeps buffers isolated',async()=>{
+  const reads=[],jobs=[],target={width:3,height:2};
+  const ai=createViewportDenoiser({readRenderTargetPixelsAsync(t,x,y,w,h,data){
+    reads.push(data);data.fill(reads.length);
+  }},()=>{},async()=>({denoise({color}){
+    const job=Promise.withResolvers();
+    jobs.push(()=>job.resolve({output:{data:color.data.slice()}}));
+    return job.promise;
+  },dispose(){}}));
+  ai.update(target,1,true);
+  await tick();jobs[0]();await tick();
+  const first=ai.texture(target,1);
+  let disposed=0;
+  first.addEventListener('dispose',()=>disposed++);
+  ai.update(target,2,true);
+  assert.equal(reads[0],reads[1]);
+  assert.equal(first.image.data[0],1);
+  await tick();jobs[1]();await tick();
+  assert.equal(ai.texture(target,2),first);
+  assert.equal(first.image.data[0],2);
+  assert.equal(disposed,0);
+  ai.update(target,3,true);await tick();
+  ai.clear();
+  assert.equal(disposed,1);
+  ai.update(target,1,true);await tick();
+  assert.notEqual(reads[2],reads[3]);
+  jobs[3]();await tick();jobs[2]();await tick();
+  assert.equal(ai.texture(target,1).image.data[0],4);
+  ai.dispose();
+});
