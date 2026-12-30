@@ -33,6 +33,10 @@ fn render(
 ) -> Result<Vec<u8>> {
     let [width, height, samples, _] = params;
     let device = &gpu.device;
+    let limit = device.limits().max_compute_workgroups_per_dimension;
+    if width.div_ceil(8) > limit || height.div_ceil(8) > limit {
+        return Err("preview dimensions exceed GPU dispatch limits".into());
+    }
     let [pipeline] = gpu
         .pipelines("Native model preview", &shader(nodes.is_empty()), ["trace"])
         .ok_or("preview shader failed")?;
@@ -98,7 +102,17 @@ fn render(
         if batch + 1 == samples.div_ceil(4) {
             encoder.copy_buffer_to_buffer(&output, 0, &staging, 0, size);
         }
-        gpu.queue.submit([encoder.finish()]);
+        let index = gpu.queue.submit([encoder.finish()]);
+        // Keep long previews from filling the driver queue after a device loss.
+        if batch % 4 == 3 && batch + 1 < samples.div_ceil(4) {
+            device.poll(wgpu::PollType::Wait {
+                submission_index: Some(index),
+                timeout: Some(Duration::from_secs(60)),
+            })?;
+            if gpu.failed.load(Ordering::Acquire) {
+                return Err("GPU preview failed".into());
+            }
+        }
     }
     let slice = staging.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -116,7 +130,7 @@ fn render(
     let mapped = slice.get_mapped_range();
     let mut rgb = Vec::with_capacity(size as usize / 16 * 3);
     for px in bytemuck::cast_slice::<_, [f32; 4]>(&mapped) {
-        if px[3] != samples as f32 {
+        if px[3] != samples as f32 || !px.iter().all(|v| v.is_finite()) {
             return Err("incomplete sample pass".into());
         }
         for c in &px[..3] {
@@ -150,6 +164,9 @@ pub fn native_preview(
     {
         return Err("invalid preview settings".into());
     }
+    if output.try_exists()? {
+        return Err("preview output already exists".into());
+    }
     let start = Instant::now();
     let mut triangles = scene::triangles(model)?;
     let params = [width, height, samples, bounces];
@@ -167,6 +184,7 @@ pub fn native_preview(
         ))
     };
     let requested = traversal != "bvh";
+    let mut retry = requested;
     let first = Worker::for_preview(preference(), requested)
         .ok_or("native GPU unavailable".into())
         .and_then(|gpu| {
@@ -174,13 +192,14 @@ pub fn native_preview(
                 .device
                 .features()
                 .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
+            retry = ray;
             if !ray && traversal == "hardware" {
                 return Err("hardware ray queries unavailable on this GPU backend".into());
             }
             attempt(&gpu, &mut triangles, ray)
         });
     let (rgb, ready, backend, used) = match first {
-        Err(err) if traversal == "auto" && !cfg!(target_os = "macos") => {
+        Err(err) if traversal == "auto" && retry => {
             eprintln!("{err}, retrying preview with compute BVH");
             let gpu = Worker::new(preference()).ok_or("native GPU unavailable")?;
             attempt(&gpu, &mut triangles, false)?
@@ -207,4 +226,39 @@ fn validates_shader() {
             .validate(&module)
             .unwrap();
     }
+}
+
+#[test]
+fn m01_bvh_covers_the_registration_once() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/m01/M-01.arcd");
+    let mut triangles = scene::triangles(&path).unwrap();
+    assert_eq!(triangles.len(), 88736);
+    let mut nodes = Vec::new();
+    scene::build(&mut triangles, 0, &mut nodes);
+    assert_eq!(nodes[0][0][3] as usize, nodes.len());
+    let mut next = 0;
+    for (i, [lo, hi]) in nodes.iter().enumerate() {
+        if lo[3] > 0. {
+            let end = lo[3] as usize;
+            assert!(end > i + 1 && end <= nodes.len());
+            for child in &nodes[i + 1..end] {
+                for j in 0..3 {
+                    assert!(lo[j] <= child[0][j] && hi[j] >= child[1][j]);
+                }
+            }
+        } else {
+            assert_eq!(hi[3] as usize, next + 1);
+            let count = (-lo[3]) as usize;
+            assert!((1..=4).contains(&count));
+            for tri in &triangles[next..next + count] {
+                for v in &tri[..3] {
+                    for j in 0..3 {
+                        assert!(lo[j] <= v[j] && v[j] <= hi[j]);
+                    }
+                }
+            }
+            next += count;
+        }
+    }
+    assert_eq!(next, triangles.len());
 }

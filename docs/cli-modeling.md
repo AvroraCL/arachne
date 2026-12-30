@@ -237,3 +237,23 @@ arachne mesh --project <工程ID> --request edit.json --json
 CLI 的 X、Y、Z 对应 GLB 局部轴。网页沿用工作台的 Blender Z 向上显示。距离均以毫米输入，已缩放物体也按实际尺寸求值。共享材质的镜像和阵列共用 UV，独立材质槽从源 GLB 材质复制。
 
 请求中加入 `"preview":true` 可读取求值结果而不保存。预览包含 UV 和法线。大型预览可同时指定 `"previewEncoding":"indexed32"`，取得 Base64 编码的小端 Float32 顶点、法线和 UV，以及 Uint32 三角索引和高亮三角序号。用 `{"revision":2,"history":true}` 读取操作栈。修改已有记录时，沿用该项的 operation，修改参数，并在请求顶层加入从零开始的 `index`。对原件上的面或边编辑并同步到镜像和阵列时，在请求顶层加入 `"beforeModifiers":true`。后续步骤的选区无法对应时，操作会报告冲突。ZIP 保存和重开沿用 `arachne project save` 和 `arachne project open`。
+
+## 独立模型预览（开发版）
+
+检查静态模型的构图、法线和底色时，可直接从仓库根目录运行下列命令，无需打开浏览器。输出路径必须是新文件。
+
+```sh
+arachne render native-preview --model examples/m01/M-01.arcd --output m01-preview.png --width 512 --height 384 --samples 8 --bounces 2 --json
+```
+
+输入可以是 GLB，也可以是含 `registration/model.glb` 的 ARCD。预览使用注册模型的几何、法线、底色、发光及金属度和粗糙度系数，自动取景并使用固定棚灯。它不加载贴图、透明度、工程图层、后续编辑、动画或场景灯光。检查完整作品请继续使用 `render start`。
+
+- 默认 `--traversal auto` 优先尝试设备支持的硬件光线查询，失败后使用 GPU 计算着色器遍历包围盒树。需要可用的原生 GPU。显式指定 `hardware` 时不支持会报错，指定 `bvh` 可对照普通计算路径。
+- 查看回执的 `backend` 和 `traversal` 确认实际路径。`totalMs` 包括载入、初始化、渲染和写入 PNG，不含启动 CLI 进程。首次使用可能需要编译着色器。
+- 预览最多 8,388,608 像素、256 次采样和 8 次反弹。解压后的模型上限为 512 MiB，展开的三角形缓冲上限为 128 MiB。这些限制仅适用于本预览。
+
+### 几何节点计算
+
+启动工作台前设置环境变量 `ARACHNE_GPU_FIELDS=1` 可试用单精度密集噪波计算。采样数在 65,536 至 1,800,000 之间、指令不超过 32 条且噪波节点数乘采样数达到一百万时才尝试。命名属性、条件切换、小任务保留原计算方式。检查节点调试信息中的 `fieldBackend` 可确认原生求值使用了 GPU 还是 CPU。单精度误差可能改变阈值附近的结果，涉及精确选面时保留默认设置。
+
+插件可通过 [AEP 共享属性场计算](extensions.zh-CN.md#共享属性场计算开发版)单独申请受限计算权限。
