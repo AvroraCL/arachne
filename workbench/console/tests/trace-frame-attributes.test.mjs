@@ -65,3 +65,32 @@ test('only refit a resident texture and fall back to the full upload when contex
   exact(table,attrs);
   table.dispose();
 });
+
+test('resident material and triangle indices survive translations but follow reordered faces',async()=>{
+  const {PhysicalPathTracingMaterial}=await import('three-gpu-pathtracer');
+  const material=new PhysicalPathTracingMaterial();
+  const engine={_pathTracer:{material},frameReuse:{}};
+  const resident=new Map();
+  useFrameAttributes(engine,{properties:{get:key=>resident.get(key)||{}}});
+  for(const [texture,values] of [
+    [material.materialIndexAttribute,new Uint8Array([1,2,3,4,5])],
+    [material.bvh.index,new Uint32Array([1,2,3,3,4,5,6,7,8])]
+  ]){
+    const attribute=new BufferAttribute(values,1);
+    texture.updateFrom(attribute);
+    resident.set(texture,{__version:texture.version});
+    const old=texture.image.data;
+    texture.updateFrom(attribute.clone());
+    assert.equal(texture.image.data,old);
+    values[values.length-1]++;
+    texture.updateFrom(attribute);
+    assert.notEqual(texture.image.data,old);
+    const next=texture.image.data;
+    resident.delete(texture);
+    texture.updateFrom(attribute);
+    assert.notEqual(texture.image.data,next);
+    assert.deepEqual(texture.image.data,next);
+    texture.dispose();
+  }
+  material.dispose();
+});

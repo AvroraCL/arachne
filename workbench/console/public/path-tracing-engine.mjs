@@ -77,7 +77,7 @@ export async function createPathTracingEngine(renderer){
   if(!renderer.getContextAttributes())throw Error('路径追踪初始化时图形设备连接中断');
   // setScene in three-gpu-pathtracer 0.0.24 updates every GPU table, even
   // on BVH refits. Keep its geometry handling and skip unchanged tables only
-  // during synchronous export. A reordered material index always invalidates.
+  // during synchronous refits. A reordered material index always invalidates.
   class SequenceTracer extends library.WebGLPathTracer{
     setScene(...args){
       // The upstream constructor already calls setScene on an empty scene.

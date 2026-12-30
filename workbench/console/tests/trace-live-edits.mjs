@@ -61,6 +61,22 @@ export async function checkTraceEdits(page){
       material.emissiveMap=texture;
       shift(.2);
       const map=await sample();
+      const uploads=trace.textureSampling().uploads;
+      mesh.position.x=.1;
+      const moved=await sample();
+      if(trace.textureSampling().uploads!==uploads||String(moved)!==String(map))
+        throw Error('Rigid motion changed the texture or uploaded it again');
+      // Updating both transform and source in the same refit must not reuse
+      // the old atlas or material table, even for the same texture identity.
+      mesh.position.x=.2;
+      texture.image.data.set(Array.from({length:32*4},(_,i)=>[0,0,255,255][i%4]));
+      texture.needsUpdate=true;
+      const blue=await sample();
+      if(blue[2]<180||blue[0]>30||trace.textureSampling().uploads!==uploads+1)
+        throw Error('Texture update lost during a refit');
+      mesh.position.x=0;
+      for(let i=0;i<32;i++)texture.image.data.set([255,0,0,255],4*i);
+      texture.needsUpdate=true;
       texture.offset.x=.5;
       const offset=await sample();
       texture.offset.x=0;

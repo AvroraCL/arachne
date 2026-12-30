@@ -255,7 +255,6 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       holdout?'holdout':[material].flat().map(material=>material.id)
     ])]);
     const materials=[...new Set(meshes.flatMap(({material,holdout})=>holdout?[]:material))];
-    const nextMaterial=materials.map(materialRevision).join(',');
     // The same 2K HDR can otherwise be stringified into 11 MB on every frame.
     const hdr=project?.lighting?.world?.hdr;
     const rig=lightingFields(project?.lighting);
@@ -268,6 +267,10 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       setupLighting(settings,bounds,sourceLights,imported,project);
       lightingSignature=nextLighting;
     }
+    // Ground color and roughness are assigned by setupLighting, so include
+    // the receiver only after placement, even when its identity is unchanged.
+    if(showGround)materials.push(ground.material);
+    const nextMaterial=materials.map(materialRevision).join(',');
     const rebuild=nextMesh!==meshSignature;
     if(rebuild){
       for(const child of [...scene.children])if(child.isMesh)child.removeFromParent();
@@ -288,8 +291,13 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
         scene.add(surface);
       }
       if(showGround)scene.add(ground);
-      if(sequence&&!showGround)engine.setFrame(scene,tracingCamera(camera),nextMaterial===materialSignature,!lightingChanged);
-      else engine.setScene(scene,tracingCamera(camera));
+      if(meshSignature){
+        // Moving an object does not invalidate the other GPU tables. Keep
+        // dynamic sources and imported lights on the full refresh path.
+        const reuse=nextMaterial===materialSignature&&!materials.some(m=>
+          Object.values(m).some(value=>value?.isVideoTexture||value?.isRenderTargetTexture));
+        engine.setFrame(scene,tracingCamera(camera),reuse,!lightingChanged&&!imported.length);
+      }else engine.setScene(scene,tracingCamera(camera));
       syncStudioFloor(engine,showGround?ground:null);
       meshSignature=nextMesh;
     }else{

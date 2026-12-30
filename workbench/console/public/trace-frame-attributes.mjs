@@ -53,7 +53,41 @@ export function refreshFrameAttributes(texture,attributes,secondary=false){
   return true;
 }
 
+// Upstream rebuilds both integer textures on every BVH refit, even for
+// simple translations. Compare against their resident CPU arrays without
+// allocating a second copy or relying on an attribute version.
+function sameIndices(texture,attribute){
+  if(!attribute?.isBufferAttribute||attribute.normalized||attribute.isInterleavedBufferAttribute)return false;
+  const source=attribute.array,{data,width,height}=texture.image;
+  const size=texture.overrideItemSize||attribute.itemSize;
+  if((size!==1&&size!==3)||attribute.count*attribute.itemSize!==source.length||
+      !(source instanceof Uint32Array||source instanceof Uint16Array||source instanceof Uint8Array)||
+      source.constructor!==data?.constructor||!source.length||source.length%size||
+      width!==height||width!==Math.ceil(Math.sqrt(source.length/size)))return false;
+  const stride=size===3?4:1;
+  if(data.length!==width*height*stride)return false;
+  let j=0;
+  if(size===1){
+    for(;j<source.length;j++)if(source[j]!==data[j])return false;
+  }else{
+    for(let i=0;i<source.length;i+=3,j+=4){
+      if(source[i]!==data[j]||source[i+1]!==data[j+1]||source[i+2]!==data[j+2]||data[j+3]!==1)return false;
+    }
+  }
+  for(;j<data.length;j++)if(data[j]!==0)return false;
+  return true;
+}
+
 export function useFrameAttributes(engine,renderer){
+  const {materialIndexAttribute,bvh}=engine._pathTracer.material;
+  for(const texture of [materialIndexAttribute,bvh?.index]){
+    if(!texture)continue;
+    const update=texture.updateFrom;
+    texture.updateFrom=function(attribute){
+      if(engine.frameReuse&&renderer.properties.get(this).__version===this.version&&sameIndices(this,attribute))return;
+      return update.call(this,attribute);
+    };
+  }
   const table=engine._pathTracer.material.attributesArray,upload=table.updateFrom;
   table.updateFrom=function(...attributes){
     // A new texture, a pending upload, or a lost context needs all layers.
