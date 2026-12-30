@@ -379,7 +379,7 @@ export function patchLivePaintProxy(pixels,side,maps,window){
   const changed=stride===3?{scalar:maps.scalar}:maps;
   const bytes=bandRows*side*15;
   for(let band=Math.floor(y/bandRows);band*bandRows<y+h;band++)
-    packProxyBand(pixels.subarray(band*bytes,(band+1)*bytes),side,15,scale,changed,band);
+    packProxyBand(pixels.subarray(band*bytes,(band+1)*bytes),side,15,scale,changed,band,null,null,false,[x,x+w]);
   for(const map of Object.values(changed)){
     const size=map.image.width,step=side/size,left=Math.floor(x/step),right=Math.ceil((x+w)/step);
     for(let row=Math.floor(y/step);row<Math.ceil((y+h)/step);row++)

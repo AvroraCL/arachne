@@ -8,6 +8,7 @@ const LIMIT: usize = 64 << 20;
 pub(crate) enum Kind {
     Sky,
     Surface,
+    Brush(usize),
 }
 pub(crate) fn enabled(n: usize, expensive: bool) -> bool {
     (65536..=4194304).contains(&n)
@@ -19,7 +20,10 @@ pub(crate) fn compute(
     samples: &[[u32; 4]],
     grids: impl Iterator<Item = (Vec<f32>, Vec<u32>)>,
 ) -> Option<Vec<u32>> {
-    let n = samples.len();
+    let n = match kind {
+        Kind::Brush(area) => area,
+        _ => samples.len(),
+    };
     if !enabled(n, true) {
         return None;
     }
@@ -32,14 +36,15 @@ pub(crate) fn compute(
         return None;
     }
     let device = &gpu.device;
-    let entry = match kind {
-        Kind::Sky => "sky",
-        Kind::Surface => "surface",
+    let (slot, entry, source) = match kind {
+        Kind::Sky => (0, "sky", SOURCE),
+        Kind::Surface => (1, "surface", SOURCE),
+        Kind::Brush(_) => (2, "brush", include_str!("brush.wgsl")),
     };
-    let pipeline = gpu.bakes[kind as usize].get_or_insert_with(|| {
+    let pipeline = gpu.bakes[slot].get_or_insert_with(|| {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Mesh atlas"),
-            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
+            label: Some(entry),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(entry),

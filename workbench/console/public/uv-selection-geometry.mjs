@@ -2479,16 +2479,16 @@ export function packLiveTextures(pixels,stride,color,scalar,detail,normal,emissi
 
 // One upload per input band. The color output is optional and stays at source
 // resolution, while each other output is already reduced and packed for WebGL.
-export function packProxyBand(pixels,side,stride,scale,maps,first,rows=null,colorShape=null,nativeFill=false){
+export function packProxyBand(pixels,side,stride,scale,maps,first,rows=null,colorShape=null,nativeFill=false,columns=null){
   const paged=!!pixels.copyTo;
   if(!validMaterialStride(stride)||pixels.length!==(paged?side*side*stride:side*bandRows*stride)||![2,4,8].includes(scale))
     throw Error('材质缩放尺寸无效');
   // Keep the Rust reduction cells aligned to the original atlas. Cropping
   // both input and output avoids copying untouched columns across WASM.
   let left=0,width=side;
-  if(rows&&paged){
-    let lo=side,hi=0;
-    for(let row=first*bandRows;row<(first+1)*bandRows;row++){
+  if(rows||columns){
+    let [lo,hi]=columns??[side,0];
+    if(rows)for(let row=first*bandRows;row<(first+1)*bandRows;row++){
       if(!rows[2*row+1])continue;
       lo=Math.min(lo,rows[2*row]);hi=Math.max(hi,rows[2*row+1]);
     }
@@ -2508,8 +2508,9 @@ export function packProxyBand(pixels,side,stride,scale,maps,first,rows=null,colo
   const bytes=materialBuffer(length),ptr=bytes.byteOffset;
   if(width!==side){
     for(let y=0;y<bandRows;y++){
-      const start=((first*bandRows+y)*side+left)*stride;
-      pixels.copyTo(bytes.subarray(y*width*stride),start,start+width*stride);
+      const start=(((paged?first*bandRows:0)+y)*side+left)*stride;
+      if(paged)pixels.copyTo(bytes.subarray(y*width*stride),start,start+width*stride);
+      else bytes.set(pixels.subarray(start,start+width*stride),y*width*stride);
     }
   }else if(paged)pixels.copyTo(bytes,first*size,(first+1)*size);
   else bytes.set(pixels);

@@ -1,3 +1,4 @@
+mod gpu_stroke;
 use crate::brush_scatter::brush_offset;
 use crate::uv_selection::UvMask;
 use std::mem::MaybeUninit;
@@ -339,8 +340,13 @@ pub(crate) fn rasterize_uv_brush(
         gain: options.gain, roundness: options.roundness,
         cos: radians.cos(), sin: radians.sin(), grain: options.grain,
     };
-    let mut weights = vec![0.0; width * height];
-    rasterize(&brush, stroke, points, breaks, tip, texture, &mut weights);
+    let weights = if tip.pixels.is_empty() && brush.grain == 0. {
+        gpu_stroke::weights(&brush, stroke, points, breaks)
+    } else { None }.unwrap_or_else(|| {
+        let mut weights = vec![0.; width * height];
+        rasterize(&brush, stroke, points, breaks, tip, texture, &mut weights);
+        weights
+    });
     Some(([side, side, left, top, width, height], weights))
 }
 

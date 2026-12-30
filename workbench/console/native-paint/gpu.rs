@@ -75,7 +75,7 @@ pub(crate) struct Effect {
     pub mode: u8,
 }
 struct Worker {
-    bakes: [Option<wgpu::ComputePipeline>; 2],
+    bakes: [Option<wgpu::ComputePipeline>; 3],
     device: Device,
     queue: wgpu::Queue,
     passes: [[wgpu::ComputePipeline; 2]; 2],
@@ -173,7 +173,7 @@ impl Worker {
             );
         }
         Some(Self {
-            bakes: [None, None],
+            bakes: [None, None, None],
             device,
             queue,
             passes,
