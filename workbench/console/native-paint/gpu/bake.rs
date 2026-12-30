@@ -41,23 +41,11 @@ pub(crate) fn compute(
         Kind::Surface => (1, "surface", SOURCE),
         Kind::Brush(_) => (2, "brush", include_str!("brush.wgsl")),
     };
-    let pipeline = gpu.bakes[slot].get_or_insert_with(|| {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(entry),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
-        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some(entry),
-            layout: None,
-            module: &module,
-            entry_point: Some(entry),
-            compilation_options: Default::default(),
-            cache: None,
-        })
-    });
-    if gpu.failed.load(Ordering::Acquire) {
-        return None;
+    if gpu.bakes[slot].is_none() {
+        let [pipeline] = gpu.pipelines(entry, source, [entry])?;
+        gpu.bakes[slot] = Some(pipeline);
     }
+    let pipeline = gpu.bakes[slot].as_ref()?;
     let layout = pipeline.get_bind_group_layout(0);
     let upload = |contents: &[u8]| {
         device.create_buffer_init(&BufferInitDescriptor {

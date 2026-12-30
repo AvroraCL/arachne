@@ -1,10 +1,10 @@
-# 原生材质计算
+# 图形加速与回退
 
 「设置 → 系统与性能 → 图形后端」保存后重启生效。选择保存在本机，不写入工程，也不随偏好预设导出。启动时可用 `ARACHNE_GPU_BACKEND` 临时覆盖。
 
-| 值 | 材质计算 | 桌面视口 |
+| 值 | 原生计算 | 桌面视口 |
 | --- | --- | --- |
-| auto | 大块、连续的蒙版模糊优先用 GPU | Windows 和 Linux 优先探测 Vulkan |
+| auto | 根据任务量和设备状态选择 | Windows 和 Linux 优先探测 Vulkan |
 | vulkan | Windows 或 Linux 的 Vulkan | 同上 |
 | metal | macOS 的 Metal | 系统管理 |
 | dx12 | Windows 的 DirectX 12 | 系统管理 |
@@ -12,9 +12,21 @@
 
 独立浏览器的图形后端由浏览器决定。出图设备、OIDN 和原生材质计算分别选择设备。需要逐位重现 CPU 结果时请选择 CPU，GPU 与 CPU 的浮点舍入可能略有差异。
 
-原生计算只处理满足条件的连续模糊、蒙版混合和预乘 RGBA 填充滤镜。自动模式对少于三层的链、彩色滤镜和小于 524288 像素的分块保留 CPU。手动选择设备可尝试更多分块。高精度蒙版的部分混合仍由 CPU 完成。单个缓冲区上限为 32 MiB。缺少设备、设备丢失或读回超时后保留原输入，交给 CPU 重算。
+## 原生计算
 
-Vulkan 支持管线缓存时，将编译结果保存到当前用户的本机缓存目录。设备、驱动和着色器变化会产生不同的缓存键。缓存损坏时重新编译。该缓存不包含工程数据，也不控制 WebGL、WebGPU 或 Metal 的驱动缓存。
+材质滤镜支持连续模糊、蒙版混合和预乘 RGBA 填充滤镜。自动模式对少于三层的链、彩色滤镜和小于 524288 像素的分块保留 CPU。手动选择设备可尝试更多分块。高精度蒙版的部分混合仍由 CPU 完成。滤镜的单个缓冲区上限为 32 MiB。缺少设备、设备丢失或读回超时后保留原输入，交给 CPU 重算。
+
+网格贴图烘焙沿用 Rust 的原始 UV 筛选和 32 个天空方向。有效像素达到 65,536 时，AO 可在 GPU 上计算可见性。自动模式下，曲率和世界空间法线优先复用同次烘焙已启动的设备。单独烘焙小任务一般用 CPU 更快。高模向低模投射法线仍使用 CPU。
+
+大笔刷只计算笔触范围与选区相交的矩形。Rust 计算笔尖的位置、压力和间距，再将密集的圆形或椭圆形笔触分成 16 × 16 像素的小块交给 GPU。纹理笔尖、颗粒和稀疏笔触使用 CPU。烘焙和笔刷的单个 GPU 缓冲区最多 64 MiB，超过时回退到 CPU。
+
+着色器按任务首次使用时编译。Vulkan 支持管线缓存时，将编译结果保存到当前用户的本机缓存目录。设备、驱动和着色器变化会产生不同的缓存键。缓存损坏时重新编译。该缓存不包含工程数据，也不控制 WebGL、WebGPU 或 Metal 的驱动缓存。
+
+## 工作台与动画
+
+连续出图可复用同一工作台的后台浏览器。每个任务使用独立的页面和浏览器上下文。闲置 15 秒后释放进程。切换设备参数、取消或渲染失败后重新启动。独立命令退出时不会留下常驻浏览器。
+
+不透明动画可通过 WebGL 2 合并快门采样、跟踪画面运动和降低闪烁。小帧、透明帧或设备不支持时，后处理使用 Rust 参考路径。切镜时重置历史。路径追踪的时序重建继续使用视口的运动和深度数据。WebM 保存编码器报告的颜色信息，字段定义见 [Matroska 规范](https://www.rfc-editor.org/rfc/rfc9559.html#name-colour-element)。
 
 ## 本机验证
 
@@ -22,8 +34,8 @@ Vulkan 支持管线缓存时，将编译结果保存到当前用户的本机缓�
 
 ```sh
 cargo test --locked --release --lib
-cargo test --locked --release --lib gpu::tests::device_smoke -- --ignored --nocapture
-cargo test --locked --release --lib gpu_material_compare -- --ignored --nocapture
+cargo test --locked --release --lib -- --ignored gpu --nocapture
+(cd .. && ARACHNE_TEST_HARDWARE=1 node tests/animation-export-range-browser.mjs)
 ```
 
 设置 `ARACHNE_GPU_TRACE=1` 可查看设备、载入缓存的字节数及实际提交的分块。用同一 Vulkan 设备连续启动两次检查缓存复用。首次初始化时间与热运行时间应分别记录。

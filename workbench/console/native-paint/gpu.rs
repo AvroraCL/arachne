@@ -1,7 +1,7 @@
-//! Process-local compute worker for dense, already tiled material passes.
+//! Process-local compute worker for material, brush and mesh atlas passes.
 //! Keep the same backend for every band. Commit only a completed readback.
-mod cache;
 pub(crate) mod bake;
+mod cache;
 use futures_executor::block_on;
 use std::{
     sync::{
@@ -78,7 +78,8 @@ struct Worker {
     bakes: [Option<wgpu::ComputePipeline>; 3],
     device: Device,
     queue: wgpu::Queue,
-    passes: [[wgpu::ComputePipeline; 2]; 2],
+    info: wgpu::AdapterInfo,
+    passes: [Option<[wgpu::ComputePipeline; 2]>; 2],
     failed: Arc<AtomicBool>,
     buffers: Option<Buffers>,
 }
@@ -107,17 +108,8 @@ impl Worker {
         if info.device_type == wgpu::DeviceType::Cpu {
             return None;
         }
-        let path = adapter
-            .features()
-            .contains(wgpu::Features::PIPELINE_CACHE)
-            .then(|| cache::path(&info, &[SHADER, MASK, RGBA].concat()))
-            .flatten();
         let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_features: if path.is_some() {
-                wgpu::Features::PIPELINE_CACHE
-            } else {
-                wgpu::Features::empty()
-            },
+            required_features: adapter.features() & wgpu::Features::PIPELINE_CACHE,
             ..Default::default()
         }))
         .ok()?;
@@ -130,6 +122,32 @@ impl Worker {
                 eprintln!("Arachne GPU: {error}, using CPU");
             }
         }));
+        Some(Self {
+            bakes: [None, None, None],
+            device,
+            queue,
+            info,
+            passes: [None, None],
+            failed,
+            buffers: None,
+        })
+    }
+
+    // Compile only the requested family. In particular a mesh bake should
+    // not compile either of the material blur pipelines. Include the entry
+    // points since sky and surface share a WGSL module but not a cache.
+    fn pipelines<const N: usize>(
+        &self,
+        label: &str,
+        source: &str,
+        entries: [&str; N],
+    ) -> Option<[wgpu::ComputePipeline; N]> {
+        let device = &self.device;
+        let path = device
+            .features()
+            .contains(wgpu::Features::PIPELINE_CACHE)
+            .then(|| cache::path(&self.info, &format!("{}\n{source}", entries.join(","))))
+            .flatten();
         let previous = path.as_deref().and_then(cache::read);
         // SAFETY: only reload this user's wgpu get_data() output for the
         // same device, driver, wgpu version and shader. Reject torn writes.
@@ -140,23 +158,21 @@ impl Worker {
                 fallback: true,
             })
         });
-        let passes = [MASK, RGBA].map(|header| {
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("Material composite"),
-                source: wgpu::ShaderSource::Wgsl(format!("{header}\n{SHADER}").into()),
-            });
-            ["horizontal", "vertical"].map(|entry| {
-                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                    label: Some(entry),
-                    layout: None,
-                    module: &module,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    cache: cache.as_ref(),
-                })
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let pipelines = entries.map(|entry| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: None,
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: cache.as_ref(),
             })
         });
-        if failed.load(Ordering::Acquire) {
+        if self.failed.load(Ordering::Acquire) {
             return None;
         }
         if let (Some(path), Some(data)) = (path, cache.and_then(|c| c.get_data())) {
@@ -166,20 +182,13 @@ impl Worker {
         }
         if tracing() {
             eprintln!(
-                "Arachne GPU: {:?} {}, pipeline cache input {} bytes",
-                info.backend,
-                info.name,
+                "Arachne GPU: {:?} {} {label}, pipeline cache input {} bytes",
+                self.info.backend,
+                self.info.name,
                 previous.map_or(0, |b| b.len())
             );
         }
-        Some(Self {
-            bakes: [None, None, None],
-            device,
-            queue,
-            passes,
-            failed,
-            buffers: None,
-        })
+        Some(pipelines)
     }
 
     fn run(
@@ -190,6 +199,13 @@ impl Worker {
         effects: &[Effect],
     ) -> Option<()> {
         use wgpu::util::DeviceExt;
+        let slot = usize::from(channels == 4);
+        if self.passes[slot].is_none() {
+            let shader = format!("{}\n{SHADER}", [MASK, RGBA][slot]);
+            self.passes[slot] =
+                Some(self.pipelines("Material composite", &shader, ["horizontal", "vertical"])?);
+        }
+        let passes = self.passes[slot].as_ref()?;
         let device = &self.device;
         let height = values.len() / channels / width;
         let bytes = std::mem::size_of_val(values) as u64;
@@ -232,7 +248,7 @@ impl Worker {
                 contents: bytemuck::cast_slice(&params),
                 usage: Usage::UNIFORM,
             });
-            for pipeline in &self.passes[usize::from(channels == 4)] {
+            for pipeline in passes {
                 let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: None,
                     layout: &pipeline.get_bind_group_layout(0),
