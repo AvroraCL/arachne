@@ -73,6 +73,32 @@ test('render queue announces the running job without displaying an unrelated ima
   assert.equal(plan.active,false);
 });
 
+test('render history includes delivered images and cannot redirect stale selections to other jobs',()=>{
+  const jobs=[
+    {id:'fresh',type:'paint-render',status:'running'},
+    {id:'old',type:'paint-render',status:'completed',renderUrl:'/still.png'},
+    {id:'delivery',type:'paint-export',status:'completed',renderUrl:'/delivery.png'},
+    {id:'building',type:'paint-export',status:'running'},
+    {id:'failed',type:'paint-export',status:'failed'},
+    {id:'no-image',type:'paint-export',status:'completed',packageUrl:'/package.zip'},
+  ];
+  const inspect=selected=>jobViews(jobs,{view:'render',project:true,details:true,selected});
+  assert.equal(inspect().selected,0);
+  const ready=inspect('delivery');
+  assert.deepEqual(ready.visible,[0,1,2]);
+  assert.equal(ready.selected,2);
+  assert.equal(ready.result,2);
+  assert.equal(ready.active,false);
+  assert.equal(ready.retry,false);
+  for(const id of ['deleted','building','failed','no-image']){
+    const missing=inspect(id);
+    assert.equal(missing.selected,null);
+    assert.equal(missing.result,null);
+    assert.equal(missing.active,false);
+    assert.equal(missing.retry,false);
+  }
+});
+
 test('retired render jobs keep their history and no longer offer frozen retry',()=>{
   const jobs=[
     {id:'old-failed',type:'paint-render',status:'failed',revision:4,paintSettings:{textureJobId:null}},

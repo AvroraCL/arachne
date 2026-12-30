@@ -45,7 +45,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
   };
   const fit=button('适应',()=>reset(null));chromeButton(fit,'fit','适应渲染图像');fit.title='适应渲染图像 · Home / 0';
   const actual=button('100%',()=>reset(1));actual.title='原始像素比例 · 1';
-  const tasks=button('出图任务',()=>source.openJobs(job?.type==='paint-render'&&selectedId===job.id?job.id:undefined));
+  const tasks=button('出图任务',()=>source.openJobs(job&&selectedId===job.id?job.id:undefined));
   const compareButton=button('对照',toggleCompare);compareButton.title='对照同尺寸渲染 · C';
   const compareSelect=el('select');compareSelect.setAttribute('aria-label','对照参考渲染');compareSelect.dataset.searchable='false';
   compareSelect.onchange=()=>{referenceId=compareSelect.value||null;sync();onChange();};

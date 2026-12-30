@@ -92,7 +92,7 @@ export function createPaintRenderResults({read,run,post,settings,captureRenderSe
       selected.render?.oidn?'已使用 OIDN 降噪':'',
       selected.render?.textureSampling?.reduced
         ?'受设备或内存预算限制，实际贴图最大尺寸 '+selected.render.textureSampling.atlas.join(' × '):'',
-    ].filter(Boolean).join('\n'):'渲染会使用工程当前的模型、材质和 4K 贴图。';
+    ].filter(Boolean).join('\n'):selectedId?'所选出图任务已不可用，请从任务记录选择其他结果。':'渲染会使用工程当前的模型、材质和 4K 贴图。';
     if(info.textContent!==detail)info.textContent=detail;
     log.hidden=!selected;
     if(selected)log.href=`/api/projects/${projectId}/jobs/${selected.id}/files/run.log`;
@@ -114,7 +114,7 @@ export function createPaintRenderResults({read,run,post,settings,captureRenderSe
         button.type='button';button.dataset.job=job.id;
         button.setAttribute('aria-pressed',String(job.id===selected?.id));
         const label=document.createElement('span'),when=document.createElement('small');
-        label.textContent=[job.extensionRenderer?.id,job.paintSettings?.viewLayer,job.renderBookmark?.name,`r${job.revision}`,statusLabels[job.status]||job.status].filter(Boolean).join('　');
+        label.textContent=[job.type==='paint-export'?'交付':'',job.extensionRenderer?.id,job.paintSettings?.viewLayer,job.renderBookmark?.name,`r${job.revision}`,statusLabels[job.status]||job.status].filter(Boolean).join('　');
         when.textContent=renderOutputId(job)+'　'+new Date(job.created).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
         button.append(label,when);
         button.onclick=()=>{selectedId=job.id;error.textContent='';sync();};
