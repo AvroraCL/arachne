@@ -3,7 +3,9 @@ import {chromium} from 'playwright-core';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 
-const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER});
+const hardware=process.env.ARACHNE_TEST_HARDWARE==='1';
+const args=hardware?(await import('../render-browser.mjs')).hardwareRenderArgs():[];
+const browser=await chromium.launch({executablePath:process.env.ARACHNE_BROWSER,args});
 try{
   const page=await browser.newPage();
   await page.route('**/*',route=>{
@@ -19,6 +21,47 @@ try{
     return route.fulfill({path,contentType:name.endsWith('.wasm')?'application/wasm':'application/javascript'});
   });
   await page.goto('http://localhost/');
+  if(hardware){
+    const errors=await page.evaluate(async()=>{
+      const {gpuExposure}=await import('/animation-gpu-exposure.mjs');
+      const {createExposure}=await import('/uv-selection-geometry.mjs');
+      const width=337,height=183;
+      const c=document.createElement('canvas');
+      c.width=width;c.height=height;
+      const ctx=c.getContext('2d');
+      const read=()=>ctx.getImageData(0,0,width,height).data;
+      const errors=[];
+      for(const [blur,temporal] of [[false,true],[true,false],[true,true]]){
+        const gpu=gpuExposure(width,height,blur,temporal);
+        if(!gpu)throw Error('GPU exposure unavailable');
+        const wasm=createExposure(width,height,blur,temporal);
+        let max=0;
+        try{
+          for(let frame=0;frame<6;frame++){
+            const count=blur?4:1,reset=frame===0||frame===3;
+            let pixels;
+            for(let i=0;i<count;i++){
+              ctx.fillStyle=frame<3?'#303030':'#363636';
+              ctx.fillRect(0,0,width,height);
+              ctx.fillStyle=frame%2?'#d16531':'#d66732';
+              ctx.fillRect(11+frame*4+i,37,111,58);
+              pixels=read();
+              if(blur)wasm.add(pixels,1/count);
+              gpu.sample(c,i,count);
+            }
+            wasm.finish(pixels,.65,reset);
+            gpu.finish(ctx,.65,reset);
+            const result=read();
+            for(let i=0;i<pixels.length;i++)max=Math.max(max,Math.abs(result[i]-pixels[i]));
+          }
+        }finally{gpu.dispose();wasm.dispose();}
+        errors.push(max);
+      }
+      return errors;
+    });
+    assert.ok(errors.every(value=>value<=1),String(errors));
+    console.log('PASS GPU temporal, shutter, cuts and partial motion blocks',errors);
+  }
   const cases=await page.evaluate(async()=>{
     const {exportFrames}=await import('/animation-export.mjs');
     const {mp4Header}=await import('/uv-selection-geometry.mjs');

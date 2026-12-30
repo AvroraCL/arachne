@@ -24,7 +24,7 @@ void main(){
   float z=mod(abs(motion.z),4096.);
   float expected=floor(abs(motion.z)/4096.);
   vec2 uv=vUv+motion.xy/size;
-  if(!reset&&z>0.&&all(greaterThanEqual(uv,vec2(0.)))&&all(lessThan(uv,vec2(1.)))){
+  if(!reset&&strength>0.&&z>0.&&all(greaterThanEqual(uv,vec2(0.)))&&all(lessThan(uv,vec2(1.)))){
     vec2 h=uv*vec2(textureSize(history,0))-.5;
     ivec2 q=ivec2(floor(h));
     vec2 w=fract(h);
@@ -32,14 +32,16 @@ void main(){
     float valid=0.;
     for(int i=0;i<4;i++){
       ivec2 delta=ivec2(i%2,i/2);
-      vec4 old=texelFetch(history,clamp(q+delta,ivec2(0),textureSize(history,0)-1),0);
       vec2 weights=mix(1.-w,w,vec2(delta));
       float k=weights.x*weights.y;
+      if(k==0.)continue;
+      vec4 old=texelFetch(history,clamp(q+delta,ivec2(0),textureSize(history,0)-1),0);
       if(abs(old.a-expected)<=2.){
         sum+=old.rgb*k;
         valid+=k;
       }
     }
+    if(valid<=0.){gl_FragColor=vec4(color,z);return;}
     vec3 prior=sum/max(valid,1.e-6);
     vec3 lo=min(min(a,b),min(c,d)),hi=max(max(a,b),max(c,d));
     vec3 pad=.05*color+vec3(.001);

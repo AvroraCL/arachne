@@ -1,3 +1,4 @@
+import {gpuExposure} from './animation-gpu-exposure.mjs';
 import {useTraceHistory} from './trace-temporal.mjs';
 import {timingDelta} from './animation-receipt.mjs';
 import {studio} from './studio-runtime.mjs';
@@ -413,9 +414,15 @@ export function createSession(project,getView,error,previewPending){
       const capture=view.beginAnimationExport(width,height,options,stopped);
       const {blur=1,shutter=.5,temporal=0}=options;
       const animatedTime=snapshot.simulation||doc().paint.renderLighting?.world?.ocean;
-      let last='',previous,previousCamera,exposure;
+      let last='',previous,previousCamera,exposure,gpu;
+      const cpu=()=>createExposure(width,height,blur>1,!!temporal);
       try{
-        if(!options.matte&&(blur>1||(temporal&&!useTraceHistory(options))))exposure=createExposure(width,height,blur>1,!!temporal);
+        if(!options.matte&&(blur>1||(temporal&&!useTraceHistory(options)))){
+          // At small sizes a single temporal pass costs less on the CPU.
+          if(!options.transparent&&!['cpu','default'].includes(studio.gpuBackend)&&width*height>=(blur>1?262144:1048576))
+            gpu=gpuExposure(width,height,blur>1,!!temporal);
+          if(!gpu)exposure=cpu();
+        }
         await exportFrames({type,width,height,audio,clip:snapshot,progress,cancelled:stopped,stamp,options,directory,
           draw:async(n,canvas)=>{
             frame=n;sample(step,end);
@@ -448,29 +455,42 @@ export function createSession(project,getView,error,previewPending){
               signature=keys.join('\n');
             }
             if(signature===last&&!temporal&&!options.matte)return true;
-            const ctx=exposure&&canvas.getContext('2d',{willReadFrequently:true});
-            let image;
-            for(const [i,p] of poses.entries()){
-              pose=p;
-              if(times)frame=times[i];
-              await display();
-              frame=n;
-              if(stopped())throw Error('已停止导出');
-              const quota=j=>Math.floor(j*options.samples/poses.length);
-              await capture.draw(canvas,Math.max(1,quota(i+1)-quota(i)),reset,i,poses.length);
-              if(ctx){
-                image=ctx.getImageData(0,0,width,height);
-                if(blur>1)exposure.add(image.data,1/poses.length);
+            retry:for(;;){
+              const ctx=(exposure||gpu)&&canvas.getContext('2d',gpu?{}:{willReadFrequently:true});
+              let image;
+              for(const [i,p] of poses.entries()){
+                pose=p;
+                if(times)frame=times[i];
+                await display();
+                frame=n;
+                if(stopped())throw Error('已停止导出');
+                const quota=j=>Math.floor(j*options.samples/poses.length);
+                await capture.draw(canvas,Math.max(1,quota(i+1)-quota(i)),reset,i,poses.length);
+                if(gpu){
+                  try{
+                    gpu.sample(canvas,i,poses.length);
+                    if(i===poses.length-1)gpu.finish(ctx,temporal,reset);
+                  }catch(error){
+                    // Replay this entire shutter on CPU, never a partial sum.
+                    console.warn('动画后处理改用 Rust',error);
+                    gpu.dispose();gpu=null;exposure=cpu();
+                    continue retry;
+                  }
+                }else if(ctx){
+                  image=ctx.getImageData(0,0,width,height);
+                  if(blur>1)exposure.add(image.data,1/poses.length);
+                }
               }
-            }
-            if(ctx){
-              exposure.finish(image.data,temporal,reset);
-              ctx.putImageData(image,0,0);
+              if(exposure){
+                exposure.finish(image.data,temporal,reset);
+                ctx.putImageData(image,0,0);
+              }
+              break;
             }
             last=signature;
             if(options.matte)return capture.finishMatte();
           }});
-      }finally{exposure?.dispose();capture.close();}
+      }finally{gpu?.dispose();exposure?.dispose();capture.close();}
     }finally{exporting=false;if(!disposed)seek(id===projectId?before:frame,'all');}
   }
   function sceneSelection(){
