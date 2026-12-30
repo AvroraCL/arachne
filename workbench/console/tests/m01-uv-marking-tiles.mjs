@@ -23,10 +23,9 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     return response.json();
   };
   const {layout}=await update({preview:true,uvMaterial:'Porcelain',uvSet:0});
-  const first=layout[0];
-  await update({operation:{type:'uvEdit',material:'Porcelain',udim:true,changes:[{
-    node:first.node,primitive:first.primitive,points:first.vertices.map(([u,v],i)=>[i,u+1,v-1])
-  }]}});
+  await update({operation:{type:'uvEdit',material:'Porcelain',udim:true,changes:layout.map(({node,primitive,vertices},part)=>({
+    node,primitive,points:vertices.map(([u,v],i)=>[i,(part ? .1:1.1)+u*.8,(part ? .1:-.9)+v*.8])
+  }))}});
   await a.load(project);
 
   const shot=async name=>{
@@ -72,4 +71,40 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   await rejected('1012');
   assert.equal((await read()).revision,before.revision);
   console.log('PASS M-01 mixed tile faces retain both native sheet sizes and cannot produce a cropped marking');
+  const readUV=async()=>(await update({preview:true,uvMaterial:'Porcelain',uvSet:0})).layout;
+  const initial=await readUV();
+  const status=()=>a.editor.locator('.uv-notice').textContent();
+  await a.key('4');await a.key('a');
+  await a.menu('移动 UV 时保持涂装');await a.key('ArrowRight');
+  assert.match(await status(),/同一瓦片/);
+  await a.menu('移动 UV 时保持涂装');
+  for(const key of ['g','x','p','-','9','9','9','9','Enter'])await a.key(key);
+  assert.match(await status(),/超出贴图范围/);
+  await a.key('Escape');
+  assert.equal((await read()).revision,before.revision);
+  for(const [mode,keys,dx,dy] of [['4',['ArrowRight'],1,0],['3',['Shift+ArrowUp'],0,-10],['1',['g','y','p','2','Enter'],0,-2]]){
+    await a.key(mode);await a.key('a');
+    const revision=(await read()).revision;
+    const pending=page.waitForResponse(r=>r.url().endsWith('/paint/mesh-edit')&&r.request().postData().includes('changes'));
+    for(const key of keys){
+      if(key==='Enter'){
+        assert.match(await status(),/移动 V .*2 px/);
+        await shot('mixed-pixels');
+      }
+      await a.key(key);
+    }
+    assert.ok((await pending).ok());
+    const after=await readUV();
+    for(const [part,row] of after.entries())for(const [id,[u,v]] of row.vertices.entries()){
+      const [x,y]=initial[part].vertices[id],side=part?512:4096;
+      assert.ok(Math.abs((u-x)*side-dx)<.001&&Math.abs((v-y)*side-dy)<.001,keys+' '+part+' '+id);
+    }
+    await until(async()=>/^UV 1/.test(await a.summary.textContent())&&!(await status()).includes('正在更新'),'保存微调');
+    const loaded=page.waitForResponse(r=>r.url().endsWith('/paint/mesh-edit')&&r.request().postData().includes('uvLayout32'));
+    await a.key('Control+z');await loaded;
+    await until(async()=>(await read()).revision===revision+2,'单步撤销');
+    assert.deepEqual(await readUV(),initial);
+    await until(async()=>/^UV 1/.test(await a.summary.textContent()),'已撤销');
+    console.log('PASS M-01 mixed tile pixel move and undo',keys);
+  }
 });

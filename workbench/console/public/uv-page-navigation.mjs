@@ -81,10 +81,12 @@ export function pixelReadout([u,v],layout,base){
 }
 
 export function pageDimensions(layout,page,base){
-  const tile=layout.tiles.find(t=>t.number===page);
+  return tileDimensions(layout,layout.tiles.find(t=>t.number===page),base);
+}
+function tileDimensions(layout,tile,base){
   // A shared material may have a rectangular source. Only an explicit
   // primary tile resolution overrides that aspect and the base dimensions.
-  if(!tile||page===1001&&!tile.size)return base;
+  if(!tile||tile.number===1001&&!tile.size)return base;
   const side=tile.size??layout.size;
   return [side,side];
 }
@@ -118,6 +120,42 @@ function crossed(first,last,sides,emit){
     const tile=udimAt(x,y)??udimAt(x-1e-8,y+1e-8);
     if(tile)emit(tile.number);
   }
+}
+
+// A pixel translation has one scale per source chart. Resolve it before
+// preview moves any point across a tile border. Connected charts and
+// shared points cannot take two different offsets on the same axis.
+export function pixelGrids(mesh,vertices,islands,layout,base){
+  const sizes=new Map();
+  for(const tile of layout.tiles){
+    const size=tileDimensions(layout,tile,base);
+    if(size.some((n,i)=>n!==base[i]))sizes.set(tile.number,size);
+  }
+  if(!sizes.size)return;
+  const {ids}=chartPages(mesh),spanning=new Map();
+  if(ids.includes(undefined))for(const edge of mesh.edges){
+    if(ids[edge.island]||islands&&!islands.has(edge.island))continue;
+    const [a,b]=edge.ids;
+    crossed(mesh.points[a],mesh.points[b],edge.tileSides,page=>{
+      const size=sizes.get(page)??base,prev=spanning.get(edge.island);
+      if(!prev)spanning.set(edge.island,size.slice());
+      else for(let i=0;i<2;i++)if(prev[i]!==size[i])prev[i]=0;
+    });
+  }
+  const grids=base.map(()=>new Uint16Array(mesh.points.length));
+  for(const [chart,group] of mesh.groups[3].entries()){
+    if(islands&&!islands.has(chart))continue;
+    const size=ids[chart]?(sizes.get(ids[chart])??base):spanning.get(chart);
+    for(const id of group)if(islands||vertices.has(id)){
+      for(let i=0;i<2;i++){
+        const grid=grids[i];
+        if(!grid)continue;
+        if(!size?.[i]||grid[id]&&grid[id]!==size[i])grids[i]=null;
+        else grid[id]=size[i];
+      }
+    }
+  }
+  return grids;
 }
 
 export function layoutEdges(mesh,only,edges=mesh.edges,occupied){

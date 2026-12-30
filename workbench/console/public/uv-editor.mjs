@@ -8,7 +8,7 @@ import {atlasTiles} from './uv-atlas-tiles.mjs';
 import {drawingSelectionMenu} from './uv-drawing-pages.mjs';
 import {selectionPage,editScope} from './uv-edit-scope.mjs';
 import {tilePaintBindings,insideTile} from './uv-tile-paint.mjs';
-import {layoutEdges,navigationPages,pageIslands,centeredPage,pagePosition,pageDimensions,pixelReadout,tileOrigin} from './uv-page-navigation.mjs';
+import {layoutEdges,pixelGrids,navigationPages,pageIslands,centeredPage,pagePosition,pageDimensions,pixelReadout,tileOrigin} from './uv-page-navigation.mjs';
 import {uvTexturePages} from './uv-texture-pages.mjs';
 import {createEditorSidebar} from './editor-sidebar.mjs';
 import {createUVSidebar} from './uv-sidebar.mjs';
@@ -884,11 +884,27 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const scope=scopeForEdit();
     if(!scope)return;
     const {size,operation}=scope;
-    const edit=uvTransform(mesh,vertices,operation.udim,size[1]/size[0],mode===3?selected:null,operation.tile);
+    const islands=mode===3?selected:null;
+    const grids=kind==='move'&&!scope.page&&pixelGrids(mesh,vertices,islands,textureLayout(project.document,scope.material),size);
+    const edit=uvTransform(mesh,vertices,operation.udim,size[1]/size[0],islands,operation.tile);
     const pivot=options.cursorPivot?cursor:edit.center;
     const start=point??[pivot[0]+.15,pivot[1]];
-    transform={kind,scope,edit,pivot,start,valid:true,origin:project.origin(),axis:'',entry:'',pixels:!!options.pixelUnits};
+    transform={kind,scope,edit,grids,pivot,start,valid:true,origin:project.origin(),axis:'',entry:'',pixels:!!options.pixelUnits};
     message='移动鼠标或输入数值，'+(kind==='rotate'?'角度':kind==='move'?'X / Y 限轴，P 切换像素':'X / Y 限轴')+'，Enter 确认，Esc 取消';refresh();
+  }
+  function previewPixels(axis,amount){
+    const {edit,grids,scope}=transform;
+    if(grids&&!grids[axis]){
+      if(transform.entry){edit.restore();transform.valid=false;}
+      else cancel();
+      message='同一岛或共用顶点跨越不同像素尺寸，请分开选择或用 UV 单位移动';
+      refresh();return;
+    }
+    const distance=amount/scope.size[axis];
+    transform.valid=grids?edit.previewPixels(axis,amount,grids[axis]):edit.preview(axis?[0,distance]:[distance,0]);
+    if(!transform.entry){void commit();return;}
+    if(!transform.valid)message+='，超出贴图范围，调整数值或 Esc 取消';
+    refresh();
   }
   function preview(point,event){
     const {kind,start,pivot,edit,axis,entry,pixels,scope:{size}}=transform;
@@ -901,9 +917,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
       }
       dx=dy=0;
       if(kind==='move'){
-        const distance=pixels?amount/size[axis==='y'?1:0]:amount;
-        if(axis==='y')dy=-distance;else dx=distance;
         message='移动 '+label+'  '+entry+(pixels?' px':' UV')+'　P 切换单位';
+        if(pixels)return previewPixels(axis==='y'?1:0,axis==='y'?-amount:amount);
+        if(axis==='y')dy=-amount;else dx=amount;
       }else if(kind==='rotate'){
         a=-amount*Math.PI/180;
         message='旋转 '+entry+'°';
@@ -1143,8 +1159,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const nudge={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]}[key];
     if(nudge&&vertices.size&&!mod&&!event.altKey){
       if(!event.repeat&&!pending){
-        const {side}=pagePixels();
-        apply(nudge.map((n,i)=>n*(event.shiftKey?10:1)/(side??resolution(i))));
+        beginTransform('move');
+        if(transform)previewPixels(nudge[0]?0:1,(nudge[0]||nudge[1])*(event.shiftKey?10:1));
       }
       return true;
     }

@@ -278,6 +278,15 @@ export function uvTransform(mesh,selection,udim=false,aspect=1,islands,tile){
     // Rotate in image pixels, then return to normalized UV coordinates.
     const a=sx*cos,b=sx*sin/aspect,c=-sy*sin*aspect,d=sy*cos;
     const result=transformUVPairs(pairs,[a,b,c,d,x+dx-a*x-c*y,y+dy-b*x-d*y]);
+    return write(result);
+  }
+  function previewPixels(axis,pixels,grid){
+    prepare();
+    const result=pairs.slice();
+    ids.forEach((id,i)=>{result[i*2+axis]+=pixels/grid[id];});
+    return write(result);
+  }
+  function write(result){
     let valid=true;
     ids.forEach((id,i)=>{
       const u=result[i*2],v=result[i*2+1];
@@ -311,5 +320,5 @@ export function uvTransform(mesh,selection,udim=false,aspect=1,islands,tile){
     ids.forEach((id,i)=>{mesh.points[id]=[pairs[2*i],pairs[2*i+1]];});
     mesh.positionVersion=(mesh.positionVersion??0)+1;
   }
-  return {prepare,preview,changes,center,restore};
+  return {prepare,preview,previewPixels,changes,center,restore};
 }

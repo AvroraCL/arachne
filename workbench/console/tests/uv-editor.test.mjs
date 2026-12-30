@@ -1214,6 +1214,36 @@ test('UDIM boundary selections resolve the owning chart, including re-layouts an
   assert.equal(selectionPage(last,[0]),1999);
 });
 
+test('mixed tile pixel moves follow original charts, keep contacts intact and reject ambiguous scales',async()=>{
+  const {pixelGrids}=await import('../public/uv-page-navigation.mjs');
+  const {uvTopology,uvTransform}=await import('../public/uv-topology.mjs');
+  const layout={size:4096,tiles:[{number:1002},{number:1003,size:512}]};
+  const mesh=uvTopology([{vertices:[[1,.5],[.8,.25],[.8,.75],[1.2,.25],[1.2,.75],[2.1,.25],[2.4,.25],[2.1,.75]],
+    corners:[0,1,2,0,3,4,5,6,7],islands:[0,1,2]}]);
+  const ids=new Set([0,3,4,5,6,7]),islands=new Set([1,2]);
+  const base=[1024,4096];
+  const [x,y]=pixelGrids(mesh,ids,null,layout,base);
+  assert.equal(x,null); // One vertex is shared by 1001 and 1002.
+  assert.equal(y[0],4096);
+  assert.equal(y[5],512);
+  const [grid]=pixelGrids(mesh,ids,islands,layout,base);
+  const edit=uvTransform(mesh,ids,true,1,islands);
+  assert.ok(edit.previewPixels(0,-1,grid));
+  assert.equal(mesh.points[0][0],1-1/4096);
+  assert.deepEqual(mesh.points[mesh.triangles[0].ids[0]],[1,.5]);
+  assert.ok(edit.previewPixels(0,-10,grid));
+  assert.equal(mesh.points[0][0],1-10/4096);
+  assert.equal(mesh.points[5][0],2.1-10/512);
+  assert.equal(edit.previewPixels(0,-5000,grid),false);
+  edit.restore();
+  assert.deepEqual(mesh.points,mesh.layout[0].vertices);
+  const span=uvTopology([{vertices:[[.5,.1],[1.5,.1],[1,.6]],corners:[0,1,2],islands:[0]}]);
+  const [u,v]=pixelGrids(span,new Set([0,1,2]),null,layout,base);
+  assert.equal(u,null);
+  assert.deepEqual([...v],[4096,4096,4096]);
+  assert.equal(pixelGrids(span,new Set([0,1,2]),null,{size:512,tiles:[]},base),undefined);
+});
+
 test('manual maps use the selected tile resolution and cannot move across tile borders',async()=>{
   const {uvTransform}=await import('../public/uv-topology.mjs');
   const {selectionPage,editScope}=await import('../public/uv-edit-scope.mjs');

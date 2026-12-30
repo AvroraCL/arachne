@@ -70,6 +70,14 @@ await withUVBrowser(async({base,project,page,a})=>{
     assert.equal(svg.match(/[LZ]/g).length,3);
     assert.match(svg,/Z"/);
   }
+  const status=()=>a.editor.locator('.uv-notice').textContent();
+  await a.key('ArrowRight');
+  assert.match(await status(),/同一岛.*UV 单位/);
+  for(const key of ['g','p','1','Enter'])await a.key(key);
+  assert.match(await status(),/同一岛.*UV 单位/);
+  if(process.env.ARACHNE_UV_PROOF)await page.screenshot({path:process.env.ARACHNE_UV_PROOF+'-border-grid.png'});
+  await a.key('p');assert.match(await status(),/移动 U .*1 UV/);
+  await a.key('Escape');
   assert.equal((await read()).revision,before.revision);
   console.log('PASS M-01 grid-aligned shared edges stay on each selected face in single PNG/SVG and mixed tile ZIP');
 });
