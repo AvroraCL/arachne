@@ -55,6 +55,12 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    pub(super) fn texture(&mut self, id: &'a str, limit: usize) -> Result<Raster> {
+        let document = self.prepare_document(id)?;
+        self.preview = true;
+        rasterize(self, document, limit)
+    }
+
     pub(super) fn render<T>(
         &mut self,
         id: &'a str,

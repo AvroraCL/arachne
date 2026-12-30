@@ -170,7 +170,7 @@ pub(crate) fn texture(
     assets: &IndexMap<String, PathBuf>,
     limit: usize,
 ) -> Result<Raster> {
-    render_document(id, documents, assets, OutputFrame::Texture(limit), pack)
+    embedded::Renderer::new(documents, assets).texture(id, limit)
 }
 
 pub(crate) enum OutputFrame {
@@ -275,6 +275,9 @@ fn rasterize<'a>(
     document: &'a Value,
     limit: usize,
 ) -> Result<Raster> {
+    if let Some(strip) = precision::narrow_texture(renderer, document, limit)? {
+        return Ok(strip);
+    }
     render(renderer, document, OutputFrame::Texture(limit), pack)
 }
 

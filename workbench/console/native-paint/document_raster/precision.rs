@@ -141,6 +141,7 @@ enum Delivery<'a> {
     Channel(usize),
     Exr(&'a ExrOutput, &'a std::path::Path),
     Placed(&'a mut Vec<Pixel>),
+    Texture { pixels: &'a mut Vec<Pixel>, size: [usize; 2], density: usize },
     Clipboard(&'a Selection),
     Profile(&'a ProfileOutput, Option<&'a Proof>),
 }
@@ -250,15 +251,51 @@ pub(super) fn placed<'a>(
     Ok(pixels)
 }
 
+// A square proxy can miss a strip between two sample centers entirely.
+// Composite the authored frame in native tiles first, then filter just that
+// rectangle. A texture preview must never fall back to a full 8K composite.
+pub(super) fn narrow_texture<'a>(
+    renderer: &mut embedded::Renderer<'a>, raw: &'a Value, limit: usize,
+) -> Result<Option<Raster>> {
+    let document = Document::deserialize(raw)?;
+    let (dimensions, bounds) = document.canvas()?;
+    let (target, resolution) = texture_sample(dimensions, bounds, limit);
+    if bounds[2].min(bounds[3]) * resolution as f64 >= EDITING_SIDE as f64 {
+        return Ok(None);
+    }
+    let density = if dimensions.iter().any(|&n| n > EDITING_SIDE)
+        || bounds.iter().any(|v| v.fract() != 0.) { 2 } else { 1 };
+    let [_, _, w, h] = bounds.map(|v| v * density as f64);
+    if w.min(h) < 1. || w.min(h) > 64. || w.max(h) > (EDITING_SIDE * density) as f64 {
+        return Ok(None);
+    }
+    let size @ [width, height] = [w as usize, h as usize];
+    let mut strip = Vec::new();
+    let delivery = Delivery::Texture { pixels: &mut strip, size, density };
+    if !write_prepared(renderer, raw, true, None, None, delivery, std::io::sink())? {
+        return Ok(None);
+    }
+    let color = crate::color_pixels::ColorEncoding::working(document.color_space);
+    let pixels = crate::bicubic_resize::bicubic_rgba_rows(
+        |y, row| color.write(&strip[y * width..][..width], row, |out, rgba| *out = rgba),
+        size, target, [0., 0., width as f32, height as f32],
+    );
+    Ok(Some(Raster { size: target, pixels }))
+}
+
 fn write_prepared<'a>(
     renderer: &mut embedded::Renderer<'a>, raw: &'a Value, wide: bool, target: Option<&str>,
     region: Option<[usize; 4]>, delivery: Delivery<'_>, mut out: impl Write,
 ) -> Result<bool> {
     let channel = if let Delivery::Channel(index) = delivery { Some(index) } else { None };
-    let linear_exr = matches!(delivery, Delivery::Exr(..) | Delivery::Placed(..));
+    let linear_exr = matches!(delivery, Delivery::Exr(..) | Delivery::Placed(..) | Delivery::Texture { .. });
     let profiled = matches!(delivery, Delivery::Profile(..));
     let document = Document::deserialize(raw)?;
-    let ([bw, bh], bounds) = document.canvas()?;
+    let (size, bounds) = document.canvas()?;
+    let ([bw, bh], density) = match &delivery {
+        Delivery::Texture { size, density, .. } => (*size, *density),
+        _ => (size, if size[0].max(size[1]) > EDITING_SIDE { 2 } else { 1 }),
+    };
     // The ordinary 8-bit exporter already handles small windows. Keep its
     // custom-profile and isolated-layer paths, including any explicit crop.
     let editing_png = !wide && bw.max(bh) <= EDITING_SIDE;
@@ -303,7 +340,6 @@ fn write_prepared<'a>(
     let bpp = if linear_exr { 16 } else if profiled { 4 } else if channel.is_some() { 1 } else {
         (if wide { 2 } else { 1 }) * (if gray { 2 } else { 4 })
     };
-    let density = if bw.max(bh) > EDITING_SIDE { 2 } else { 1 };
     let [x, y, width, height] = bounds.map(|v| v * density as f64);
     let indices: Vec<_> = crate::document_stack::drawn_layers(&prepared).collect();
     let drawn = indices.iter().map(|&index| &layers[index]);
@@ -374,7 +410,7 @@ fn write_prepared<'a>(
     // Decide on the fallback before writing a PNG header. Editing PNGs
     // round ties to even, unlike high-resolution output. Reuse the original
     // quantizer and adaptive filter so saved bytes stay identical.
-    if use_editing_color && tiles.is_none() {
+    if tiles.is_none() && (use_editing_color || matches!(delivery, Delivery::Texture { .. })) {
         return Ok(false);
     }
     let editing_color = use_editing_color.then(|| crate::color_pixels::ColorEncoding::working(space));
@@ -492,7 +528,7 @@ fn write_prepared<'a>(
         }
         Ok(())
     };
-    if let Delivery::Placed(pixels) = delivery {
+    if let Delivery::Placed(pixels) | Delivery::Texture { pixels, .. } = delivery {
         compose_to(Some(pixels), &mut |_| Ok(()))?;
         return Ok(true);
     }
@@ -593,4 +629,38 @@ pub(crate) fn sample(input: &DocumentInput, region: [usize; 4], mut out: impl Wr
         },
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod texture_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn one_pixel_material_strips_keep_native_coverage_in_both_axes_after_resize() {
+        // Top edge at 2047 on the editing grid, with two samples per unit.
+        for (size, rect, expected, shape) in [
+            ([8192, 1], [0., 2047., 4096., 2047.5], [255, 0, 0, 255], [256, 1]),
+            ([1, 8192], [2047., 0., 2047.5, 4096.], [255, 0, 0, 128], [1, 256]),
+        ] {
+            let [w, h] = size;
+            let mut board = json!({
+                "width": w, "height": h, "colorSpace": "srgb",
+                "layers": [{"kind":"pixel","id":"strip","visible":true,"opacity":1,"maskEnabled":false,
+                    "strokes":[{"uv":true,"rect":rect.map(|n| n / 4096.),
+                        "opacity":if w == 1 {0.5} else {1.0}, "color":"#ff0000", "erase":false}]}]
+            });
+            for side in [8192, 4096] {
+                board["width"] = json!(w.min(side));
+                board["height"] = json!(h.min(side));
+                let docs = HashMap::from([("strip".to_owned(), board.clone())]);
+                let raster = texture("strip", &docs, &IndexMap::new(), 256).unwrap();
+                assert_eq!(raster.size, shape);
+                for pixel in raster.pixels {
+                    assert_eq!(pixel, expected);
+                }
+                board["frame"] = json!(default_frame(w as f64, h as f64));
+            }
+        }
+    }
 }
