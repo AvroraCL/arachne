@@ -2449,7 +2449,7 @@ export function writeBrushLibraryPreview(target,settings,tip,texture){
   target.set(new Uint8Array(kernel.memory.buffer,base+outputAt,target.length));
 }
 
-export function packLiveTextures(pixels,stride,color,scalar,detail,normal,emission,solo){
+export function packLiveTextures(pixels,stride,color,scalar,detail,normal,emission,solo,reuseColor=false){
   const count=pixels.length/stride,capacity=Math.min(count,65536),mapBytes=capacity*4;
   if(!count)return;
   let end=capacity*stride;
@@ -2467,8 +2467,11 @@ export function packLiveTextures(pixels,stride,color,scalar,detail,normal,emissi
     else bytes.set(pixels.subarray(input,input+length*stride));
     if(detail)bytes.set(detail.subarray(output,limit),slots[2]);
     if(solo)bytes.set(solo.subarray(output,limit),soloAt);
-    kernel.pack_live_textures(base,length,stride,...locations,solo?base+soloAt:0);
+    // Keep the color scratch slot valid for cached kernels that ignore the
+    // last argument. Never overwrite an already resident color or its mip chain.
+    kernel.pack_live_textures(base,length,stride,...locations,solo?base+soloAt:0,reuseColor&&!solo);
     for(const [index,map] of outputs.entries()){
+      if(index===0&&reuseColor&&!solo)continue;
       if(map)map.set(bytes.subarray(slots[index],slots[index]+length*4),output);
     }
   }

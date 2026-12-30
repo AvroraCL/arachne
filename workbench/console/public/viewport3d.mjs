@@ -641,6 +641,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     void ensureTracer().prewarm(model,camera,displaySettings,renderOptions.project);
   }
   function setRenderPreview(options,retry){
+    if(renderOptions?.enabled&&!options.enabled&&options.warm&&active&&!contextLost){
+      // Let rapid comparisons reuse the already resident full-size PBR maps.
+      // Pending proxy work is still cancelled by edits, disposal and re-entry.
+      holdDetailUntil=performance.now()+5000;
+    }
     renderOptions=options;
     if(contextLost)return;
     if(options.enabled||!options.warm)cancelWarm();
@@ -1080,7 +1085,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     return budget(proxy,livePaint,native,native&&proxy>512?slotColorReserve(slotTextures):0);
   }
   const pager=materialPager(host,request,(x,y)=>pickTargetUV(x,y,true,true));
-  let proxyJob=null,colorJob=null,pageOutTimer,pagedOut=false,projected=1024;
+  let proxyJob=null,colorJob=null,pageOutTimer,pagedOut=false,projected=1024,holdDetailUntil=0;
   function cancelProxy(){
     clearTimeout(proxyJob?.timer);
     proxyJob=null;
@@ -1138,10 +1143,11 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const fits=nativeColorFits(side,Math.max(proxy,desired));
     if(!full&&fits&&!colorJob&&desired===proxy)promoteColor(raw,side);
     if(desired===proxy&&(!full||proxy===side||fits)){cancelProxy();return;}
-    if(proxyJob?.size===desired)return;
+    const hold=proxy===side&&full&&fits&&performance.now()<holdDetailUntil&&!underPressure();
+    if(proxyJob?.size===desired&&(!proxyJob.hold||hold))return;
     cancelProxy();
-    const job=proxyJob={size:desired};
-    job.timer=setTimeout(()=>prepareProxy(job),full&&fits?60:180);
+    const job=proxyJob={size:desired,hold};
+    job.timer=setTimeout(()=>prepareProxy(job),hold?holdDetailUntil-performance.now():full&&fits?60:180);
   }
   async function prepareProxy(job){
     const current=()=>proxyJob===job&&model&&active&&!disposed&&(job.initial||!playingTexture());
@@ -1185,8 +1191,16 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function restoreTextureDetail(){
-    if(!animationPaint&&savedPaint&&(proxyJob?.initial||livePaint&&livePaint.scalar.image.width<savedPaint[1])){
-      applyLivePaint(...savedPaint);
+    if(animationPaint||!savedPaint)return;
+    holdDetailUntil=0;
+    const pending=proxyJob?.initial;
+    cancelProxy();
+    if(pending||livePaint&&livePaint.scalar.image.width<savedPaint[1]){
+      // Only promote the current frame. A pending initial job may describe
+      // another revision even when the dimensions match.
+      const keepColor=!pending&&!savedPaint[2]&&livePaint?.color.image.width===savedPaint[1]&&
+        paintFrame?.source?.deref()===savedPaint[0]&&!paintFrame.draft;
+      applyLivePaint(...savedPaint,false,keepColor);
     }
   }
   function playingTexture(){return animationPaint||sequenceActive||!!pathTracer?.enabled()||!!inspectionChannel||!!maskPreview;}
@@ -2087,7 +2101,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     savedPaint=pixels?[pixels,size,solo,{...metadata,samePixels:false}]:null;
     if(!animationPaint)applyLivePaint(pixels,size,solo,metadata);
   }
-  function applyLivePaint(pixels,size,solo,metadata={},fallback=false){
+  function applyLivePaint(pixels,size,solo,metadata={},fallback=false,keepColor=false){
+    holdDetailUntil=0;
     interimPaint?.restore();
     colorJob=null;
     cancelProxy();
@@ -2122,15 +2137,16 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     const channels=activePaintChannels(doc.paint);
     const {maps,changed}=updateLivePaintTextures(livePaint,size,channels,create);
     livePaint=maps;
-    fillLivePaintTextures(pixels,size,livePaint,solo);
-    publishLivePaint(raw,original,size,metadata,channels,changed);
+    fillLivePaintTextures(pixels,size,livePaint,solo,keepColor);
+    publishLivePaint(raw,original,size,metadata,channels,changed,keepColor);
   }
   function publishLivePaint(raw,original,size,metadata,channels,changed,keepColor=false,patched=false){
     pager.source(doc.source.material,livePaint,raw,original);
     if(changed)scheduleSlotDetail();
     host.dataset.textureProxy=String(size);
     host.dataset.textureColor=String(livePaint.color.image.width);
-    paintFrame={revision:metadata.revision,size,draft:metadata.draft===true,detailKey:metadata.cacheFrame?.request.detailKey};
+    paintFrame={revision:metadata.revision,size,draft:metadata.draft===true,
+      source:typeof WeakRef==='function'?new WeakRef(raw):null,detailKey:metadata.cacheFrame?.request.detailKey};
     for(const map of Object.values(livePaint)){
       if(keepColor&&map===livePaint.color)continue;
       if(patched&&!map.updateRanges.length)continue;

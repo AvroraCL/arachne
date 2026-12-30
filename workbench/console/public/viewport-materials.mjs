@@ -280,12 +280,12 @@ export function updateLivePaintTextures(current, size, channels, create) {
 }
 
 // Roughness/metalness/AO share one linear map. Height and opacity share another.
-export function fillLivePaintTextures(pixels, size, maps, solo = null) {
+export function fillLivePaintTextures(pixels, size, maps, solo = null, reuseColor = false) {
   const color = maps.color.image.data, scalar = maps.scalar.image.data;
   const detail = maps.detail?.image.data, normal = maps.normal?.image.data, emission = maps.emission?.image.data;
   const stride = liveStride(pixels,size);
   if(!validMaterialStride(stride))throw Error('实时贴图尺寸无效');
-  packLiveTextures(pixels,stride,color,scalar,detail,normal,emission,solo);
+  packLiveTextures(pixels,stride,color,scalar,detail,normal,emission,solo,reuseColor);
 }
 
 // Chaining high-priority continuations can still starve animation frames.

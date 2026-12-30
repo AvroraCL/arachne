@@ -486,3 +486,20 @@ test('GLB texture transform order agrees with UV0 seeding across differently sca
   assert.deepEqual(normalMap.matrix.elements,[1,0,0,0,1,0,0,0,1]);
   assert.deepEqual(map.clone().matrix.elements,map.matrix.elements);
 });
+
+test('native color stays resident when promoting all linear and emission maps',()=>{
+  const side=512,create=()=>({image:{width:side,data:new Uint8Array(side*side*4)},dispose(){}});
+  const make=()=>updateLivePaintTextures(null,side,['normal','height','emission'],create).maps;
+  for(const stride of [6,15]){
+    const pixels=Uint8Array.from({length:side*side*stride},(_,i)=>(i*31+17)&255);
+    const expected=make(),promoted=make();
+    fillLivePaintTextures(pixels,side,expected);
+    promoted.color.image.data.fill(73);
+    fillLivePaintTextures(pixels,side,promoted,null,true);
+    assert.ok(promoted.color.image.data.every(v=>v===73));
+    for(const key of ['scalar','normal','detail','emission'])
+      assert.deepEqual(promoted[key].image.data,expected[key].image.data,key);
+    fillLivePaintTextures(pixels,side,promoted,new Uint8Array(side*side*4).fill(39),true);
+    assert.deepEqual([...promoted.color.image.data.slice(0,4)],[39,39,39,255]);
+  }
+});

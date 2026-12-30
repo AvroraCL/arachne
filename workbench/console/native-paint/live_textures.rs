@@ -127,9 +127,11 @@ fn pack<const STRIDE: usize>(
 ) {
     let extended = STRIDE == 15;
     let records = pixels.chunks_exact(STRIDE);
-    if let Some(solo) = solo {
-        for (&[r, g, b, _], rgba) in solo.iter().zip(color) {
-            *rgba = [r, g, b, 255];
+    if solo.is_some() || color.is_empty() {
+        if let Some(solo) = solo {
+            for (&[r, g, b, _], rgba) in solo.iter().zip(color) {
+                *rgba = [r, g, b, 255];
+            }
         }
         for (record, scalar) in records.clone().zip(scalar) {
             *scalar = [if extended { record[14] } else { 255 }, record[4], record[3], 255];
@@ -173,11 +175,13 @@ pub unsafe extern "C" fn pack_live_textures(
     normal: *mut [u8; 4],
     emission: *mut [u8; 4],
     solo: *const [u8; 4],
+    reuse_color: bool,
 ) {
     let (pixels, color, scalar, detail, normal, emission, solo) = unsafe {
         (
             from_raw_parts(pixels, count * stride),
-            from_raw_parts_mut(color, count),
+            // A native color map can survive a scalar proxy promotion.
+            if reuse_color && solo.is_null() { &mut [][..] } else { from_raw_parts_mut(color, count) },
             from_raw_parts_mut(scalar, count),
             (!detail.is_null()).then(|| from_raw_parts_mut(detail, count)),
             (!normal.is_null()).then(|| from_raw_parts_mut(normal, count)),
