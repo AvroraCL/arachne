@@ -250,9 +250,9 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   let readingPaint=false;
   async function marking(){
     if(!mesh||pending||transform||drag||bridge.busy()||readingPaint)return;
-    if(mode===3&&selected.size>markLimit){ctx.error(Error('一次最多选择 '+markLimit+' 个 UV 岛'));return;}
     const origin=project.origin(),slot=material(),before=mesh,selection=selected;
     try{
+      if(mode===3&&selected.size>markLimit)throw Error('一次最多选择 '+markLimit+' 个 UV 岛');
       let paint;
       if(uvSet&&vertices.size){
         readingPaint=true;
@@ -264,8 +264,13 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
         paint=result.layout;
       }
       bridge.openMarking({slot,regions:markingRegions(mesh,mode,selected,vertices,paint)});
-    }catch(e){if(!signal.aborted)ctx.error(e);}
-    finally{readingPaint=false;}
+    }catch(e){
+      // Keep selection errors in the originating editor. A late read must
+      // never replace feedback for a new selection or an active transform.
+      if(!signal.aborted&&mesh===before&&selected===selection&&!pending&&!transform&&!drag){
+        message=e.message;refresh();
+      }
+    }finally{readingPaint=false;}
   }
   let uvSet=0,sets=[0],channelScope,channelStamp;
   const channels=uvChannelState(state.uvChannel);

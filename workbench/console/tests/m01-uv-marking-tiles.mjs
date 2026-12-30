@@ -58,7 +58,8 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   assert.equal(await a.summary.textContent(),selected);
   const rejected=async tag=>{
     await a.menu('从所选 UV 创建参数化图形');
-    await page.locator('.area-notice').filter({hasText:/仅支持.*瓦片 1001/}).waitFor({timeout:4000});
+    await a.editor.locator('.uv-notice').filter({hasText:/仅支持.*瓦片 1001/}).waitFor({timeout:4000});
+    assert.equal(await page.locator('.area-notice:visible').count(),0);
     assert.equal(await page.locator('dialog.mk-dialog').count(),0);
     assert.equal(measurements.length,0);
     await shot(tag);
@@ -68,6 +69,7 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   for(const name of ['定位瓦片','UDIM 1012'])await page.getByRole('menuitem',{name,exact:true}).click();
   await a.editor.getByRole('button',{name:'选择',exact:true}).click();
   await page.getByRole('menuitem',{name:'选择瓦片 1012 内的岛'}).click();
+  assert.equal(await a.editor.locator('.uv-notice').isVisible(),false);
   await rejected('1012');
   assert.equal((await read()).revision,before.revision);
   console.log('PASS M-01 mixed tile faces retain both native sheet sizes and cannot produce a cropped marking');
