@@ -79,6 +79,18 @@ function element(id,body){
 }
 const group=(id,...children)=>element(id,new Blob(children));
 const num=(id,n)=>element(id,bytes(n,Math.max(1,Math.ceil(n.toString(16).length/2))));
+// VP8 does not carry the encoder's complete RGB conversion metadata.
+// RFC 9559, Colour. Leave unspecified values to the decoder.
+function webmColour(space){
+  if(!space)return [];
+  const fields=[];
+  for(const [id,name] of [[0x55b1,'matrix'],[0x55ba,'transfer'],[0x55bb,'primaries']]){
+    const code=space[name]==='bt709'?1:space[name]==='smpte170m'?6:null;
+    if(code)fields.push(num(id,code));
+  }
+  if(typeof space.fullRange==='boolean')fields.push(num(0x55b9,space.fullRange?2:1));
+  return fields.length?[group(0x55b0,...fields)]:[];
+}
 export function webm(width,height,fps,count,packets,durationFrames=count){
   const header=group(0x1a45dfa3,num(0x4286,1),num(0x42f7,1),num(0x42f2,4),num(0x42f3,8),
     element(0x4282,'webm'),num(0x4287,2),num(0x4285,2));
@@ -89,10 +101,10 @@ export function webm(width,height,fps,count,packets,durationFrames=count){
   const sound=packets.length?[group(0xae,num(0xd7,2),num(0x73c5,2),num(0x83,2),element(0x86,'A_OPUS'),
     element(0x63a2,Uint8Array.of(79,112,117,115,72,101,97,100,1,2,opusDelay&255,opusDelay>>8,128,187,0,0,0,0,0)),
     num(0x56aa,opusDelay*1e9/rate),num(0x56bb,80000000),group(0xe1,element(0xb5,new Uint8Array(sampleRate.buffer)),num(0x9f,2)))]:[];
-  const tracks=group(0x1654ae6b,group(0xae,num(0xd7,1),num(0x73c5,1),num(0x83,1),num(0x23e383,Math.round(1e9/fps)),
-    element(0x86,'V_VP8'),group(0xe0,num(0xb0,width),num(0xba,height))),...sound);
-  const parts=[info,tracks],cues=[];
-  let offset=info.size+tracks.size,blocks=[],start=0,written=0;
+  const tracks=space=>group(0x1654ae6b,group(0xae,num(0xd7,1),num(0x73c5,1),num(0x83,1),num(0x23e383,Math.round(1e9/fps)),
+    element(0x86,'V_VP8'),group(0xe0,num(0xb0,width),num(0xba,height),...webmColour(space))),...sound);
+  const parts=[info],cues=[];
+  let offset=info.size,blocks=[],start=0,written=0;
   // Opus encodes complete packets, including the decoder pre-skip.
   // Discard the final padding so the decoded samples end on the video cut.
   const packetSamples=packets[0]?.duration?Math.round(packets[0].duration*rate/1e6):opusBlock;
@@ -117,7 +129,11 @@ export function webm(width,height,fps,count,packets,durationFrames=count){
     offset+=cluster.size;blocks=[];
   }
   return {
-    output(chunk){
+    output(chunk,metadata){
+      if(!written){
+        const track=tracks(metadata?.decoderConfig?.colorSpace);
+        parts.push(track);offset+=track.size;
+      }
       const time=Math.round(chunk.timestamp/1000),key=chunk.type==='key';
       drain(time);
       if(key){flush();start=time;}
@@ -165,7 +181,7 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
   // Pick a readback-friendly canvas before the first draw. Switching canvas
   // backends after several reads can otherwise change rounding on resume.
   const composite=options.composite?.length?canvas.getContext('2d',{willReadFrequently:true}):null;
-  let encoder,failure,mux,sequence;
+  let encoder,failure,mux,sequence,cacheFrame;
   const video=type==='webm'||type==='mp4';
   cache??=!directory&&options.resume?await checkpoint(stamp,video):null;
   let previous;
@@ -239,7 +255,19 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
         try{
           check();
           if(bitmap&&(bitmap.width!==width||bitmap.height!==height))throw Error('缓存帧尺寸错误');
-          frame=new VideoFrame(bitmap??canvas,{timestamp,duration:Math.round(stop*1e6/clip.fps)-timestamp});
+          // Feeding decoded PNGs directly can change the encoder's YUV
+          // matrix mid-stream. Keep a separate canvas so cache hits cannot
+          // overwrite the last live pose used by repeated frames.
+          if(bitmap){
+            if(!cacheFrame){
+              cacheFrame=document.createElement('canvas');
+              cacheFrame.width=width;cacheFrame.height=height;
+            }
+            const ctx=cacheFrame.getContext('2d',{willReadFrequently:!!composite});
+            ctx.globalCompositeOperation='copy';
+            ctx.drawImage(bitmap,0,0);
+          }
+          frame=new VideoFrame(bitmap?cacheFrame:canvas,{timestamp,duration:Math.round(stop*1e6/clip.fps)-timestamp});
         }finally{bitmap?.close();}
         const partial=i===count-1&&span%step!==0;
         try{encoder.encode(frame,{keyFrame:partial||i%Math.max(1,Math.round(fps*2))===0});}finally{frame.close();}
@@ -251,5 +279,5 @@ export async function exportFrames({type,width,height,clip,audio,progress,cancel
     }
     if(encoder){await encoder.flush();check();download(mux.finish(),'Arachne-'+start+'-'+end+'.'+type);await cache?.clear?.();}
     else{check();sequence.close?.();await cache?.clear();}
-  }finally{if(encoder&&encoder.state!=='closed')encoder.close();canvas.width=canvas.height=1;}
+  }finally{if(encoder&&encoder.state!=='closed')encoder.close();canvas.width=canvas.height=1;if(cacheFrame)cacheFrame.width=cacheFrame.height=1;}
 }
