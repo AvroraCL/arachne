@@ -2,7 +2,7 @@ import {applyCapacity} from './uv-selection-geometry.mjs';
 import {capacityFields} from './studio-runtime.mjs';
 import {loadPreferences,normalizeSettingsBundle,preferenceDefaults,preferenceKey,saveSettingsBundle} from './paint-preferences.mjs';
 
-const machineKeys=['diskMiB','ramMiB','cache','temp','copies','historyMiB','threads','cliOutput',
+const machineKeys=['gpuBackend','diskMiB','ramMiB','cache','temp','copies','historyMiB','threads','cliOutput',
   'budgetMode','ramPercent','threadPercent','gpuPercent','tracePercent','gpuMiB','traceMiB',...capacityFields.map(f=>f.id)];
 function mergePolicy(local,shared){
   const studio={...preferenceDefaults.studio,...local.studio};

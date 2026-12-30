@@ -55,6 +55,7 @@ export function portableSettings(bundle,local={}){
   // An imported preset must not grant access or start following another session.
   copy.preferences.studio.agentAccess=local.agentAccess??'ticket';
   copy.preferences.studio.follow=local.follow??false;
+  copy.preferences.studio.gpuBackend=local.gpuBackend??'auto';
   copy.preferences.studio.cliOutput=local.cliOutput??'auto';
   return copy;
 }

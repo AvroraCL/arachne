@@ -18,6 +18,16 @@ test('Rust preference catalog accepts legacy overrides and rejects malformed set
   const studio={agentAccess:'read',projects:'/Users/me/文件',assets:'D:\\assets',cache:'工作台-01'};
   assert.equal(normalizePreferences({studio}).studio.agentAccess,'read');
 });
+test('GPU backend is local, validated and defaults to automatic on legacy profiles',()=>{
+  assert.equal(normalizePreferences({}).studio.gpuBackend,'auto');
+  assert.throws(()=>normalizePreferences({studio:{gpuBackend:'invalid'}}));
+  for(const gpuBackend of ['vulkan','metal','dx12','cpu']){
+    const s=normalizeSettingsBundle({version:2,preferences:{studio:{gpuBackend}}});
+    assert.equal(s.preferences.studio.gpuBackend,gpuBackend);
+    assert.equal(portableSettings(s).preferences.studio.gpuBackend,'auto');
+    assert.equal(portableSettings(s,{gpuBackend:'cpu'}).preferences.studio.gpuBackend,'cpu');
+  }
+});
 test('portable preferences preserve local paths and authorizations',()=>{
   const studio={limitModelMiB:1800,projects:'/Users/me',imageEditor:'/Applications/Editor.app',follow:true,agentAccess:'off',locale:'en'};
   const settings=normalizeSettingsBundle({version:2,preferences:{studio}});

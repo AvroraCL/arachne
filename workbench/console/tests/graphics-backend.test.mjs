@@ -12,6 +12,9 @@ test('report only the backend that provided the context',()=>{
   assert.equal(preferVulkan('darwin','vulkan'),false);
   assert.equal(preferVulkan('win32','default'),false);
   assert.equal(preferVulkan('linux'),true);
+  assert.equal(preferVulkan('win32','auto'),true);
+  assert.equal(preferVulkan('linux','vulkan'),true);
+  for(const mode of ['cpu','dx12','metal','unknown'])assert.equal(preferVulkan('win32',mode),false);
 });
 test('GPU failure and timeouts choose the system fallback',async()=>{
   assert.equal(await verifyVulkan(async()=>{throw Error('context lost');}),false);

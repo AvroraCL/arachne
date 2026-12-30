@@ -48,6 +48,7 @@
 
   ]},
   {"id":"preview","zh":"系统与性能","en":"System","fields":[
+    {"id":"gpuBackend","zh":"图形后端","en":"Graphics backend","value":"auto","choices":[["auto","自动（推荐）","Automatic (recommended)"],["vulkan","Vulkan（Windows / Linux）","Vulkan (Windows / Linux)"],["metal","Metal（macOS）","Metal (macOS)"],["dx12","DirectX 12（Windows 计算）","DirectX 12 (Windows compute)"],["cpu","系统图形 / CPU 合成","System graphics / CPU compositing"]]},
     {"id":"budgetMode","zh":"资源预算","en":"Resource budgets","value":"percent","choices":[["percent","按设备比例","Device percentages"],["fixed","固定数值","Fixed limits"]]},
     {"id":"gpuPercent","zh":"视口贴图 (%)","en":"Viewport textures (%)","value":30,"range":[1,50]},
     {"id":"tracePercent","zh":"视口路径追踪 (%)","en":"Viewport path tracing (%)","value":20,"range":[1,30]},

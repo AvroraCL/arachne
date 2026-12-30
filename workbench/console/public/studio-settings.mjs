@@ -81,6 +81,12 @@ export function studioSettings(form,changed,recovery){
   hint.textContent='点击按键后输入组合键，Esc 取消。预设替换当前自定义键位，保存后生效。';
   const keys=keymapEditor(get('settings-shortcuts'),changed);
   const field=k=>form.querySelector('[data-setting="'+k+'"]');
+  const backend=field('gpuBackend');
+  const backendNote=document.createElement('p');
+  backendNote.className='settings-hint';
+  backendNote.textContent='保存并重启后生效。控制材质滤镜计算和桌面端 Vulkan 优先选项。设备不支持时使用 CPU 合成，浏览器视口由系统管理。';
+  backendNote.dataset.en='Restart to apply. Controls material filters and desktop Vulkan preference. Unsupported devices use CPU compositing. Browser graphics are managed by the system.';
+  backend.closest('label').after(backendNote);
   const updateBudget=budgetReadout(field);
   onResourceBudgetChange(()=>{
     if(get('settings-dialog').open&&!get('settings-preview').hidden)updateBudget();

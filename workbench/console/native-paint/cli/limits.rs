@@ -22,6 +22,7 @@ pub struct Options {
 pub(super) fn configure(data: &Path) {
     if data.join("workbench-settings.json").is_file() {
         if let Ok(profile) = storage_value(data, "load-settings", Value::Null) {
+            arachne_paint::configure_gpu(&profile["settings"]["preferences"]["studio"]);
             capacity::configure(&profile["settings"]["preferences"]["studio"]);
         }
     }

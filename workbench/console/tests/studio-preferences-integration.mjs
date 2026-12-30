@@ -1,6 +1,7 @@
 // Run with node tests/studio-preferences-integration.mjs. Work exclusively on a fresh store.
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
+import {arachneCliPath} from '../paint-tools.mjs';
 import {primitiveGlb} from '../primitive-model.mjs';
 import {once} from 'node:events';
 import fs from 'node:fs/promises';
@@ -51,7 +52,7 @@ try{
   };
   await open();await dialog.waitFor();
   assert.equal(await dialog.getByRole('tab').count(),14);
-  const limits=(...args)=>JSON.parse(execFileSync(path.resolve(process.platform==='win32'?'arachne.exe':'arachne'),
+  const limits=(...args)=>JSON.parse(execFileSync(arachneCliPath(),
     ['limits','--json','--data-dir',data,...args],{encoding:'utf8',stdio:'pipe'}));
   await tab('preview');
   const storage=dialog.locator('.storage-panel');
@@ -111,13 +112,17 @@ try{
   await tab('preview');
   assert.ok(await field('gpuPercent').isVisible());
   assert.ok(await field('gpuMiB').isHidden());
+  assert.equal(await field('gpuBackend').inputValue(),'auto');
+  await field('gpuBackend').evaluate(el=>{el.value='cpu';el.dispatchEvent(new Event('change'));});
   await field('gpuPercent').fill('27');
   await save();
   const policy=(await request('/api/desktop-settings')).settings.preferences.studio;
   assert.equal(policy.budgetMode,'percent');
   assert.equal(policy.gpuPercent,27);
+  assert.equal(policy.gpuBackend,'cpu');
   await open();await tab('preview');
   assert.equal(await field('gpuPercent').inputValue(),'27');
+  assert.equal(await field('gpuBackend').inputValue(),'cpu');
   await field('budgetMode').evaluate(el=>{el.value='fixed';el.dispatchEvent(new Event('change'));});
   await field('gpuMiB').fill('512');await field('ramMiB').fill('72');
   await snap('performance');
@@ -145,19 +150,25 @@ try{
   const profile=await request('/api/desktop-settings');
   assert.equal(profile.settings.preferences.studio.budgetMode,'fixed');
   assert.equal(profile.settings.preferences.studio.gpuPercent,27);
+  assert.equal(profile.settings.preferences.studio.gpuBackend,'cpu');
   assert.equal(profile.settings.preferences.studio.ramMiB,72);
   assert.equal(profile.settings.preferences.studio.copies,2);
   assert.equal(profile.settings.preferences.studio.cliOutput,'brief');
   assert.equal(await field('agentAccess').inputValue(),'read');
   const route='/api/projects/'+model.id+'/paint/';
-  await request(route+'save-checkpoint',{revision:model.revision});
+  // An unchanged checkpoint no longer rotates recovery copies. Publish a real
+  // draft in the disposable fixture and recover the previous saved project.
+  await request(route+'commands',{revision:model.revision,operations:[{op:'add',kind:'fill',patch:{name:'Backup test'}}]});
+  const changed=await request('/api/projects/'+model.id);
+  assert.ok(changed.revision>model.revision);
+  await request(route+'save-checkpoint',{revision:changed.revision});
   const versions=await request(route+'recovery');
   assert.equal(versions.versions.length,1);
   const restored=await request(route+'recovery',{version:versions.versions[0]});
   assert.notEqual(restored.id,model.id);
   const copy=await request('/api/projects/'+restored.id);
   assert.deepEqual(copy.paint.layers,model.paint.layers);
-  assert.equal((await request('/api/projects/'+model.id)).revision,model.revision);
+  assert.equal((await request('/api/projects/'+model.id)).revision,changed.revision);
   await tab('saving');await snap('recovery');
   await tab('interface');
   await field('welcome').uncheck();await field('resume').uncheck();

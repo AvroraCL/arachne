@@ -396,7 +396,16 @@ app.setPath('userData',profile);
 const gpuMarker=path.join(profile,'vulkan-failed-'+process.versions.chrome);
 function selectDesktopGpu(){
   const cmd=app.commandLine;
-  if(!preferVulkan(process.platform,process.env.ARACHNE_GPU_BACKEND)||
+  // ANGLE is selected before the workbench starts. Only consult the local
+  // profile and let the existing probe reject unsupported Vulkan drivers.
+  let mode=process.env.ARACHNE_GPU_BACKEND;
+  if(!mode){
+    try{
+      const file=path.join(userRoot,'data','workbench-settings.json');
+      if(fs.lstatSync(file).isFile())mode=JSON.parse(fs.readFileSync(file,'utf8')).settings?.preferences?.studio?.gpuBackend;
+    }catch{/* Missing or damaged settings use the normal startup probe. */}
+  }
+  if(!preferVulkan(process.platform,mode)||
     ['use-angle','use-gl','disable-gpu','arachne-default-gpu'].some(key=>cmd.hasSwitch(key)))return false;
   try{
     if(fs.existsSync(gpuMarker)&&Date.now()-fs.statSync(gpuMarker).mtimeMs<86400000)return false;

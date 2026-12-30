@@ -1,7 +1,7 @@
 // ANGLE can run the existing WebGL2 shaders over Vulkan on these targets.
 // A browser tab or WKWebView does not own its GPU process or backend choice.
 export function preferVulkan(platform,mode){
-  return (platform==='win32'||platform==='linux')&&mode!=='default';
+  return (platform==='win32'||platform==='linux')&&(mode==null||mode==='auto'||mode==='vulkan');
 }
 
 export function graphicsBackend(name){

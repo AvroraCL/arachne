@@ -24,6 +24,8 @@ export function syncCapacity(){
   process.env.ARACHNE_CAPACITY=applyCapacity(readMachinePolicy(DATA));
 }
 syncCapacity();
+// Workers and offline Chromium launches inherit the same startup selection.
+process.env.ARACHNE_GPU_BACKEND??=readMachinePolicy(DATA).gpuBackend??'auto';
 export {replaceJsonFile as atomic} from './project-transaction.mjs';
 const projectIdPattern=/^[\w-]{1,100}$/;
 export function projectDir(id){
