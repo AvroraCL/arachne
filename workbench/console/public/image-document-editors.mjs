@@ -250,11 +250,13 @@ export function createDocumentEditor(ctx,bridge){
   function syncBind(){
     const doc=project.document,id=project.imageContext?.documentId;
     const layer=doc?.paint.layers.find(item=>item.id===destination.value);
-    const bound=layer?.documentMaps?.[channel.value],same=!!id&&bound===id;
-    bind.disabled=!currentDocument(project)||writing()||same;
-    bind.textContent=same?'已应用':bound?'替换贴图':'应用至材质';
+    const key=channel.value,bound=layer?.documentMaps?.[key],same=!!id&&bound===id;
+    const active=same&&layer.channels?.[key],replacing=bound||layer?.maps?.[key];
+    bind.disabled=!currentDocument(project)||writing()||active;
+    bind.textContent=active?'已应用':same?'启用通道':replacing?'替换贴图':'应用至材质';
     bind.setAttribute('aria-label',bind.textContent);
-    bind.title=same?'修改此贴图会同步到已绑定通道':bound?'以当前图像文档替换此通道的贴图':'应用至材质';
+    bind.title=active?'修改此贴图会同步到已绑定通道':same?'此通道已绑定当前图像，但尚未启用':
+      replacing?'以当前图像文档替换此通道的贴图':'应用至材质';
   }
   const copy=button('复制图像选区',()=>copySelection()),paste=button('粘贴为图像层',()=>pasteSelection());
   const importInput=el('input');
