@@ -113,6 +113,7 @@ fn main() -> ExitCode {
         [command] if command == "serve-render-inputs" => render_inputs::run(),
         [command] if command == "publish-path-trace-output" =>
             path_trace_publish::run(io::stdin().lock(), io::stdout().lock()),
+        [command] if command == "gpu-fields" => arachne_paint::gpu_fields(io::stdin().lock(), io::stdout().lock()),
         [command] if command == "paint-bake-files" => file_checks::paint_bake_files(io::stdin().lock(), io::stdout().lock()),
         [command, file] if command == "file-sha256" => {
             match arachne_paint::file_hash::file_sha256(Path::new(file)) {

@@ -37,6 +37,20 @@ function dispatch(job){
 }
 export async function sampleFields(field,samples,records,info){
   if(!field.length)return new Float64Array(samples.length).fill(1);
+  // Single precision is opt-in. Leave conditional topology and named
+  // attributes on the exact WASM path, even when GPU fields are requested.
+  if(process.env.ARACHNE_GPU_FIELDS==='1'&&samples.length>=65536&&samples.length<=1800000&&
+    field.length<=32&&field.filter(op=>op.type==='noise').length*samples.length>=1000000&&
+    !field.some(op=>['named','switch'].includes(op.type))){
+    try{
+      const {computeFields}=await import('./gpu-fields.mjs');
+      const {backend,values}=await computeFields({field,rows:samples});
+      info.fieldBackend=backend;
+      return values;
+    }catch(error){
+      if(process.env.ARACHNE_GPU_TRACE==='1')console.warn('GPU fields:',error.message);
+    }
+  }
   const out=new Float64Array(samples.length);
   function pack(at){
     const count=Math.min(chunk,samples.length-at),rows=new Float64Array(count*9);

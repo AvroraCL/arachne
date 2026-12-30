@@ -247,3 +247,24 @@ test('M-01 large noise field keeps sample order across parallel chunks and an un
   }
   for(const i of [0,8191,8192,16383,16384,33012])assert.ok(Math.abs(matrices[i*16]-packed[i])<1e-5);
 });
+
+test('M-01 dense fields preserve sample order and bounded noise error on the native path',async()=>{
+  const {sampleFields}=await import('../geometry-field-runner.mjs');
+  const rows=Array.from({length:65539},(_,i)=>[(i%203)/23,-(i%29)/17,0,0,0,1,0,0,i]);
+  const field=[{type:'vector',source:'position',x:0,y:0,z:0},
+    ...Array.from({length:16},(_,i)=>({type:'noise',input:i,frequency:0.75,seed:42+i})),
+    {type:'remap',input:16,low:0,high:1,start:1,end:2,clamp:true}];
+  const previous=process.env.ARACHNE_GPU_FIELDS;
+  try{
+    process.env.ARACHNE_GPU_FIELDS='0';
+    const reference=await sampleFields(field,rows,null,{});
+    process.env.ARACHNE_GPU_FIELDS='1';
+    const info={},values=await sampleFields(field,rows,null,info);
+    assert.ok(['cpu','gpu'].includes(info.fieldBackend));
+    assert.equal(values.length,reference.length);
+    for(let i=0;i<values.length;i++)assert.ok(Math.abs(values[i]-reference[i])<1e-5);
+  }finally{
+    if(previous===undefined)delete process.env.ARACHNE_GPU_FIELDS;
+    else process.env.ARACHNE_GPU_FIELDS=previous;
+  }
+});

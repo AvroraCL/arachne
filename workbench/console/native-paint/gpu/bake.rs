@@ -9,6 +9,7 @@ pub(crate) enum Kind {
     Sky,
     Surface,
     Brush(usize),
+    Fields(usize),
 }
 pub(crate) fn enabled(n: usize, expensive: bool) -> bool {
     (65536..=4194304).contains(&n)
@@ -21,7 +22,7 @@ pub(crate) fn compute(
     grids: impl Iterator<Item = (Vec<f32>, Vec<u32>)>,
 ) -> Option<Vec<u32>> {
     let n = match kind {
-        Kind::Brush(area) => area,
+        Kind::Brush(area) | Kind::Fields(area) => area,
         _ => samples.len(),
     };
     if !enabled(n, true) {
@@ -37,6 +38,7 @@ pub(crate) fn compute(
     }
     let device = &gpu.device;
     let (slot, entry, source) = match kind {
+        Kind::Fields(_) => (3, "fields", include_str!("fields.wgsl")),
         Kind::Sky => (0, "sky", SOURCE),
         Kind::Surface => (1, "surface", SOURCE),
         Kind::Brush(_) => (2, "brush", include_str!("brush.wgsl")),
