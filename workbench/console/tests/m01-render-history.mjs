@@ -128,7 +128,14 @@ await withTransferBrowser(tmp.path,project.id,async({page,until})=>{
   await compare.click();
   const slot=editor.locator('.render-slot').first();
   await choose(first);await slot.click();
-  await choose(second);await slot.click({modifiers:['Alt']});
+  await choose(second);await editor.locator('.render-slot').nth(1).click();
+  await choose(fourth);await editor.locator('.render-slot').nth(3).click();
+  // Skip the empty C slot in both directions and wrap to A.
+  for(const [key,frame] of [['Alt+j',second],['j',fourth],['j',first],['Alt+j',fourth],['Shift+2',second]]){
+    await page.keyboard.press(key);
+    assert.equal(await versions.inputValue(),frame.id);
+  }
+  await slot.click({modifiers:['Alt']});
   await reference.waitFor();
   assert.equal(await reference.getAttribute('src'),first.renderUrl);
   await choose(first);

@@ -75,4 +75,25 @@ await withTransferBrowser(tmp.path,id,async({page,until})=>{
     assert.ok((await editor.locator('.render-result-compare-labels span').nth(i).innerText()).includes(names[i]));
   }
   assert.ok(download.suggestedFilename().includes(names[1]));
+  const stage=editor.locator('.render-result-stage'),current=editor.locator('.render-result-image:not(.render-result-reference)');
+  const zoom=editor.locator('.render-result-zoom');
+  await stage.focus();
+  for(let i=0;i<5;i++)await page.keyboard.press('=');
+  const bounds=await current.boundingBox();
+  await page.mouse.move(bounds.x+80,bounds.y+70);await page.mouse.down();
+  await page.mouse.move(bounds.x+115,bounds.y+82);await page.mouse.up();
+  const pose=await current.boundingBox();
+  assert.ok(pose.width>192&&pose.x>bounds.x);
+  await editor.getByRole('button',{name:'渲染结果版本',exact:true}).click();
+  await page.getByRole('option',{name:new RegExp(renders[0].id.slice(0,8))}).click();
+  await current.waitFor();
+  assert.deepEqual(await current.boundingBox(),pose);
+  await snapshot('render-layer-detail');
+  await stage.focus();
+  await page.keyboard.press('j');
+  await current.waitFor();
+  assert.equal(await versions.inputValue(),renders[1].id);
+  assert.deepEqual(await current.boundingBox(),pose);
+  await page.keyboard.press('Home');
+  assert.equal(await zoom.innerText(),'100%');
 });

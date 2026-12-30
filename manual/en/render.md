@@ -88,7 +88,11 @@ Auxiliary channels sample meshes at pixel centers with an alpha cutoff. They exc
 
 Open Render → Render Results. Click empty slot A, select another result and click empty slot B. Click a slot to switch or focus the image and press Shift + 1 through 4. Shift-click to replace a slot and right-click to clear it.
 
+Click the image area and press J for the next occupied slot or Alt + J (Option + J on Mac) for the previous one. Versions and slots with matching dimensions and crop retain your zoom and pan. Press Home or 0 to fit the image, or 1 to view it at actual size.
+
 Alt-click another slot (Option-click on Mac) to compare compatible images. Drag the divider or double-click it to center it. Both dimensions and crop must match. Slots store job IDs locally per project. Clearing a slot keeps the image. Deleting the original job makes the slot unavailable.
+
+During comparison, Download saves the entire current image shown on the right. The status bar shows its bit depth and color space. With Follow Latest selected, a new result with matching dimensions and crop updates the current image while keeping the reference on the left.
 
 ## Render view layers
 

@@ -43,7 +43,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
   const button=(label,action)=>{
     const control=el('button','',label);control.type='button';control.onclick=action;tools.append(control);return control;
   };
-  const fit=button('适应',()=>reset(null));chromeButton(fit,'fit','适应渲染图像');
+  const fit=button('适应',()=>reset(null));chromeButton(fit,'fit','适应渲染图像');fit.title='适应渲染图像 · Home / 0';
   const actual=button('100%',()=>reset(1));actual.title='原始像素比例 · 1';
   const tasks=button('出图任务',()=>source.openJobs(job?.type==='paint-render'&&selectedId===job.id?job.id:undefined));
   const compareButton=button('对照',toggleCompare);compareButton.title='对照同尺寸渲染 · C';
@@ -164,7 +164,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
   stage.addEventListener('keydown',event=>{
     if(!job||event.altKey||event.ctrlKey||event.metaKey)return;
     if(event.key.toLowerCase()==='c')toggleCompare();
-    else if(event.key==='0')reset(null);
+    else if(event.key==='0'||event.key==='Home')reset(null);
     else if(event.key==='1')reset(1);
     else if(['+','=','-'].includes(event.key))zoomAt(event.key==='-'?.8:1.25);
     else return;
@@ -200,7 +200,7 @@ export function createRenderResultEditor(ctx,source,drawRender){
     if(referenceJob&&referenceJob.id===(id||select.options[1]?.value))referenceId=job.id;
     selectedId=id;
   }
-  select.onchange=()=>{selectVersion(select.value||null);zoom=null;pan=[0,0];sync();onChange();};
+  select.onchange=()=>{selectVersion(select.value||null);sync();onChange();};
   function sync(){
     if(!visible)return;
     const {doc,jobs}=source.read();
@@ -223,7 +223,11 @@ export function createRenderResultEditor(ctx,source,drawRender){
     if(message.textContent!==status)message.textContent=status;
     if(current?.id!==job?.id||current&&image.getAttribute('src')!==current.renderUrl){
       targets.close();
-      if(job&&current&&job.id!==current.id&&!selected){zoom=null;pan=[0,0];}
+      // Reuse the native comparison rule (including crop) for the old
+      // and new frames, even when one is outside the recent results list.
+      if(job&&current&&job.id!==current.id&&zoom!==null&&jobViews([current,job],{view:'result'}).reference!==1){
+        zoom=null;pan=[0,0];
+      }
       if(current){image.src=current.renderUrl;image.alt=`工程修订 r${current.revision} 的渲染`;}
       else image.removeAttribute('src');
     }

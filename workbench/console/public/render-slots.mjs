@@ -39,8 +39,16 @@ export function renderSlots({stage,signal,activate,refresh}){
     return button;
   });
   stage.addEventListener('keydown',e=>{
-    if(e.shiftKey&&!e.metaKey&&!e.ctrlKey&&/^Digit[1-4]$/.test(e.code)){
+    if(!current||e.metaKey||e.ctrlKey||e.isComposing)return;
+    if(e.shiftKey&&/^Digit[1-4]$/.test(e.code)){
       e.preventDefault();e.stopImmediatePropagation();use(Number(e.code.at(-1))-1,e);
+    }else if(!e.shiftKey&&e.code==='KeyJ'){
+      const filled=entries.filter(Boolean),count=filled.length;
+      if(!count)return;
+      e.preventDefault();e.stopImmediatePropagation();
+      const index=filled.findIndex(entry=>entry.job.id===current.id);
+      const next=e.altKey?(index<=0?count-1:index-1):(index+1)%count;
+      if(next!==index)activate(filled[next].job,false);
     }
   },{signal});
   window.addEventListener('render-slots-change',({detail})=>{
@@ -71,7 +79,7 @@ export function renderSlots({stage,signal,activate,refresh}){
         button.dataset.job=identity;
         const text=name+(item?'':' +');if(button.textContent!==text)button.textContent=text;
         button.setAttribute('aria-label','槽位 '+name+(item?' '+label(item):' 固定当前结果'));
-        button.title=(item?label(item)+'\n切换  Shift+'+(i+1)+'    替换  Shift+点击    对照  Alt+点击    清空  右键':
+        button.title=(item?label(item)+'\n切换  Shift+'+(i+1)+'    下一槽  J    上一槽  Alt+J\n替换  Shift+点击    对照  Alt+点击    清空  右键':
           (ids[i]?'原结果不可用，':'')+'点击固定当前结果');
 
       });
