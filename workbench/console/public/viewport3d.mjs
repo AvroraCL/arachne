@@ -759,7 +759,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   }
   function bindControls(target=center){controls?.dispose();controls=new OrbitControls(camera,renderer.domElement);configureNavigation(controls);controls.enableRotate=!orbitLocked;controls.dampingFactor=.08;controls.target.copy(target);setOrbitDistanceLimits(controls,radius);controls.addEventListener('change',()=>{if(!applyingShot)scheduleFrame(false);});controls.addEventListener('start',()=>navigation.start());controls.addEventListener('end',()=>navigation.end());controls.addEventListener('start',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:true}})));controls.addEventListener('end',()=>host.dispatchEvent(new CustomEvent('viewport-interaction',{detail:{active:false}})));controls.update();}
   function init(){if(renderer)return;renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
-    bindResourceRenderer(renderer);
+    host.dataset.gpuBackend=bindResourceRenderer(renderer);
     colorWatcher=watchViewportColor(renderer,displayColorPreference,space=>{
       host.dataset.displayColorSpace=space;
       host.dispatchEvent(new Event('viewport-display-color'));
@@ -805,7 +805,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
       // Three has recreated its context. Rebuild derived GPU data without
       // loading a new scene or discarding the current camera and paint.
       try{
-        bindResourceRenderer(renderer);
+        host.dataset.gpuBackend=bindResourceRenderer(renderer);
         colorWatcher.setPreference(displayColorPreference);
         environment.restore();
         contextLost=false;

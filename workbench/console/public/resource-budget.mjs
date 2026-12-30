@@ -1,3 +1,4 @@
+import {graphicsBackend} from './graphics-backend.mjs';
 import {normalizeDesktopPreferences as schema} from './uv-selection-geometry.mjs';
 
 let host={},rendererName='',preferences={};
@@ -9,7 +10,7 @@ export function onResourceBudgetChange(fn){
 }
 export function selectDevice({adapters=[],...system},renderer){
   const name=renderer.toLowerCase();
-  if(/swiftshader|llvmpipe|software/.test(name))return system;
+  if(graphicsBackend(name)==='Software')return system;
   const matches=adapters.filter(card=>card.name&&name.includes(card.name.toLowerCase()));
   // Never add the capacities of multiple GPUs. If the browser masks the
   // renderer, avoid assuming the discrete GPU is the one driving WebGL.
@@ -33,6 +34,7 @@ export function bindResourceRenderer(renderer){
     rendererName=name;
     applyResourceBudget(preferences);
   }
+  return graphicsBackend(name);
 }
 export async function refreshResourceDevice(){
   try{

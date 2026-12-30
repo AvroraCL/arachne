@@ -8,7 +8,10 @@ import {shouldReportRenderSample} from '../public/uv-selection-geometry.mjs';
 
 test('headless film and still renders enable GPU acceleration and use Metal only on macOS',()=>{
   assert.deepEqual(hardwareRenderArgs('darwin'),['--enable-gpu','--use-angle=metal']);
-  for(const os of ['linux','win32'])assert.deepEqual(hardwareRenderArgs(os),['--enable-gpu']);
+  for(const os of ['linux','win32']){
+    assert.deepEqual(hardwareRenderArgs(os,'auto'),['--enable-gpu','--use-angle=vulkan']);
+    assert.deepEqual(hardwareRenderArgs(os,'default'),['--enable-gpu']);
+  }
 });
 
 const camera={projection:'perspective',eye:[1,2,3],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:10};

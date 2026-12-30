@@ -55,5 +55,41 @@ test('missing browser errors keep their original diagnostics',async t=>{
   const missing=Error('browser executable not found');
   const launch=t.mock.method(chromium,'launch',async()=>{throw missing;});
   await assert.rejects(launchRenderBrowser(),error=>error===missing);
+  await assert.rejects(launchRenderBrowser({args:['--use-angle=vulkan']}),error=>error===missing);
+  assert.equal(launch.mock.callCount(),2);
+});
+
+test('Vulkan selection requires working hardware and closes the probe before rendering',async t=>{
+  const calls=[];
+  const probe={newPage:async()=>({
+    evaluate:async()=>{calls.push('readback');return 'ANGLE (AMD, Vulkan 1.3.0 (Radeon), AMD)';},
+    close:async()=>calls.push('close')
+  })};
+  const launch=t.mock.method(chromium,'launch',async options=>{
+    assert.equal(options.chromiumSandbox,true);
+    assert.ok(options.args.includes('--use-angle=vulkan'));
+    return probe;
+  });
+  assert.equal(await launchRenderBrowser({args:['--enable-gpu','--use-angle=vulkan']}),probe);
+  assert.deepEqual(calls,['readback','close']);
   assert.equal(launch.mock.callCount(),1);
+});
+
+test('software Vulkan is rejected, system fallback keeps sandbox and explicit CPU selection',async t=>{
+  const closed=[];
+  const launch=t.mock.method(chromium,'launch',async options=>({
+    options,close:async()=>closed.push('browser'),
+    newPage:async()=>({evaluate:async()=>'ANGLE (Google, Vulkan 1.3 (SwiftShader Device))',
+      close:async()=>closed.push('probe')})
+  }));
+  const args=['--enable-gpu','--use-angle=vulkan','--disable-background-networking'];
+  const browser=await launchRenderBrowser({args});
+  assert.deepEqual(closed,['probe','browser']);
+  assert.equal(browser.options.chromiumSandbox,true);
+  assert.deepEqual(browser.options.args,['--enable-gpu','--disable-background-networking']);
+  assert.equal(launch.mock.callCount(),2);
+  await launchRenderBrowser({args});
+  assert.equal(launch.mock.callCount(),3);
+  const cpu=await launchRenderBrowser({args:['--use-angle=swiftshader']});
+  assert.deepEqual(cpu.options.args,['--use-angle=swiftshader']);
 });

@@ -1692,7 +1692,7 @@ export function registerAreaEditors(registry,bridge){
         status.textContent=rendered?'路径追踪':display.backendLabel&&!inspection?display.backendLabel:textured&&frame?'实时材质':textured?textureMessage:'';
       else if(inModeling())showModelStatus();
       status.title=status.textContent;
-      resolution.title=rendered?trace.text:preview?.message||'';
+      resolution.title=rendered?[trace.text,view.dataset.gpuBackend&&'图形后端 '+view.dataset.gpuBackend].filter(Boolean).join('\n'):preview?.message||'';
       retry.hidden=rendered?!trace.retry:!(preview?.error||preview?.phase==='error');
     }
     elements['brush-mirror-enabled'].onchange=()=>{const settings=painter.getSettings();painter.setSettings({...settings,mirror:elements['brush-mirror-enabled'].checked});onChange();};

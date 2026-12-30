@@ -1,7 +1,8 @@
-import {app,BrowserWindow,clipboard,dialog,ipcMain,Menu,nativeImage,nativeTheme,screen,session,shell} from 'electron';
+import {app,BrowserWindow,WebContentsView,clipboard,dialog,ipcMain,Menu,nativeImage,nativeTheme,screen,session,shell} from 'electron';
 import {createRequire} from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
+import {preferVulkan,probeGraphics,verifyVulkan} from '../workspace/workbench/console/public/graphics-backend.mjs';
 import {desktopUserRoot} from '../workspace/workbench/console/release-paths.mjs';
 import {startNativeService} from './native-service.mjs';
 import {fitShownWindow,restoreWindowState} from './window-state.mjs';
@@ -390,9 +391,47 @@ if(process.platform==='linux')app.setDesktopName('com.arachne.Workbench.desktop'
 const profile=path.join(userRoot,'desktop');
 fs.mkdirSync(profile,{recursive:true});
 app.setPath('userData',profile);
+// Chromium chooses ANGLE before app.ready. Probe before starting the
+// service or opening files so a failed attempt can restart without edits.
+const gpuMarker=path.join(profile,'vulkan-failed-'+process.versions.chrome);
+function selectDesktopGpu(){
+  const cmd=app.commandLine;
+  if(!preferVulkan(process.platform,process.env.ARACHNE_GPU_BACKEND)||
+    ['use-angle','use-gl','disable-gpu','arachne-default-gpu'].some(key=>cmd.hasSwitch(key)))return false;
+  try{
+    if(fs.existsSync(gpuMarker)&&Date.now()-fs.statSync(gpuMarker).mtimeMs<86400000)return false;
+    // Leave the marker in place if the GPU process crashes during startup.
+    fs.writeFileSync(gpuMarker,'probing');
+  }catch{return false;}
+  cmd.appendSwitch('use-angle','vulkan');
+  return true;
+}
+async function startDesktop(vulkan){
+  if(vulkan){
+    let contents;
+    const supported=await verifyVulkan(async()=>{
+      const probe=new WebContentsView({webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
+      contents=probe.webContents;
+      await contents.loadURL('about:blank');
+      return contents.executeJavaScript('('+probeGraphics.toString()+')()');
+    });
+    if(contents&&!contents.isDestroyed())contents.close();
+    if(quitStarted)return;
+    if(!supported){
+      console.warn('Vulkan 不可用，改用系统默认图形后端');
+      const originalArgs=process.argv.slice(1).filter(arg=>arg!=='--use-angle=vulkan');
+      app.relaunch({args:['--arachne-default-gpu',...originalArgs]});
+      app.exit(0);
+      return;
+    }
+    try{fs.unlinkSync(gpuMarker);}catch{}
+  }
+  await start();
+}
 nativeTheme.themeSource='dark';
 if(!app.requestSingleInstanceLock())app.exit(0);
 else{
+  const vulkan=selectDesktopGpu();
   let opening=Promise.resolve();
   app.on('second-instance',(_event,argv)=>{
     focus();
@@ -414,7 +453,7 @@ else{
       app.quit();
     });
   });
-  starting=app.whenReady().then(start).catch(error=>{
+  starting=app.whenReady().then(()=>startDesktop(vulkan)).catch(error=>{
     if(quitStarted)return;
     dialog.showErrorBox('无法启动阿拉克涅',error.message+'\n'+path.join(userRoot,'logs'));
     closing=true;

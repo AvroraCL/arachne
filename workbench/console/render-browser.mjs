@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {chromium} from 'playwright-core';
+import {preferVulkan,probeGraphics,verifyVulkan} from './public/graphics-backend.mjs';
 
 // CLI renders can start independently of the portable Electron launcher.
 // Only reuse system binaries under root-controlled directories.
@@ -41,7 +42,7 @@ function linuxFallback(executablePath){
 }
 
 // Do not pass arbitrary Playwright options through or retry without isolation.
-export async function launchRenderBrowser({executablePath,args=[],timeout}={}){
+async function launchSandboxed({executablePath,args=[],timeout}){
   if(args.some(arg=>/^--(?:no-sandbox|single-process|disable-[\w-]*sandbox)(?:=|$)/.test(arg)))
     throw Error('后台浏览器必须启用沙箱');
   const linux=process.platform==='linux';
@@ -67,9 +68,38 @@ export async function launchRenderBrowser({executablePath,args=[],timeout}={}){
   }
 }
 
-// Chrome Headless Shell defaults to software rendering on some platforms,
-// even on machines with a working Metal adapter. Share the hardware path
-// between stills and films. Software fallback is a separate caller choice.
-export function hardwareRenderArgs(platform=process.platform){
-  return platform==='darwin'?['--enable-gpu','--use-angle=metal']:['--enable-gpu'];
+// CPU jobs pass their own explicit backend. Never add a second ANGLE
+// selection, nor change the caller's sandbox or software fallback policy.
+export function hardwareRenderArgs(platform=process.platform,mode=process.env.ARACHNE_GPU_BACKEND){
+  const args=['--enable-gpu'];
+  if(platform==='darwin')args.push('--use-angle=metal');
+  else if(preferVulkan(platform,mode))args.push('--use-angle=vulkan');
+  return args;
+}
+
+let retryVulkanAt=0;
+export async function launchRenderBrowser({executablePath,args=[],timeout}={}){
+  const launch=flags=>launchSandboxed({executablePath,args:flags,timeout});
+  const vulkan='--use-angle=vulkan';
+  if(!args.includes(vulkan))return launch(args);
+  if(Date.now()>=retryVulkanAt){
+    let browser;
+    try{
+      browser=await launch(args);
+      const ready=await verifyVulkan(async()=>{
+        const page=await browser.newPage({serviceWorkers:'block'});
+        try{return await page.evaluate(probeGraphics);}
+        finally{await page.close();}
+      });
+      if(ready)return browser;
+    }catch(error){
+      // Retrying with a different GPU cannot repair a missing binary or sandbox.
+      if(/沙箱|executable.*(?:not found|doesn't exist)|ENOENT|EACCES/i.test(error.message))throw error;
+    }
+    await browser?.close().catch(()=>{});
+    // A batch on unsupported hardware should only pay for one failed probe.
+    retryVulkanAt=Date.now()+60000;
+    console.warn('Vulkan 浮点渲染不可用，使用系统默认图形后端');
+  }
+  return launch(args.filter(flag=>flag!==vulkan));
 }
