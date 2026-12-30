@@ -71,6 +71,7 @@ pub(super) fn triangles(
         let name = mat["name"].as_str().unwrap_or_default();
         let mut color = [1f32; 4];
         let slot = atlas.slots.get(name).copied().unwrap_or(0);
+        atlas.check_material(mat, slot)?;
         color[3] = slot as f32;
         if slot != 0 {
             bound.insert(slot);

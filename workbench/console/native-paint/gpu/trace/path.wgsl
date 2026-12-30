@@ -5,10 +5,19 @@ struct Hit {t:f32, id:u32, uv:vec2f}
 @group(0) @binding(3) var<uniform> config:vec4u;
 @group(0) @binding(4) var<storage,read> studio:array<vec4f>;
 var<private> state:u32;
+var<private> stratum:u32;
+var<private> mask:u32;
 fn rand()->f32 {
     state=state*747796405u+2891336453u;
     let word=((state>>((state>>28u)+4u))^state)*277803737u;
-    return f32((word>>22u)^word)*2.3283064e-10;
+    let key=(word>>22u)^word;
+    // Independent Latin hypercube permutations per pixel and dimension.
+    // Odd products are bijections modulo a power of two.
+    var j=((stratum^key)*((key>>8u)|1u))&mask;
+    j^=j>>max(1u,firstLeadingBit(mask+1u)/2u);
+    j=(j*((key>>16u)|1u)+(key>>24u))&mask;
+    let jitter=f32((key+stratum*0x9e3779b9u)>>8u)/16777216.;
+    return (f32(j)+jitter)/f32(mask+1u);
 }
 const PI=3.14159265;
 const GROUND=0xfffffffeu;
@@ -57,11 +66,24 @@ fn evaluate(s:Surface,v:vec3f,l:vec3f,p:f32)->vec4f{
     let alpha=s.rough*s.rough;
     let a2=alpha*alpha;
     let d=distribution(nh,a2);
-    let spec=f*d*masking(nv,a2)*masking(nl,a2)/(4.*nv);
+    let gv=masking(nv,a2);
+    let gl=masking(nl,a2);
+    let g=gv*gl/max(1e-7,gv+gl-gv*gl);
+    let spec=f*d*g/(4.*nv);
     let diffuse=(1.-f)*s.base*(1.-s.metal)*nl/PI;
-    return vec4f(diffuse+spec,mix(nl/PI,d*nh/(4.*vh),p));
+    return vec4f(diffuse+spec,mix(nl/PI,d*gv/(4.*nv),p));
 }
 fn powerWeight(a:f32,b:f32)->f32{return a*a/max(1e-20,a*a+b*b);}
+// Sample the GGX normals visible to the incoming ray in a stretched
+// hemisphere, so grazing metal reflections do not amplify rare paths.
+fn visibleNormal(basis:mat3x3f,v:vec3f,a:f32,r:f32,phi:f32)->vec3f{
+    let local=transpose(basis)*v;
+    let eye=normalize(vec3f(a*local.xy,max(local.z,1e-5)));
+    let cap=1.-r*(1.+eye.z);
+    let radial=sqrt(max(0.,1.-cap*cap));
+    let m=eye+vec3f(cos(phi)*radial,sin(phi)*radial,cap);
+    return basis*normalize(vec3f(a*m.xy,max(0.,m.z)));
+}
 fn radiance(eye:vec3f,ray:vec3f)->vec3f{
     var o=eye;
     var d=ray;
@@ -114,7 +136,7 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
         }
         s.metal=clamp(s.metal,0.,1.);
         s.rough=clamp(s.rough,0.05,1.);
-        let p=0.25+0.75*s.metal;
+        let p=0.5+0.5*s.metal;
         o=point+face*1.5e-5;
         total+=throughput*s.emission;
         let last=depth+1u==config.w;
@@ -146,10 +168,9 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
         let r=rand();
         let spec=rand()<p;
         let a=s.rough*s.rough;
-        let z=select(sqrt(1.-r),sqrt((1.-r)/(1.+(a*a-1.)*r)),spec);
-        let q=sqrt(max(0.,1.-z*z));
-        let h=frame(s.n)*vec3f(cos(phi)*q,sin(phi)*q,z);
-        let l=select(h,reflect(d,h),spec);
+        let basis=frame(s.n);
+        var l=basis*vec3f(cos(phi)*sqrt(r),sin(phi)*sqrt(r),sqrt(1.-r));
+        if(spec){l=reflect(d,visibleNormal(basis,-d,a,r,phi));}
         if(dot(l,face)<=0.||dot(l,s.n)<=0.){break;}
         let bsdf=evaluate(s,-d,l,p);
         lastPdf=bsdf.w;
@@ -164,9 +185,15 @@ fn trace(@builtin(global_invocation_id) id:vec3u){
     let index=id.y*config.x+id.x;
     let size=vec2f(config.xy);
     var value=pixels[index];
-    state=index+u32(value.w)*0x9e3779b9u;
+
     let steps=min(4u,config.z-u32(value.w));
     for(var i=0u;i<steps;i++){
+        // Split arbitrary sample counts into aligned binary blocks, e.g.
+        // 192 = 128 + 64. Each block has its own randomized permutations.
+        let sampleIndex=u32(value.w)+i;
+        mask=(1u<<firstLeadingBit(config.z^sampleIndex))-1u;
+        state=index+(sampleIndex&~mask)*0x9e3779b9u;
+        stratum=sampleIndex&mask;
         let xy=(vec2f(id.xy)+vec2f(rand(),rand())-size*0.5)*2.*studio[0].w/size.y;
         let shift=studio[2].xyz*xy.x-studio[3].xyz*xy.y;
         let ortho=studio[1].w!=0.;

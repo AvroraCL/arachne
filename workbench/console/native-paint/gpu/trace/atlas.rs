@@ -10,6 +10,7 @@ pub(super) struct Atlas {
     pub words: Vec<u32>,
     pub slots: HashMap<String, usize>,
     pub count: usize,
+    project: bool,
 }
 
 fn decode(path: &str) -> Result<Vec<u32>> {
@@ -90,6 +91,37 @@ fn pack<R: std::io::BufRead + std::io::Seek>(mut reader: png::Reader<R>) -> Resu
     Ok(words)
 }
 impl Atlas {
+    // Studio previews intentionally use factors only. Project jobs must
+    // never silently turn an embedded texture into a uniform material.
+    pub fn check_material(&self, mat: &Value, slot: usize) -> Result<()> {
+        if !self.project {
+            return Ok(());
+        }
+        let name = mat["name"].as_str().unwrap_or("GLB");
+        if mat["alphaMode"].as_str().unwrap_or("OPAQUE") != "OPAQUE"
+            || mat["extensions"].as_object().is_some_and(|e| !e.is_empty())
+        {
+            return Err(format!("材质 {name} 的透明度或扩展需要默认渲染器").into());
+        }
+        let pbr = &mat["pbrMetallicRoughness"];
+        let sources = [
+            &pbr["baseColorTexture"],
+            &pbr["metallicRoughnessTexture"],
+            &pbr["metallicRoughnessTexture"],
+            &mat["emissiveTexture"],
+            &mat["normalTexture"],
+            &mat["occlusionTexture"],
+        ];
+        for (i, source) in sources.iter().enumerate() {
+            if !source.is_null() && (slot == 0 || self.words[slot + i] == 0) {
+                return Err(
+                    format!("材质 {name} 的内嵌贴图 {} 需要默认渲染器", CHANNELS[i]).into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn new(input: &Value, files: &Value) -> Result<Self> {
         let mut words = vec![0];
         let mut slots = HashMap::new();
@@ -151,6 +183,7 @@ impl Atlas {
             words,
             slots,
             count: offsets.len(),
+            project: !files.is_null(),
         })
     }
 }
@@ -195,4 +228,20 @@ fn packed_pages_preserve_scalar_color_and_odd_edges() {
             }
         }
     }
+}
+
+#[test]
+fn project_requires_coverage_of_embedded_channels() {
+    let mat = json!({"pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":0}}});
+    let mut atlas = Atlas::new(&Value::Null, &json!({})).unwrap();
+    assert!(atlas.check_material(&mat, 0).is_err());
+    atlas.words.extend([0, 7, 0, 0, 0, 0]);
+    assert!(atlas.check_material(&mat, 1).is_err());
+    atlas.words[3] = 8;
+    assert!(atlas.check_material(&mat, 1).is_ok());
+    assert!(atlas
+        .check_material(&json!({"alphaMode":"MASK"}), 0)
+        .is_err());
+    let preview = Atlas::new(&Value::Null, &Value::Null).unwrap();
+    assert!(preview.check_material(&mat, 0).is_ok());
 }
