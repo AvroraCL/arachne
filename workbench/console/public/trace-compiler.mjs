@@ -2,7 +2,7 @@
 // timer can outlive WebGLRenderer.dispose(), when currentProgram no longer
 // exists. Retain just the live sets for this tracer, never patch the shared
 // renderer. Clearing a set both ends polling and settles the Three promise.
-export function traceCompiler(renderer){
+export function traceCompiler(renderer,target){
   const pending=new Set(),queue=new Map();
   let disposed=false,error=null;
   const cancel=()=>{
@@ -20,7 +20,17 @@ export function traceCompiler(renderer){
       pending.add(materials);
       return materials;
     };
-    try{await owner.compileAsync(mesh);}
+    try{
+      // The path shader writes linear data to an offscreen target. Compiling
+      // it against the canvas also builds an unused display-space variant.
+      const previous=renderer.getRenderTarget(),face=renderer.getActiveCubeFace(),level=renderer.getActiveMipmapLevel();
+      let task;
+      try{
+        renderer.setRenderTarget(target());
+        task=owner.compileAsync(mesh);
+      }finally{renderer.setRenderTarget(previous,face,level);}
+      await task;
+    }
     catch(reason){if(!disposed)error=reason;}
     finally{pending.delete(materials);}
   }
@@ -29,13 +39,14 @@ export function traceCompiler(renderer){
   // synchronous setScene. Compile the final shader instead of each variant.
   function schedule(mesh){
     if(disposed)return Promise.resolve();
-    if(queue.has(mesh))return queue.get(mesh);
+    const key=mesh.material;
+    if(queue.has(key))return queue.get(key);
     const task=Promise.resolve().then(()=>{
-      if(queue.get(mesh)!==task)return;
-      queue.delete(mesh);
+      if(queue.get(key)!==task)return;
+      queue.delete(key);
       return compile(mesh);
     });
-    queue.set(mesh,task);
+    queue.set(key,task);
     return task;
   }
   return {

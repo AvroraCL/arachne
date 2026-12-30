@@ -81,12 +81,23 @@ export async function createPathTracingEngine(renderer){
     setScene(...args){
       // The upstream constructor already calls setScene on an empty scene.
       if(!this.compiler){
-        this.compiler=traceCompiler(renderer);
+        this.compiler=traceCompiler(renderer,()=>this._pathTracer._primaryTarget);
+        // Delay the constructor's empty scene and all initial patches until
+        // we know the actual camera, textures, background and fog flags.
         for(const pass of [this._pathTracer,this._lowResPathTracer]){
-          pass.compileMaterial=this.compiler.schedule;
+          pass.compileMaterial=mesh=>this.compileReady?this.compiler.schedule(mesh):Promise.resolve();
         }
+        return super.setScene(...args);
       }
-      return super.setScene(...args);
+      const result=super.setScene(...args);
+      if(!this.compileReady)this.compileTrace();
+      return result;
+    }
+    compileTrace(){
+      this.compileReady=true;
+      const shader=this._pathTracer.material;
+      shader.onBeforeRender();
+      shader.needsUpdate=true;
     }
     renderSample(){
       this.compiler.check();
