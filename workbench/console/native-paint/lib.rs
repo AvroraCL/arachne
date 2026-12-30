@@ -4,6 +4,7 @@
 pub const WORKBENCH_API: u32 = 2;
 pub mod capacity;
 mod gpu;
+pub use gpu::trace::native_preview;
 pub use gpu::configure as configure_gpu;
 
 #[no_mangle]

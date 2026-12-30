@@ -19,6 +19,23 @@ const MAX_DOWNLOAD_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Subcommand)]
 pub enum Render {
+    /// 独立 GPU 模型预览，仅使用 GLB 或 ARCD 注册模型的几何和材质系数，不加载工程图层
+    NativePreview {
+        #[arg(long)]
+        model: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = 512)]
+        width: u32,
+        #[arg(long, default_value_t = 384)]
+        height: u32,
+        #[arg(long, default_value_t = 8)]
+        samples: u32,
+        #[arg(long, default_value_t = 2)]
+        bounces: u32,
+        #[arg(long, default_value="auto", value_parser=["auto","bvh"])]
+        traversal: String,
+    },
     /// 提交单张路径追踪 3D 出图任务（可加 --wait 等待完成并下载 PNG 或 EXR）
     Start(Start),
     /// 批量渲染已保存的相机机位
@@ -336,10 +353,14 @@ fn batch_defaults_to_saved_cameras_in_project_order() {
 }
 
 pub fn run(project: Option<&str>, configured: Option<PathBuf>, command: Render) -> Result<Value> {
+    if let Render::NativePreview { model, output, width, height, samples, bounces, traversal } = command {
+        return arachne_paint::native_preview(&model, &output, width, height, samples, bounces, &traversal);
+    }
     let (workbench, id, _data) = registered_scene::desktop_workbench(project, configured)?;
     let root = format!("/api/projects/{id}");
     let paint = format!("{root}/paint");
     match command {
+        Render::NativePreview { .. } => unreachable!(),
         Render::Objects => workbench.request(&format!("{paint}/render-objects"), None),
         Render::Status(args) => {
             let job_id = validate_job_id(&args.job)?;

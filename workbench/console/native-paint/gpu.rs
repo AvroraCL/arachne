@@ -2,6 +2,7 @@
 //! Keep the same backend for every band. Commit only a completed readback.
 pub(crate) mod bake;
 mod cache;
+pub(crate) mod trace;
 use futures_executor::block_on;
 use std::{
     sync::{
