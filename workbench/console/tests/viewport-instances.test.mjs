@@ -22,3 +22,25 @@ test('raster batches preserve picking and restore the scene even after draw fail
   batch.draw(scene,()=>assert.equal(scene.children.length,1));
   batch.dispose();
 });
+
+test('independent opaque cohorts skip static matrices and update only moved instances',()=>{
+  const scene=new Scene(),root=new Group(),g=new BoxGeometry();
+  scene.add(root);
+  for(const n of [1,2,3]){
+    const material=new MeshStandardMaterial({transparent:n===1});
+    for(let i=0;i<n;i++){const mesh=new Mesh(g,material);mesh.position.x=i+.1;root.add(mesh);}
+  }
+  const batches=instanceBatches(root);
+  const attrs=()=>scene.children.slice(1).map(b=>b.instanceMatrix);
+  const prev=batches.draw(scene,()=>{assert.ok(root.children[0].visible);return attrs();});
+  assert.deepEqual(prev.map(a=>a.count),[2,3]);
+  for(const a of prev)a.clearUpdateRanges();
+  const versions=prev.map(a=>a.version);
+  batches.draw(scene,()=>assert.deepEqual(attrs().map(a=>a.version),versions));
+  root.children[4].position.y=7;
+  batches.draw(scene,()=>{
+    assert.equal(attrs()[0].version,versions[0]);
+    assert.deepEqual(attrs()[1].updateRanges,[{start:16,count:16}]);
+  });
+  batches.dispose();
+});

@@ -91,11 +91,24 @@ function prepare(gl,programs,base,skin,mode,plan,limit,max,release){
   const stencil=refined&&[cage,table(plan.range,2),table(plan.weights,2)];
   const surface=[refined||cage,table(plan.vertex),table(plan.adjacent,2)];
   if(gl.getError()!==gl.NO_ERROR)throw Error('GPU 预览资源分配失败');
+  let initialized=false;
   function update(){
-    for(let i=0,j=0;i<matrices.length;i+=18)for(let k=0;k<16;k++)pixels[j++]=matrices[i+k];
-    for(let i=0;i<values.length;i++)pixels[(shapeBase+i)*4]=values[i];
+    let first=pixels.length,last=-1;
+    function write(index,value){
+      value=Math.fround(value);
+      if(pixels[index]===value)return;
+      pixels[index]=value;
+      first=Math.min(first,index);last=index;
+    }
+    for(let i=0,j=0;i<matrices.length;i+=18)for(let k=0;k<16;k++)write(j++,matrices[i+k]);
+    for(let i=0;i<values.length;i++)write((shapeBase+i)*4,values[i]);
+    if(initialized&&last<0)return geometry;
+    const stride=palette.width*4;
+    const top=initialized?Math.floor(first/stride):0;
+    const end=initialized?Math.floor(last/stride)+1:palette.height;
     gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,palette.texture);
-    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,palette.width,palette.height,gl.RGBA,gl.FLOAT,pixels);
+    gl.texSubImage2D(gl.TEXTURE_2D,0,0,top,palette.width,end-top,gl.RGBA,gl.FLOAT,pixels,top*stride);
+    initialized=true;
     pass(cage,programs.skin,sources,shapeBase);
     if(refined)pass(refined,programs.refine,stencil);
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
