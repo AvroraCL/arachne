@@ -14,10 +14,15 @@ const {_electron:electron}=require('playwright-core');
 const {RUNNER_TEMP,ARACHNE_INSTALL:installed,EXPECTED_VERSION:route,GITHUB_STEP_SUMMARY}=process.env;
 assert(process.platform==='win32' && process.env.GITHUB_ACTIONS==='true');
 // A plain version uses the workflow's installed release. For a newer baseline
-// specify an explicit route, e.g. 0.3.4->0.4.0. Never change the live channel.
-const match=/^(?:(0\.3\.4)->)?(\d+\.\d+\.\d+)$/.exec(route);
-assert.ok(match,'Expected a target version or 0.3.4->TARGET');
+// specify an explicit route, e.g. 0.4.0->0.5.0. Never change the live channel.
+const installers=new Map([
+  ['0.3.4','c0357e6f6fdd00dfa790cd0599395f7055fb3d45dd19344f912a3800317564ef'],
+  ['0.4.0','43c188341d6c048baf0cd8f26ca83841c8836456a31687098f2b4a3646ea4142']
+]);
+const match=/^(?:(\d+\.\d+\.\d+)->)?(\d+\.\d+\.\d+)$/.exec(route);
+assert.ok(match,'Expected a target version or BASE->TARGET');
 const [,release,target]=match;
+if(release)assert.ok(installers.has(release),'Unrecognized installer baseline');
 const base=release||process.env.BASE_VERSION||'0.2.0';
 let app=installed;
 if(release){
@@ -27,7 +32,7 @@ if(release){
   execFileSync('curl.exe',['--fail','--location','--retry','3','--silent','--show-error','-o',setup,url]);
   const hash=createHash('sha256');
   for await(const chunk of createReadStream(setup))hash.update(chunk);
-  assert.equal(hash.digest('hex'),'c0357e6f6fdd00dfa790cd0599395f7055fb3d45dd19344f912a3800317564ef');
+  assert.equal(hash.digest('hex'),installers.get(release));
   // NSIS requires the unquoted /D option at the end of the command line.
   execFileSync(setup,['/S','/D='+app],{windowsVerbatimArguments:true,timeout:180000});
   console.log('Verified and installed separate official baseline',base,app);
