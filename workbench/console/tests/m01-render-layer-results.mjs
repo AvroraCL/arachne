@@ -8,25 +8,33 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {openM01Fixture} from './m01-fixture.mjs';
 import {createTestRun} from './test-run-directory.mjs';
 import {withTransferBrowser} from './model-transfer-browser.mjs';
+import {captureRenderPreset,updateDeliveryOptions} from '../public/paint-delivery-options.mjs';
 
 await using tmp=await createTestRun('m01-render-layer-results-');
 const project=await openM01Fixture(tmp.path);
 const {runPaintCommands}=await import('../paint.mjs');
-const {read}=await import('../store.mjs');
+const {read,flushProject}=await import('../store.mjs');
 const names=['机身','右前腿'];
 const layers=names.map((name,i)=>({name,collections:[i?'RF':'body'],material:'Signal',samples:2,lights:null}));
-await runPaintCommands(project,{revision:project.revision,operations:[{op:'renderViewLayers',layers}]});
+const settings={width:192,height:144,maxBounces:2,samples:2,fileFormat:'PNG',bitDepth:8,transparent:true};
+const preset=captureRenderPreset(updateDeliveryOptions({},settings));
+await runPaintCommands(project,{revision:project.revision,operations:[{op:'renderViewLayers',layers},{op:'renderPreset',preset}]});
+flushProject(project.id);
 const {revision,id}=read(project.id);
 await withTransferBrowser(tmp.path,id,async({page,until})=>{
   const origin=new URL(page.url()).origin,route=origin+'/api/projects/'+id;
   const snapshot=async name=>{
     if(process.env.ARACHNE_RENDER_PROOFS)await page.screenshot({path:path.join(process.env.ARACHNE_RENDER_PROOFS,name+'.png')});
   };
-  const settings={width:192,height:144,maxBounces:2,device:'cpu',samples:2,fileFormat:'PNG',bitDepth:8,transparent:true};
-  const response=await fetch(route+'/paint/render-layers',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
-    body:JSON.stringify({revision,requestId:crypto.randomUUID(),names,settings})});
+  await page.locator('details.paint-menu').filter({has:page.locator('#open-view-layers')}).locator('summary').click();
+  await page.locator('#open-view-layers').click();
+  const [response]=await Promise.all([page.waitForResponse(route+'/paint/render-layers'),
+    page.locator('#view-layers-dialog button[value=all]').click()]);
   const batch=await response.json();
-  assert.ok(response.ok,batch.error);
+  assert.ok(response.ok(),batch.error);
+  assert.equal(batch.jobs[0].revision,revision);
+  assert.equal(batch.jobs[0].paintSettings.width,192);
+  await page.locator('#close-task-monitor').click();
   const renders=[];
   for(const item of batch.jobs){
     const deadline=Date.now()+180000;

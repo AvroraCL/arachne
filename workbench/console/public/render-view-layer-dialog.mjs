@@ -2,7 +2,7 @@ import {renderLimits} from './render-limits.mjs';
 import {layerLights,resolveViewLayer} from './render-view-layers.mjs';
 import {syncSelectMenu} from './paint-select.mjs';
 
-export function setupViewLayerDialog({project,canOpen,run,command,api,settings}){
+export function setupViewLayerDialog({project,canOpen,run,command,api,sampleCount,captureRenderSettings}){
   const dialog=document.getElementById('view-layers-dialog'),trigger=document.getElementById('open-view-layers');
   const get=selector=>dialog.querySelector(selector);
   const form=get('form'),error=get('output'),fields=get('[data-fields]');
@@ -58,7 +58,7 @@ export function setupViewLayerDialog({project,canOpen,run,command,api,settings})
     requestId=crypto.randomUUID();
     let i=1;
     while(layers.some(l=>l.name==='视图层 '+i))i++;
-    layers.push({name:'视图层 '+i,samples:settings().samples,material:null,collections:[],lights:null});
+    layers.push({name:'视图层 '+i,samples:sampleCount(),material:null,collections:[],lights:null});
     index=layers.length-1;show();title.select();
   }
   current.onchange=()=>{index=current.selectedIndex;show();};
@@ -88,15 +88,18 @@ export function setupViewLayerDialog({project,canOpen,run,command,api,settings})
     const mode=e.submitter?.value??'save';
     const draft=structuredClone(layers),names=mode==='one'?[draft[index].name]:draft.map(l=>l.name);
     try{
+      // Editing a layer does not require a live camera. For a render,
+      // validate and freeze the requested view before saving the draft.
+      const settings=mode==='save'?null:captureRenderSettings();
       if(JSON.stringify(draft)!==JSON.stringify(origin.paint.renderViewLayers??[])){
         const revision=origin.revision,id=origin.id;
         if(!await run(()=>command([{op:'renderViewLayers',layers:draft}]),error))return;
         if(project()?.id!==id||project()?.revision!==revision+1)throw Error('工程已变化，请重新打开视图层');
         origin=project();
       }
-      if(mode!=='save'){
+      if(settings){
         for(const name of names)resolveViewLayer(origin,name);
-        const request={revision:origin.revision,requestId,names,settings:settings()};
+        const request={revision:origin.revision,requestId,names,settings};
         if(!await run(()=>api('/api/projects/'+origin.id+'/paint/render-layers',request),error))return;
       }
       dialog.close();

@@ -50,7 +50,9 @@ export function setupPaintDelivery({
     captureRenderSettings,
     openSettings:()=>$('open-render-settings').click(),openExport:()=>$('open-delivery').click()
   });
-  const viewLayers=setupViewLayerDialog({project,canOpen,run,command,api,settings:captureRenderSettings});
+  const viewLayers=setupViewLayerDialog({
+    project,canOpen,run,command,api,sampleCount:()=>renderSettingsBridge.read().samples,captureRenderSettings
+  });
   const cameraBatch=setupRenderCameraBatch({
     read:project,canOpen,
     settings:()=>captureDeliverySettings({...effectiveDeliveryPreferences(),framing:'auto'}),
