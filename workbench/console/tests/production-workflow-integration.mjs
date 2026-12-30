@@ -23,6 +23,11 @@ const digest=value=>createHash('sha256').update(value).digest('hex');
 await fs.writeFile(modelPath,model);
 execFileSync(pythonExecutable(),['-B','-X','utf8',path.join(import.meta.dirname,'preview-cache-verification.py')],
   {stdio:'inherit'});
+// Installer acceptance may run from a checkout older than the candidate.
+// Start the entire installed workbench, including its matching Web assets.
+const resources=process.argv[2];
+const workbench=resources?path.resolve(resources,'workspace/workbench/console'):new URL('..',import.meta.url);
+const build=resources&&JSON.parse(await fs.readFile(path.join(resources,'build-info.json'),'utf8'));
 const services=[];
 let browser,logs='';
 async function until(read,label,timeout=45000){
@@ -31,17 +36,32 @@ async function until(read,label,timeout=45000){
   }
   throw Error('等待超时：'+label);
 }
+async function openWelcome(page,origin){
+  // Each fresh data directory can prompt for optional components.
+  const setup=page.locator('dialog.extension-dialog').getByRole('button',{name:/进入工作台|Continue/});
+  await page.addLocatorHandler(setup,button=>button.click());
+  await page.goto(origin);
+}
 async function start(folder,port){
   if(!port){
     const socket=net.createServer().listen(0,'127.0.0.1');await once(socket,'listening');
     port=socket.address().port;await new Promise(resolve=>socket.close(resolve));
   }
   const origin='http://127.0.0.1:'+port;
-  const service=spawn(process.execPath,['server.mjs','--port',String(port)],{cwd:new URL('..',import.meta.url),
+  const service=spawn(process.execPath,['server.mjs','--port',String(port)],{cwd:workbench,
     env:{...process.env,ARACHNE_DATA_DIR:folder,ARACHNE_ALLOW_EXTERNAL_DATA:'1',ARACHNE_BLENDER:probe}});
   services.push(service);
   for(const stream of [service.stdout,service.stderr])stream.on('data',chunk=>{logs=(logs+chunk).slice(-10000);});
-  await until(()=>fetch(origin+'/api/health').then(response=>response.ok,()=>false),'本机服务');
+  await until(()=>{
+    if(service.exitCode!==null||service.signalCode!==null)throw Error('工作台启动失败：'+logs.slice(-1500));
+    return fetch(origin+'/api/health').then(response=>response.ok,()=>false);
+  },'本机服务');
+  if(build){
+    const health=await read(origin,'/api/health');
+    assert.equal(health.version,build.version);
+    assert.equal(health.nativeRuntime.version,build.version);
+    console.log('PASS installed Web and Rust workbench',build.version,build.buildId);
+  }
   return {origin,port,service};
 }
 async function stop(service){
@@ -86,8 +106,8 @@ try{
   const pageErrors=[];
   const watch=tab=>tab.on('pageerror',error=>pageErrors.push(error.message));
   watch(page);
-  await page.goto(origin);
-  await page.locator('.project-welcome').getByRole('button',{name:'导入模型',exact:true}).click();
+  await openWelcome(page,origin);
+  await page.locator('#welcome-model').click();
   await page.locator('#new-paint-name').fill('青灰合金 · 原 UV 验收');
   await page.locator('#new-paint-model').setInputFiles(modelPath);
   await page.getByText(path.basename(modelPath),{exact:true}).waitFor();
@@ -450,7 +470,7 @@ try{
   assert.equal(checked.channels.length,8);
   const restored=await start(restoredProfile);
   assert.deepEqual(await read(restored.origin,'/api/projects'),[]);
-  await page.goto(restored.origin);
+  await openWelcome(page,restored.origin);
   await page.locator('#welcome-import').click();
   await page.locator('#paint-import-file').setInputFiles(zip);
   await page.locator('#paint-import-submit').click();

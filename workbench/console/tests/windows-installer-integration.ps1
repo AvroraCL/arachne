@@ -190,7 +190,7 @@ try {
     $env:ARACHNE_PAINT_KERNEL = Join-Path $resources 'workspace\workbench\console\arachne_paint.dll'
     $env:ARACHNE_BROWSER = Join-Path $resources 'runtime\browser\chrome-headless-shell.exe'
     try {
-        node tests/production-workflow-integration.mjs
+        node tests/production-workflow-integration.mjs $resources
         if ($LASTEXITCODE -ne 0) { throw 'The material, drawing and portable export workflow failed' }
     } finally {
         Remove-Item Env:ARACHNE_PAINT_KERNEL, Env:ARACHNE_BROWSER -ErrorAction SilentlyContinue
