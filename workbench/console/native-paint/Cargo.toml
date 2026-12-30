@@ -30,6 +30,8 @@ default = ["mmd"]
 mmd = ["dep:mmd-anim", "dep:mmd-anim-physics-bullet", "dep:glam", "dep:image"]
 
 [dependencies]
+wgpu = { version = "=27.0.1", default-features = false, features = ["std", "wgsl", "vulkan", "metal", "dx12"] }
+bytemuck = "1.25"
 i_overlay = "=9.1.0"
 palette = { version = "=0.7.7", default-features = false, features = ["std"] }
 dds = { version = "=0.2.0", default-features = false }

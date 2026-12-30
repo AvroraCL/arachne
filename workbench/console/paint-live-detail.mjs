@@ -67,7 +67,7 @@ function start(task,finish){
     if(exact&&!keepChunks)chunk.copy(pixels,offset);
     else pixels.push(chunk);
   });
-  child.stderr.on('data',chunk=>{log=(log+chunk).slice(-3000);});
+  child.stderr.on('data',chunk=>{if(process.env.ARACHNE_GPU_TRACE==='1')process.stderr.write(chunk);log=(log+chunk).slice(-3000);});
   child.on('error',error=>{task.error??=error;});
   child.stdin.on('error',task.cancel);
   child.once('close',code=>{

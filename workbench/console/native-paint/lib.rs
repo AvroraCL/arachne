@@ -3,6 +3,8 @@
 // Increment the contract when incompatible workbench changes share an app version.
 pub const WORKBENCH_API: u32 = 2;
 pub mod capacity;
+mod gpu;
+pub use gpu::configure as configure_gpu;
 
 #[no_mangle]
 pub extern "C" fn arachne_workbench_signature_v1() -> u64 {

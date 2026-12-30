@@ -46,6 +46,7 @@ fn pass(src: &[f32], out: &mut [f32], width: usize, radius: usize, mode: Pass, v
                 end += 1;
             }
             queue.clear();
+            let mut nonzero_end = first;
             let (mut left, mut right, mut sum) = (first, first, 0f64);
             for i in first..end {
                 while left + radius < i {
@@ -60,6 +61,7 @@ fn pass(src: &[f32], out: &mut [f32], width: usize, radius: usize, mode: Pass, v
                 while right < end && right <= i + radius {
                     let x = at(right);
                     if matches!(mode, Pass::Mean) {
+                        if x != 0. { nonzero_end = right + 1; }
                         sum += f64::from(x);
                     } else {
                         while queue.back().is_some_and(|&j| {
@@ -74,6 +76,11 @@ fn pass(src: &[f32], out: &mut [f32], width: usize, radius: usize, mode: Pass, v
                         queue.push_back(right);
                     }
                     right += 1;
+                }
+                if left >= nonzero_end {
+                    sum = 0.;
+                } else if sum <= 0. {
+                    sum = (left..right).map(|j| f64::from(at(j))).sum();
                 }
                 out[start + i * step] = match queue.front() {
                     Some(&j) => at(j),
