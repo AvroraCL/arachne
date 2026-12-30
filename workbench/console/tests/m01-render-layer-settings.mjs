@@ -31,6 +31,14 @@ await withTransferBrowser(tmp.path,project.id,async({page,serverRead})=>{
   assert.equal(await dialog.locator('[name=current] option').count(),2);
   assert.equal(await dialog.locator('[name=current]').inputValue(),'1');
   await title.fill('右前腿');
+  await samples.dblclick();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('4096');
+  await page.keyboard.press('Tab');
+  const value=dialog.locator('label:has(input[name=samples]) .workspace-range-value');
+  await page.setViewportSize({width:640,height:720});
+  assert.equal(await value.innerText(),'4096');
+  assert.ok(await value.evaluate(el=>el.scrollWidth<=el.clientWidth));
   await dialog.locator('button[value=one]').click();
   await dialog.locator('output').filter({hasText:'请先打开三维视口'}).waitFor();
   assert.deepEqual(requests,[]);
@@ -42,6 +50,7 @@ await withTransferBrowser(tmp.path,project.id,async({page,serverRead})=>{
   const saved=await serverRead();
   assert.equal(saved.revision,project.revision+1);
   assert.deepEqual(saved.paint.renderViewLayers.map(layer=>layer.name),['机身','右前腿']);
+  assert.equal(saved.paint.renderViewLayers[1].samples,4096);
   await menu('#open-view-layers');
   assert.equal(await title.inputValue(),'机身');
   console.log('PASS M-01 layer edit, capture error and save without viewport');

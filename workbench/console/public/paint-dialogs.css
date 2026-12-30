@@ -369,7 +369,7 @@
 #view-layers-dialog .view-layer-actions{display:flex;align-items:center;gap:6px}
 #view-layers-dialog .view-layer-actions>:first-child{min-width:0;flex:1}
 #view-layers-dialog .view-layer-actions input{width:100%;min-height:26px}
-#view-layers-dialog input[name=samples]{width:86px}
+#view-layers-dialog .view-layer-actions label:has(input[name=samples]){flex:0 0 6.5em}
 #view-layers-dialog .view-layer-checks:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:6px}
 #view-layers-dialog :is(.view-layer-checks label,.view-layer-follow){display:flex;align-items:center;gap:6px;overflow-wrap:anywhere}
 #view-layers-dialog small{color:var(--chrome-muted,#aaa)}
