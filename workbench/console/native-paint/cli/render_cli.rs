@@ -52,6 +52,9 @@ pub enum Render {
 
 #[derive(Args)]
 pub struct Start {
+    /// 使用实验性原生 GPU 渲染器，复用工程材质与灯光（8 位 PNG）
+    #[arg(long)]
+    native: bool,
     /// 渲染设置 JSON 文件（包含 width、height、samples、camera 等）
     #[arg(long)]
     settings: Option<PathBuf>,
@@ -433,6 +436,9 @@ pub fn run(project: Option<&str>, configured: Option<PathBuf>, command: Render) 
             body.insert("requestId".into(), json!(Uuid::new_v4().to_string()));
             if !settings.is_empty() {
                 body.insert("settings".into(), Value::Object(settings));
+            }
+            if args.native {
+                body.insert("nativeTrace".into(), json!(true));
             }
             if args.use_project_camera {
                 body.insert("useProjectCamera".into(), json!(true));

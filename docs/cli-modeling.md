@@ -238,6 +238,19 @@ CLI 的 X、Y、Z 对应 GLB 局部轴。网页沿用工作台的 Blender Z 向�
 
 请求中加入 `"preview":true` 可读取求值结果而不保存。预览包含 UV 和法线。大型预览可同时指定 `"previewEncoding":"indexed32"`，取得 Base64 编码的小端 Float32 顶点、法线和 UV，以及 Uint32 三角索引和高亮三角序号。用 `{"revision":2,"history":true}` 读取操作栈。修改已有记录时，沿用该项的 operation，修改参数，并在请求顶层加入从零开始的 `index`。对原件上的面或边编辑并同步到镜像和阵列时，在请求顶层加入 `"beforeModifiers":true`。后续步骤的选区无法对应时，操作会报告冲突。ZIP 保存和重开沿用 `arachne project save` 和 `arachne project open`。
 
+## 原生工程路径追踪（实验性）
+
+在同一版本的工作台和 CLI 中，给 `render start` 加上 `--native`，即可使用原生 GPU 渲染静态工程。省略该选项时仍使用原有正式渲染器。
+
+```sh
+arachne render start --project <ID> --native --use-project-camera --width 512 --height 384 --samples 32 --output m01.png --json
+```
+
+渲染任务使用工作台为本次修订准备的模型和材质贴图。`--use-project-camera` 沿用保存的相机。支持棚灯、面光、点光、日光和聚光灯，以及底色、金属度、粗糙度、发光、法线和环境遮蔽贴图。回执 `render.textureSampling` 里可查看实际后端、贴图数量、缓冲区字节数和耗时。两条路径的采样和反射计算有差异，交付前请用正式渲染器核对。
+
+- 适用于不透明静态模型、AgX 或标准显示变换、8 位 sRGB PNG。上限为 8,388,608 像素、256 次采样和 32 次反弹，压缩后的贴图缓冲上限为 128 MiB。
+- 需要复杂世界环境、景深、玻璃、透明背景、UDIM、局部渲染、建模步骤、OIDN 或 EXR 时，请去掉 `--native`。原生任务遇到未覆盖的 GLB 内嵌贴图会报错。
+
 ## 独立模型预览（开发版）
 
 检查静态模型的构图、法线和底色时，可直接从仓库根目录运行下列命令，无需打开浏览器。输出路径必须是新文件。
@@ -246,11 +259,11 @@ CLI 的 X、Y、Z 对应 GLB 局部轴。网页沿用工作台的 Blender Z 向�
 arachne render native-preview --model examples/m01/M-01.arcd --output m01-preview.png --width 512 --height 384 --samples 8 --bounces 2 --json
 ```
 
-输入可以是 GLB，也可以是含 `registration/model.glb` 的 ARCD。预览使用注册模型的几何、法线、底色、发光及金属度和粗糙度系数，自动取景并使用固定棚灯。它不加载贴图、透明度、工程图层、后续编辑、动画或场景灯光。检查完整作品请继续使用 `render start`。
+输入可以是 GLB，也可以是含 `registration/model.glb` 的 ARCD。预览使用注册模型的几何、法线、底色、发光及金属度和粗糙度系数，ARCD 可沿用工程相机和灯光，单独的 GLB 使用自动取景和棚灯。独立预览不加载贴图、透明度、工程图层、后续编辑或动画。检查完整作品请继续使用 `render start`。
 
 - 默认 `--traversal auto` 优先尝试设备支持的硬件光线查询，失败后使用 GPU 计算着色器遍历包围盒树。需要可用的原生 GPU。显式指定 `hardware` 时不支持会报错，指定 `bvh` 可对照普通计算路径。
 - 查看回执的 `backend` 和 `traversal` 确认实际路径。`totalMs` 包括载入、初始化、渲染和写入 PNG，不含启动 CLI 进程。首次使用可能需要编译着色器。
-- 预览最多 8,388,608 像素、256 次采样和 8 次反弹。解压后的模型上限为 512 MiB，展开的三角形缓冲上限为 128 MiB。这些限制仅适用于本预览。
+- 预览最多 8,388,608 像素、256 次采样和 8 次反弹。解压后的模型上限为 512 MiB，展开的三角形缓冲上限为 128 MiB。
 
 ### 几何节点计算
 

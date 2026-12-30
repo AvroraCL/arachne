@@ -1312,7 +1312,7 @@ const server=http.createServer(async(req,res)=>{
       else if(operation==='backup')send(res,202,submit(id,'paint-backup',b.revision,b.requestId));
       else if(operation==='render'){
         const settings=resolvePaintRenderSettings(doc.paint,b);
-        send(res,202,submit(id,'paint-render',b.revision,b.requestId,null,null,{settings}));
+        send(res,202,submit(id,'paint-render',b.revision,b.requestId,null,null,{settings,nativeTrace:b.nativeTrace===true}));
       }
       else if(operation==='render-layers')send(res,202,{jobs:submitViewLayers(doc,b)});
       else if(operation==='render-batch')send(res,202,{jobs:submitRenderBatch(doc,b)});

@@ -242,6 +242,11 @@ function submitJob(pid,type,revision,requestId,task,previous,renderOptions,rende
   }
   const {reuse,fields}=planSubmission({kind:'single',type,revision,retryOf,previous:submissionRecord(previous),
     prior:submissionRecord(prior),options:renderOptions});
+  if(type==='paint-render'){
+    const native=(previous??renderOptions)?.nativeTrace===true;
+    if(reuse&&native!==(prior.nativeTrace===true))throw Error('请求编号已用于其他渲染器');
+    if(native)fields.nativeTrace=true;
+  }
   if(reuse)return prior;
   if(!previous){
     doc??=read(pid);
