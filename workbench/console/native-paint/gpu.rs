@@ -92,6 +92,9 @@ struct Buffers {
 
 impl Worker {
     fn new(mode: &str) -> Option<Self> {
+        Self::for_preview(mode, false)
+    }
+    fn for_preview(mode: &str, ray_query: bool) -> Option<Self> {
         let backends = backends(mode);
         if backends.is_empty() {
             return None;
@@ -109,10 +112,19 @@ impl Worker {
         if info.device_type == wgpu::DeviceType::Cpu {
             return None;
         }
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let mut descriptor = wgpu::DeviceDescriptor {
             required_features: adapter.features() & wgpu::Features::PIPELINE_CACHE,
             ..Default::default()
-        }))
+        };
+        if ray_query && adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+            // Opt in only for our built-in preview shader on a supporting driver.
+            // No plugin or untrusted input supplies WGSL or acceleration structures.
+            descriptor.experimental_features = unsafe { wgpu::ExperimentalFeatures::enabled() };
+            descriptor.required_features |= wgpu::Features::EXPERIMENTAL_RAY_QUERY;
+            descriptor.required_limits = descriptor.required_limits
+                .using_acceleration_structure_values(adapter.limits());
+        }
+        let (device, queue) = block_on(adapter.request_device(&descriptor))
         .ok()?;
         let failed = Arc::new(AtomicBool::new(false));
         let flag = failed.clone();

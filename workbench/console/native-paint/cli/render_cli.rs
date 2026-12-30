@@ -33,7 +33,7 @@ pub enum Render {
         samples: u32,
         #[arg(long, default_value_t = 2)]
         bounces: u32,
-        #[arg(long, default_value="auto", value_parser=["auto","bvh"])]
+        #[arg(long, default_value="auto", value_parser=["auto","bvh","hardware"])]
         traversal: String,
     },
     /// 提交单张路径追踪 3D 出图任务（可加 --wait 等待完成并下载 PNG 或 EXR）

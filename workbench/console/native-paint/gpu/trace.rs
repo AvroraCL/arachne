@@ -1,5 +1,6 @@
 //! Independent GLB studio preview. Project material stacks and animation stay
 //! on the existing renderer until they can be reproduced here.
+mod hardware;
 mod scene;
 use super::{preference, Worker};
 use serde_json::{json, Value};
@@ -12,10 +13,14 @@ use std::{
 use wgpu::{util::DeviceExt, BufferUsages as Usage};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn shader() -> String {
+fn shader(ray: bool) -> String {
     [
         include_str!("trace/path.wgsl"),
-        include_str!("trace/bvh.wgsl"),
+        if ray {
+            include_str!("trace/hardware.wgsl")
+        } else {
+            include_str!("trace/bvh.wgsl")
+        },
     ]
     .concat()
 }
@@ -29,7 +34,7 @@ fn render(
     let [width, height, samples, _] = params;
     let device = &gpu.device;
     let [pipeline] = gpu
-        .pipelines("Native model preview", &shader(), ["trace"])
+        .pipelines("Native model preview", &shader(nodes.is_empty()), ["trace"])
         .ok_or("preview shader failed")?;
     let init = |contents: &[u8], usage| {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -39,7 +44,15 @@ fn render(
         })
     };
     let data = init(bytemuck::cast_slice(triangles), Usage::STORAGE);
-    let accel = init(bytemuck::cast_slice(nodes), Usage::STORAGE);
+    let accel;
+    let tlas;
+    let traversal = if nodes.is_empty() {
+        tlas = hardware::build(gpu, triangles)?;
+        tlas.as_binding()
+    } else {
+        accel = init(bytemuck::cast_slice(nodes), Usage::STORAGE);
+        accel.as_entire_binding()
+    };
     let config = init(bytemuck::cast_slice(&params), Usage::UNIFORM);
     let size = u64::from(width) * u64::from(height) * 16;
     let create = |usage| {
@@ -55,10 +68,24 @@ fn render(
     let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout: &pipeline.get_bind_group_layout(0),
-        entries: &[0, 1, 2, 3].map(|binding| wgpu::BindGroupEntry {
-            binding,
-            resource: [&data, &accel, &output, &config][binding as usize].as_entire_binding(),
-        }),
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: data.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: traversal,
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: output.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: config.as_entire_binding(),
+            },
+        ],
     });
     for batch in 0..samples.div_ceil(4) {
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -114,7 +141,7 @@ pub fn native_preview(
     bounces: u32,
     traversal: &str,
 ) -> Result<Value> {
-    if !matches!(traversal, "auto" | "bvh")
+    if !matches!(traversal, "auto" | "bvh" | "hardware")
         || width == 0
         || height == 0
         || u64::from(width) * u64::from(height) > 8_388_608
@@ -125,11 +152,41 @@ pub fn native_preview(
     }
     let start = Instant::now();
     let mut triangles = scene::triangles(model)?;
-    let mut nodes = Vec::new();
-    scene::build(&mut triangles, 0, &mut nodes);
-    let gpu = Worker::new(preference()).ok_or("native GPU unavailable")?;
-    let ready = start.elapsed().as_millis();
-    let rgb = render(&gpu, &triangles, &nodes, [width, height, samples, bounces])?;
+    let params = [width, height, samples, bounces];
+    let attempt = |gpu: &Worker, triangles: &mut [scene::Triangle], ray: bool| -> Result<_> {
+        let mut nodes = Vec::new();
+        if !ray {
+            scene::build(triangles, 0, &mut nodes);
+        }
+        let ready = start.elapsed().as_millis();
+        Ok((
+            render(gpu, triangles, &nodes, params)?,
+            ready,
+            format!("{:?}", gpu.info.backend),
+            if ray { "hardware" } else { "bvh" },
+        ))
+    };
+    let requested = traversal != "bvh";
+    let first = Worker::for_preview(preference(), requested)
+        .ok_or("native GPU unavailable".into())
+        .and_then(|gpu| {
+            let ray = gpu
+                .device
+                .features()
+                .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY);
+            if !ray && traversal == "hardware" {
+                return Err("hardware ray queries unavailable on this GPU backend".into());
+            }
+            attempt(&gpu, &mut triangles, ray)
+        });
+    let (rgb, ready, backend, used) = match first {
+        Err(err) if traversal == "auto" && !cfg!(target_os = "macos") => {
+            eprintln!("{err}, retrying preview with compute BVH");
+            let gpu = Worker::new(preference()).ok_or("native GPU unavailable")?;
+            attempt(&gpu, &mut triangles, false)?
+        }
+        other => other?,
+    };
     let rendered = start.elapsed().as_millis();
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, width, height);
@@ -137,15 +194,17 @@ pub fn native_preview(
     encoder.write_header()?.write_image_data(&rgb)?;
     std::fs::File::create_new(output)?.write_all(&bytes)?;
     Ok(
-        json!({"backend":format!("{:?}",gpu.info.backend),"traversal":"bvh","triangles":triangles.len(),"samples":samples,"setupMs":ready,"renderMs":rendered-ready,"totalMs":start.elapsed().as_millis(),"preview":output,"scope":"registration-only"}),
+        json!({"backend":backend,"traversal":used,"triangles":triangles.len(),"samples":samples,"setupMs":ready,"renderMs":rendered-ready,"totalMs":start.elapsed().as_millis(),"preview":output,"scope":"registration-only"}),
     )
 }
 
 #[test]
 fn validates_shader() {
     use wgpu::naga::{front::wgsl, valid::*};
-    let module = wgsl::parse_str(&shader()).unwrap();
-    Validator::new(ValidationFlags::all(), Capabilities::all())
-        .validate(&module)
-        .unwrap();
+    for ray in [false, true] {
+        let module = wgsl::parse_str(&shader(ray)).unwrap();
+        Validator::new(ValidationFlags::all(), Capabilities::all())
+            .validate(&module)
+            .unwrap();
+    }
 }
