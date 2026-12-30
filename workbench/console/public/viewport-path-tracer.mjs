@@ -12,7 +12,7 @@ import {worldKey} from './world-texture.mjs';
 import * as THREE from 'three';
 import {createPathTracingEngine} from './path-tracing-engine.mjs';
 import {stableTraceSamples,isolateTraceDraft} from './trace-sampling-sequence.mjs';
-import {createStudioGround,placeStudioGround,studioGroundVisible,studioTraceCamera,syncStudioFloor,projectLightRig,projectEnvironment} from './path-trace-lighting.mjs';
+import {createStudioGround,placeStudioGround,studioGroundVisible,studioTraceCamera,installStudioFloor,syncStudioFloor,projectLightRig,projectEnvironment} from './path-trace-lighting.mjs';
 import {renderAppearanceDefaults} from './render-appearance.mjs';
 import {completedPathTraceTarget,drawPathTrace,setPathTraceDisplay} from './path-trace-display.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
@@ -59,7 +59,17 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
 
   const tiled=traceTileCache();
   const materialRevision=traceMaterialRevisions();
+  // Keep only a short-lived viewport cache. A changed model, device pressure,
+  // context loss or disposal must invalidate even an in-flight import.
+  let expiry,generation=0;
+  function retire(){
+    clearTimeout(expiry);
+    expiry=setTimeout(()=>{if(!options.enabled)release();},30000);
+  }
   function release(){
+    clearTimeout(expiry);
+    generation++;
+    loading=false;
     neural?.dispose();neural=null;
     motion?.dispose();motion=null;resolve?.dispose();resolve=null;phase=0;
     world?.dispose();world=null;
@@ -95,12 +105,13 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
     publish('error','路径追踪不可用，'+error.message);
   }
 
-  function prepare(offline=false){
+  function prepare(offline=false,warm=null){
     if(loading||failed)return;
     loading=true;
-    publish('loading','路径追踪，正在准备');
+    const ticket=generation;
+    if(!warm)publish('loading','路径追踪，正在准备');
     return createPathTracingEngine(renderer).then(({engine:prepared,library:backend})=>{
-      if(disposed||!options.enabled){prepared.dispose();return;}
+      if(disposed||ticket!==generation||(!options.enabled&&!warm)){prepared.dispose();return;}
       engine=prepared;
       if(!offline){
         stableTraceSamples(engine);
@@ -141,7 +152,16 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       };
       scene=new THREE.Scene();
       ground=createStudioGround();
-    }).catch(error=>{if(!disposed&&options.enabled)fail(error);}).finally(()=>{
+      if(warm&&!options.enabled){
+        warm();
+        retire();
+      }
+    }).catch(error=>{
+      if(disposed||ticket!==generation)return;
+      if(options.enabled)fail(error);
+      else release();
+    }).finally(()=>{
+      if(ticket!==generation)return;
       loading=false;
       if(!disposed&&options.enabled)request();
     });
@@ -311,6 +331,33 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
   }
 
   return {
+    // Prime shader defines only. No model BVH, HDR conversion, texture
+    // uploads, sampling or denoising while the user works in raster mode.
+    prewarm(root,camera,settings,project){
+      if(engine||loading||disposed||failed||options.enabled||!root)return;
+      return prepare(false,()=>{
+        const materials=new Set(),textures=new Map();
+        root.traverseVisible(object=>{
+          if(!object.isMesh||!object.layers.mask)return;
+          for(const m of [object.material].flat())if(m)materials.add(m);
+        });
+        for(const m of materials)for(const value of Object.values(m)){
+          if(value?.isTexture)textures.set(value.source.uuid+':'+value.colorSpace,value);
+        }
+        const lighting=project?.lighting||renderLightingDefaults;
+        const floor=project?studioGroundVisible(lighting,project.transparent):settings.ground;
+        if(floor)materials.add(ground.material);
+        textureAtlas=useRenderTextureAtlas(engine,renderer,null,{shared:true});
+        textureAtlas.configureLayers(textures.size);
+        const pass=engine._pathTracer,shader=pass.material;
+        pass.setCamera(camera);
+        shader.materials.updateFrom([...materials],[...textures.values()]);
+        shader.backgroundMap=(project?!project.transparent:settings.background==='solid')?engine._colorBackground:null;
+        if(floor)installStudioFloor(engine);
+        engine.compileTrace();
+      });
+    },
+    discardCache(){if(!options.enabled)release();},
     neuralReport(){return neural?.report();},
     textureSampling(){return textureAtlas?.report();},
     // Offline batches use the same scene synchronizer but no draft tiles,
@@ -434,9 +481,17 @@ export function createViewportPathTracer({renderer,host,request,accumulate=reque
       lensKey=next.project?.optics?.enabled?JSON.stringify([next.project.optics,next.project.focusTarget]):'';
       if(!next.enabled){
         host.removeAttribute('data-render-depth-of-field');
-        if(previous.enabled){release();failed=false;publish('off');request();}
+        if(previous.enabled){
+          ai?.dispose();ai=null;
+          adaptiveSampler?.dispose();adaptiveSampler=null;
+          presented=sceneRoot=null;
+          if(engine&&!failed){engine.reset();retire();}
+          else release();
+          failed=false;publish('off');request();
+        }
         return;
       }
+      clearTimeout(expiry);
       if(retry){release();failed=false;}
       if(retry||previous.enabled!==next.enabled||previous.paused!==next.paused||previous.suspended!==next.suspended||
          !sameTraceProject(previous.project,next.project)||

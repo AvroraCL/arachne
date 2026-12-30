@@ -50,6 +50,19 @@ export function useRenderTextureAtlas(engine,renderer,settings,{shared=false,seq
   const reset=()=>{uploaded=[];};
   renderer.domElement.addEventListener('webglcontextrestored',reset);
   let plan={atlas:[1,1],layers:[],reduced:false},sources=[];
+  function configureLayers(count){
+    if(count&&count!==layerCount){
+      // Other extensions (ocean, studio floor) may have patched this shader
+      // after the first upload. Resize only our uniform on subsequent loads.
+      const current=material.fragmentShader;
+      material.fragmentShader=layerCount?
+        current.replace('arachneTiles['+layerCount+']','arachneTiles['+count+']'):
+        renderTextureShader(current,count,sequence);
+      layerCount=count;
+      material.uniforms.arachneTiles={value:new Int32Array(4*layerCount)};
+      material.needsUpdate=true;
+    }
+  }
   target.texture.setTextures=(output,input)=>{
     const tiled=pageTable.expand(input),textures=tiled?.textures??input;
     sources=textures.map(texture=>[texture.image?.width,texture.image?.height]);
@@ -79,17 +92,7 @@ export function useRenderTextureAtlas(engine,renderer,settings,{shared=false,seq
         maxEdge=Math.max(1,Math.floor(edge/2));
       }
     }finally{output.setRenderTarget(previous,face,mip);}
-    if(input.length&&input.length!==layerCount){
-      // Other extensions (ocean, studio floor) may have patched this shader
-      // after the first upload. Resize only our uniform on subsequent loads.
-      const current=material.fragmentShader;
-      material.fragmentShader=layerCount?
-        current.replace('arachneTiles['+layerCount+']','arachneTiles['+input.length+']'):
-        renderTextureShader(current,input.length,sequence);
-      layerCount=input.length;
-      material.uniforms.arachneTiles={value:new Int32Array(4*layerCount)};
-      material.needsUpdate=true;
-    }
+    configureLayers(input.length);
     uploaded.length=textures.length;
     try{
       output.autoClear=false;
@@ -133,6 +136,7 @@ export function useRenderTextureAtlas(engine,renderer,settings,{shared=false,seq
   };
   material.textures=target.texture;
   return {
+    configureLayers,
     report:()=>({...plan,sources,pages,uploads}),
     dispose(){
       renderer.domElement.removeEventListener('webglcontextrestored',reset);

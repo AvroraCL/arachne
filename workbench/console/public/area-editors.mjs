@@ -1659,7 +1659,9 @@ export function registerAreaEditors(registry,bridge){
       const enabled=shown&&!previewingMesh&&display?.tracing&&doc?.id===projectId&&view.dataset.state==='ready';
       const sampling=bridge.renderSettings?.readViewportSampling?.()||viewportSamplingDefaults;
       const suspended=enabled&&(!!display.channel||!!bridge.materialPreview().inspection||modeler.isDragging()||painter.isEditing()||marquee.isDragging());
-      const rig=enabled&&display.projectLighting?{
+      const warm=!enabled&&shown&&!previewingMesh&&doc?.id===projectId&&view.dataset.state==='ready'&&
+        !display.channel&&!display.tracing;
+      const rig=(enabled||warm)&&display.projectLighting?{
         lighting:doc.paint.renderLighting||null,appearance:doc.paint.renderAppearance||null,
         transparent:bridge.renderSettings?.read().transparent===true,
         ...(projectCameraView&&doc.paint.renderCamera&&doc.paint.renderOptics?.enabled?
@@ -1668,7 +1670,7 @@ export function registerAreaEditors(registry,bridge){
       if(enabled)view.dataset.renderLighting=rig?'project':'viewport';else delete view.dataset.renderLighting;
       const {excluded,holdout}=sceneRestrictions(doc);
       const restrictions={excluded,holdout};
-      viewport.setRenderPreview({enabled,paused:renderPaused,suspended,interacting:navigating||wheelTimer!==null,
+      viewport.setRenderPreview({enabled,warm,paused:renderPaused,suspended,interacting:navigating||wheelTimer!==null,
         sampling,project:rig,restrictions},retry);
     }
     const unsubscribeRenderSettings=bridge.renderSettings?.subscribe(syncCameraFrame);

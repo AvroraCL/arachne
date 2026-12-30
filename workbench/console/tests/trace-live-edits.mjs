@@ -32,14 +32,31 @@ export async function checkTraceEdits(page){
     const texture=new T.DataTexture(new Uint8Array(64*4),64,1);
     for(let i=0;i<64;i++)texture.image.data.set(i<32?[255,0,0,255]:[0,255,0,255],4*i);
     texture.needsUpdate=true;
-    trace.setOptions({enabled:true,project:{transparent:true,
+    let compiles=0;
+    const compile=renderer.compileAsync.bind(renderer);
+    renderer.compileAsync=(...args)=>{compiles++;return compile(...args);};
+    const options={enabled:true,project:{transparent:true,
       appearance:{viewTransform:'Raw',look:'None',exposure:0,gamma:1},
       lighting:{preset:'custom',lights:[],lightStrength:0,rotation:0,environmentStrength:.02,environmentColor:'#000000'}},
-      sampling:{maxSamples:2,denoise:false}});
+      sampling:{maxSamples:2,denoise:false}};
     try{
-      const base=await sample();
+      await trace.prewarm(root,camera,{ground:false},options.project);
+      if(trace.state().phase!=='off'||!compiles)throw Error('Expected silent shader preparation');
+      trace.setOptions(options);
+      const base=await sample(),firstCompiles=compiles;
+      trace.setOptions({enabled:false});
+      if(host.dataset.renderPhase)throw Error('Stale trace status');
+      trace.setOptions(options);
+      const again=await sample();
+      if(compiles!==firstCompiles||String(again)!==String(base))throw Error('Warm switch recompiled or changed pixels');
+      trace.setOptions({enabled:false});
       material.emissive.set(0x00ff00);
+      trace.setOptions(options);
       const tint=await sample();
+      trace.setOptions({enabled:false});
+      trace.discardCache();
+      trace.setOptions(options);
+      if(String(await sample())!==String(tint)||compiles<=firstCompiles)throw Error('Cache eviction did not rebuild cleanly');
       material.emissive.set(0xffffff);
       material.emissiveMap=texture;
       shift(.2);

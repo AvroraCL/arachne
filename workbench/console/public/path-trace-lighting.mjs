@@ -107,15 +107,19 @@ function compileStudioFloor(shader){
 
 // setScene rebuilds the material table. Resolve the receiver by identity
 // each time, including after objects are hidden or the ground is disabled.
-export function syncStudioFloor(engine,ground){
+export function installStudioFloor(engine){
   const material=engine._pathTracer.material,{uniforms}=material;
   if(!uniforms.studioMaterial){
-    if(!ground)return;
     uniforms.studioMaterial={value:-1};
     uniforms.studioSweep={value:new THREE.Vector4()};
     material.onBeforeCompile=compileStudioFloor;
     material.needsUpdate=true;
   }
+}
+export function syncStudioFloor(engine,ground){
+  if(ground)installStudioFloor(engine);
+  const {uniforms}=engine._pathTracer.material;
+  if(!uniforms.studioMaterial)return;
   uniforms.studioMaterial.value=ground?engine._materials.indexOf(ground.material):-1;
   if(ground)uniforms.studioSweep.value.set(ground.position.x,ground.position.z,...ground.userData.studio.sweep);
 }

@@ -623,13 +623,38 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     excludedObjects=next;
     applyExcludedObjects();
   }
+  let warmTimer,warmIdle,warmedModel;
+  function cancelWarm(){
+    clearTimeout(warmTimer);warmTimer=null;
+    if(warmIdle!=null)globalThis.cancelIdleCallback?.(warmIdle);
+    warmIdle=null;
+  }
+  function ensureTracer(){
+    return pathTracer??=createViewportPathTracer({renderer,host,request,accumulate:()=>scheduleFrame(false),onStatus:onRenderPreviewStatus});
+  }
+  function tryWarm(){
+    warmIdle=null;
+    if(!renderOptions?.warm||renderOptions.enabled||!active||!renderer||!model||!camera||
+      disposed||contextLost||sequenceActive||playingMotion||navigation.interacting()||
+      document.hidden||underPressure()||warmedModel===model)return;
+    warmedModel=model;
+    void ensureTracer().prewarm(model,camera,displaySettings,renderOptions.project);
+  }
   function setRenderPreview(options,retry){
     renderOptions=options;
     if(contextLost)return;
-    if(options.enabled&&renderer&&!pathTracer)
-      pathTracer=createViewportPathTracer({renderer,host,request,accumulate:()=>scheduleFrame(false),onStatus:onRenderPreviewStatus});
+    if(options.enabled||!options.warm)cancelWarm();
+    if(options.enabled&&renderer){warmedModel=model;ensureTracer();}
+    else if(options.warm&&model&&warmedModel!==model&&warmTimer==null&&warmIdle==null){
+      warmTimer=setTimeout(()=>{
+        warmTimer=null;
+        if(globalThis.requestIdleCallback)warmIdle=requestIdleCallback(tryWarm);
+        else tryWarm();
+      },1200);
+    }
     pathTracer?.setOptions(options,retry);
     if(options.enabled)restoreTextureDetail();
+    else if(!options.warm||underPressure())pathTracer?.discardCache();
   }
   function request(){scheduleFrame(true);}
   function scheduleFrame(scanScene){
@@ -962,6 +987,8 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
     }
   }
   function disposeModel() {
+    cancelWarm();warmedModel=null;
+    pathTracer?.discardCache();
     clearAdapter();
     refreshBatches(null);
     simulation.clear();
@@ -1035,6 +1062,7 @@ export function createViewport({host,viewportCache,axisRoot,onAxisAlign,onStatus
   const slotTextures=new Map();
   const budget=proxyBudget();
   const stopBudgetWatch=onResourceBudgetChange((now,previous)=>{
+    if(now.traceMiB!==previous.traceMiB||underPressure())pathTracer?.discardCache();
     if(!active||!model||sequenceActive||animationPaint)return;
     if(now.gpuMiB!==previous.gpuMiB){
       if(pager.sync(doc,materials,renderer.capabilities.maxTextureSize))paintMaterials();
