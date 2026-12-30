@@ -183,8 +183,6 @@ Select a static mesh and choose 实体化. Enter the thickness in local millimet
 - In Object mode, 平面剖切 adds a cut along a local axis at an offset in millimetres, retaining both sides. 轮廓投影切割 projects another object's silhouette through the mesh along a local axis. The projector stays intact. Neither operation separates or caps the mesh.
 - Open 物体 → 修改器堆栈. Drag to reorder and click a name to edit. 复制 makes an independent copy. 共享到 links parameters across objects with independent visibility. 取消共享 retains the current values. 应用至此 bakes this object's stack up to the selected entry. Use project undo to reverse it. References to other objects, unique materials, cage edits and topology dependencies can restrict reordering and linking.
 
-{{development}}
-
 ## Multi-material cages and retopology
 
 Keep subdivision last and enable render, edit and cage. In Edit mode, hold `Alt` and drag a gold handle. Adjacent materials share handles. Changes remain visible at viewport level 0.

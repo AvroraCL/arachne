@@ -122,8 +122,6 @@ arachne image export --project ID --document BOARD --mask-layer LAYER --output m
 
 布局保存在本机。点「恢复默认」后还需点「应用」。右侧图层和属性一起消失时，在绘制工作区按 `Shift + Tab`。
 
-{{development}}
-
 ## 在画板之间复制与关联
 
 **查看画板细节。** 在画布上按住鼠标中键拖动可平移，滚动滚轮可围绕指针缩放。拖动时也能缩放。松开中键前按 `Esc`，即可恢复拖动前的位置和倍率。

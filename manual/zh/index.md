@@ -31,7 +31,7 @@
 
 {{version}}
 
-从 0.3.4 升级后，试试[拉直扫描件](drawing.html#s7)、[自定义工具栏](drawing.html#s8)、[检查接缝](inspection.html)或[导出 CAD](cad.html)。[查看 0.4.0 发布说明](https://github.com/AvroraCL/arachne/releases/tag/v0.4.0)
+从 0.4.0 升级后，试试[用几何节点排列零件](model.html#s21)、[在模型上试算物理效果](model.html#s22)或[编辑带修改器的 UV](uv.html#s10)。[查看 0.5.0 发布说明](https://github.com/AvroraCL/arachne/releases/tag/v0.5.0)
 
 [检查更新与回滚](install.html#s5) · [管理本机工程](files.html#s4) · [安装可选插件](plugins.html)
 

@@ -41,7 +41,7 @@ The [operation reference](operations.json) lists arguments, preconditions, comma
 
 ## Offline drawing and inspection
 
-Use the 0.4.0 CLI for these commands. Open a working copy of M-01 and replace `PROJECT_ID` with its ID. Use `--brief` for short receipts or `--json` for full results.
+Use the 0.5.0 CLI for these commands. Open a working copy of M-01 and replace `PROJECT_ID` with its ID. Use `--brief` for short receipts or `--json` for full results.
 
 {{summary}}
 
@@ -528,8 +528,6 @@ Run `arachne project list --json` to find the project ID, revision and total fil
 
 - Rename with `arachne project rename --project PROJECT_ID --name NewName --if-revision REVISION --json`.
 - After user confirmation, move the project to the system trash with `arachne project delete --project PROJECT_ID --if-revision REVISION --json`. If recycling is unavailable the operation fails and leaves the files in place.
-
-{{development}}
 
 ## Boards, vectors and batch delivery
 

@@ -31,7 +31,7 @@ Geometry forms the loom. Images supply the thread. Teach the machine to weave.
 
 {{version}}
 
-Coming from 0.3.4? Try [straightening a scan](drawing.html#s7), [customizing tools](drawing.html#s8), [checking seams](inspection.html) or [exporting CAD](cad.html). [Read the 0.4.0 release notes](https://github.com/AvroraCL/arachne/releases/tag/v0.4.0)
+Coming from 0.4.0? Try [Geometry Nodes](model.html#s21), [previewing physics](model.html#s22) or [editing UVs with modifiers](uv.html#s10). [Read the 0.5.0 release notes](https://github.com/AvroraCL/arachne/releases/tag/v0.5.0)
 
 [Update or roll back](install.html#s5) · [Manage local projects](files.html#s4) · [Install plugins](plugins.html)
 

@@ -43,8 +43,6 @@ Clearing the recent list or removing an entry only changes the list. Moving a pr
 - If an old download lacks your changes, open the local project, check its date and export a fresh archive.
 - If an older app cannot read a newer project, keep the archive and open it in the version that saved it. App rollback only changes the runtime. [Check compatibility](install.html#s6)
 
-{{development}}
-
 ## Link assets from another project
 
 Choose File → Link project assets in the destination project. Pick a local GLB project and a static model, collection or material. Geometry keeps its source placement and GLB base materials. To reuse painted layers, link a material separately. Confirming replaces the destination texture set’s layers and nodes.

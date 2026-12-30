@@ -44,12 +44,8 @@ If a tile fails to load, this panel identifies the material, tile and channel. C
 - Right-click a visible stroke and choose Edit mask in viewport. Paint with Erase or Restore on the model. Only the selected stroke on this tile and channel is affected. Diameter, hardness, opacity and pen pressure still apply. Click Done or press Esc to leave. Restoring the entire mask to white removes it without changing the original stroke.
 - Choose 仿制 (Clone) under 三维笔刷, enable viewport painting and Alt-click a visible surface in the current texture set. Drag over the destination. A crosshair tracks the source through orbits, zooms and viewport resizes. If the point becomes occluded, bring it back into view or pick a new source.
 - 涂抹 (Smear) blends nearby pixels along the drag. Expand 同步修复通道 to include other channels.
-{{release 0.4.0}}
-- Clone and Smear preserve 16-bit precision on 16-bit data tiles such as height and roughness. They can sample across tiles of different sizes. The upload limit per save varies from about 1 to 2 GiB with available memory.
-{{otherwise}}
 - Paint, Clone and Smear preserve 16-bit samples on 16-bit tiles, including base color, normal, emission, roughness and height. Export the individual channel as PNG to retain that precision. You can sample across tiles of different sizes. An 8-bit destination stays 8-bit. The upload limit per save varies from about 1 to 2 GiB with available memory.
 - To reuse an exported height map as a stroke mask, click 加蒙版 (Add mask) beside the stroke and choose the PNG. Coverage uses the red channel multiplied by alpha. An opaque gray value of 128 retains about half the stroke.
-{{/release}}
 
 ## Edit a fill layer
 
@@ -86,15 +82,11 @@ Color and highlights now follow the same pattern. Edit the source map or node fo
 
 ### Inspect and reuse nodes
 
-{{release 0.4.0}}
-- In an initialized project material, **Ctrl + Shift + left click** previews an output in the viewport. Repeat to cycle outputs. **Esc** restores the material without changing links or saving a revision.
-{{otherwise}}
 - In an initialized project material, **Ctrl + Shift + left click** previews an output in the viewport. Repeat to cycle outputs. **Esc** restores the material without changing links or saving a revision.
 - For normal or packed maps, set the Image Texture color space to 数据（线性） or 非彩色 (Non-Color). Its thumbnail shows the RGB values even where alpha is zero. Click the thumbnail to see the original image with transparency.
 - Press `Delete` to remove nodes and their wires. To keep downstream connections, press `Ctrl+Delete` or right-click and choose 删除并重连 (Delete and Reconnect). Each branch needs one matching input. If any branch has none or several, the entire selection and its links stay in place.
 - Press `Shift+D` or `Ctrl+Shift+D` to duplicate the selection with its incoming and internal links. Downstream nodes still use the original outputs.
 - Moving a connected node keeps its wiring. To insert a disconnected node, drag it over a compatible wire and release when the wire highlights. Hold `Alt` to move without inserting, or press `Esc` to cancel.
-{{/release}}
 - **M** bypasses a node through a compatible input, **H** collapses its controls, and **F2** edits the label and header color. Right-click the canvas to arrange nodes.
 - **Ctrl + G** groups selected nodes. Select one member and right-click 公开参数 to keep its controls visible when collapsing the group with **Tab**. Click the group header, copy and paste into another material for an independent copy. **Ctrl + Alt + G** or **Alt + G** ungroups. With a mixed selection, Tab and ungroup apply to the active node’s group. **Ctrl + J** creates a frame.
 - To link two materials, right-click a group member, choose 共享到材质 and pick a material. Changes to group parameters, internal links and the group name propagate to the other material. To regroup or frame nodes in just one material, first right-click a member and choose 转为独立节点组.

@@ -30,8 +30,6 @@ Skip Bump if you only need roughness. For colors driven by the pattern, see [noi
 - In the node editor `M` mutes the selected node. To restore the original roughness, reconnect roughness from the layer composite.
 - Compare the layer color, exported base color and a render from the same camera separately. Lighting, skies and highlights are absent from the base color map. [Check the export](delivery.html#s3)
 
-{{development}}
-
 ## Share a group across materials
 
 Group processing nodes with `Ctrl + G`. Keep the layer stack and output outside the group. Right-click a member and choose Share to material, then choose another edited texture set. Connect the new group in the destination graph.

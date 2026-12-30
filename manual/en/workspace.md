@@ -45,12 +45,6 @@ Use the editor-type button at the top left of any area to choose UV 编辑器 or
 
 1. Open M-01 and switch to Animation (动画) beside Drawing. The dope sheet is below the viewport. Animation properties sit below the outliner. The default range is 1–120 at 24 fps.
 2. Choose Camera (摄像机) and a saved view under 取景机位. Press `I` to insert a key. Move to frame 120, choose a second view and press `I` again. You can also orbit and click 采集当前视角. Shot selection reads the camera pose only. Key the lights separately.
-{{release 0.4.0}}
-3. Press Space to play or pause. Use the left and right arrows for single frames and hold `Shift` to jump between keys. Drag a diamond to retime it. Each key controls the following segment. Choose Orbit (环绕目标) to travel around the subject or Constant (恒定) for a cut.
-4. Switch from the dope sheet to 曲线编辑器 to drag keys on a channel curve. For custom easing, set the first key of a segment to 贝塞尔 and drag the handles in 插值曲线.
-
-**Timeline navigation**　Search channels by name or type on the left. Scroll to zoom around the pointer or hold `Ctrl` and drag horizontally with the middle mouse button. Middle-drag to pan or hold `Shift` while scrolling to move horizontally. Zoom below 100% to see the shaded areas outside the playback range. Navigation leaves the playback and export ranges unchanged. Click the timeline and press `Home` or use the fit button at the bottom right to see all frames.
-{{otherwise}}
 3. Press Space to play or pause. During playback, press `Esc` to return to the frame where you started. Use Left and Right to step one frame, Up and Down to jump between keys on the active track, and `Shift+Left` or `Shift+Right` to reach either end of the playback range. With the pointer over the timeline, press `A` to select all, `Alt+A` to deselect, and `Delete` to remove only selected keys. Drag a diamond to retime it. Each key controls the following segment. Choose Orbit (环绕目标) to travel around the subject or Constant (恒定) for a cut.
 4. Switch from the dope sheet to 曲线编辑器 to drag keys on a channel curve. For custom easing, set the first key of a segment to 贝塞尔 and drag the handles in 插值曲线.
 
@@ -59,17 +53,9 @@ In the Graph Editor, the left handle controls the preceding Bézier segment. The
 **Timeline navigation**　Search channels by name or type on the left. Scroll to zoom around the pointer or hold `Ctrl` and drag horizontally with the middle mouse button. Middle-drag to pan or hold `Shift` while scrolling to move horizontally. The shaded areas are outside the playback range. Edit keys there without extending the export. Press `Home` to frame all keys on visible channels, `.` to frame the selection, or `Numpad 0` to center the playhead. Framing a single key preserves zoom. Click the zoom percentage at the bottom right to fit the playback range.
 
 **Selecting columns**　The View, Select, Marker and Key menus collapse into Edit (编辑) in narrow editors. Press `Ctrl/Cmd+F` to find a channel. Press `K` to extend the selection across matching frames, `Ctrl/Cmd+K` to add keys at the playhead and `Ctrl/Cmd+I` to invert it. Locked tracks and filtered channels stay untouched. Right-click a diamond to move, copy or delete the selection. `X` opens the Delete menu. `Delete` removes selected keys immediately.
-{{/release}}
 
 **Objects and materials**　创建 360° 转台 makes a seamless turntable. Individual objects support relative transforms and parent following. Custom lights support position and intensity. Material factors multiply existing maps. Layer opacity is composited on the current texture set. Press `I` to record edited values. Scrubbing and playback leave the original model intact. Remove orphaned tracks if you delete their targets.
 
-{{release 0.4.0}}
-**Individual channels**　Expand a track and use the diamond beside a value to key or remove that channel. The red dot enables automatic keying for edited fields and object handles. In the viewport, use `G`, `R` or `S` to show move, rotation or scale handles. Drag to edit and press `Esc` to hide. M mutes a track, S solos it and the padlock prevents edits.
-
-**Retiming**　Shift-click or Shift-drag to select keys. Drag selected keys together or use Ctrl/Cmd+C and Ctrl/Cmd+V to paste at the playhead. Edit (编辑) offers offsets and time scaling around the current frame. Conflicting edits are rejected together. The graph overlays related axes. Pick a component and key, then choose automatic smoothing or manual Bézier in Edit to adjust the handles.
-
-**Preview and cuts**　Edit sets a playback range without trimming the export. Press `M` to name a marker. A bound camera shot holds from its marker until the next cut. Remove the binding to restore the camera curve.
-{{otherwise}}
 **Individual channels**　Expand a track and use the diamond beside a value to key or remove that channel. Hover over a value in Animation Properties and press `I` to insert or update just that property. `Alt+I` removes its key at the playhead. The red dot enables automatic keying for edited fields and object handles. In the viewport, use `G`, `R` or `S` to show move, rotation or scale handles. Drag to edit and press `Esc` to hide. M mutes a track, S solos it and the padlock prevents edits.
 
 **Unkeyed edits**　Orange values have not been keyed. In the timeline footer, Insert keys only the edited channels. Revert discards those changes. If you edit X and Y and click the diamond for X, Y stays orange. Key your edits before scrubbing or playing.
@@ -79,7 +65,6 @@ In the Graph Editor, the left handle controls the preceding Bézier segment. The
 **Markers**　Press `M` to add a marker at the playhead. Double-click it or press `F2` to rename it. Click a marker to jump there or Shift-click to select several. With the pointer over the marker row, drag or press `G` to move, or press `Shift+D` to duplicate. Type a frame offset and press Enter to confirm or Esc to cancel. Each frame holds one marker. Bound shots move with their markers. When markers crowd together, use the list at the lower left to jump by name.
 
 **Preview and cuts**　Right-click a marker to bind a camera shot. The shot holds until the next cut. Remove the binding to restore the camera curve. Press `Shift+K` to add keys on selected markers or `Alt+K` to include all keys between the first and last selected markers, including both ends. Set a preview range in Keyframes and Markers, then choose Preview Range at export to render just that interval.
-{{/release}}
 
 **Paths and constraints**　轨迹 displays the motion trail. Under 运动路径与约束, capture a constant-speed path from the position keys of a track of the same type. It uses a snapshot between the first and last keys. Capture it again after editing the source or release it to restore the original keys. Limit object rotations by axis or aim a camera at an object origin.
 
@@ -87,25 +72,17 @@ In the Graph Editor, the left handle controls the preceding Bézier segment. The
 
 **Pose and weights**　Click a bone in the viewport and Shift-click to extend the selection. Press `I` to key the selection. Pair names using .L and .R for pose mirroring and mirrored painting on symmetric geometry. Smooth blends adjacent vertices. Normalizing weights preserves locked groups. On a two-bone IK chain, set a pole position on the knee side and limit flexion. Key influence at 0 and 1 on separate frames to blend from FK to IK.
 
-{{release 0.4.0}}
-**Curve tools**　Choose a channel and open Edit to add cycles or noise, simplify linear keys within a tolerance, or snap drags to seconds, markers or the playhead. Hold Alt to bypass snapping.
-{{otherwise}}
 **Curve tools**　Choose a channel and open Keyframes and Markers to add cycles or noise, simplify linear keys within a tolerance, or snap drags to seconds, markers or the playhead. Hold Alt to bypass snapping.
 
 **Move a curve**　Select several points on one channel in the Graph Editor and drag to adjust time and value together. Press `G`, then `X` for time or `Y` for value. To narrow the field of view by 2.5° at every selected key, press `G`, `Y`, type `-2.5` and press `Enter`. When one point reaches a limit, the group stops together so the differences between values stay intact. Press `Esc` to cancel.
-{{/release}}
 
 **Actions and drivers**　Create a strip from the selected track to snapshot its keys. Adjust start, duration, repeats and influence. Alt-drag the purple strip on the dope sheet to move it. Save actions independently in the project library and reuse them on compatible tracks. Higher lanes mix over lower lanes. Fade in an overlapping upper strip for a crossfade. Strips within a lane mix in list order and require a target track. Drivers read a shared snapshot after strip mixing. Expressions accept arithmetic, the input `x`, `frame`, `time` (frame divided by fps), `pi`, `sin`, `cos` and `abs`. Try `sin(time * pi) * 30` on a rotation channel.
 
 **Pose library**　In 绑定, save a whole-body pose including bone transforms, IK targets and influence. Preview it at another frame. Press Esc to exit or choose 应用并插帧 to key the pose. A project stores up to 128 poses.
 
-{{release 0.4.0}}
-**Audio**　Load one or more files at the current frame. The dope sheet shows up to 16 waveforms with independent start, volume and mute controls in 音频. The project stores waveforms and the local browser caches the original files. Reload or mute missing audio on another device. Video export mixes audible tracks by default.
-{{otherwise}}
 **Audio**　Load one or more files at the current frame. The dope sheet shows up to 16 waveforms with independent start, volume and mute controls in 音频. Click the waveform to seek and inspect the track. Drag its middle to move it, drag either end to trim or extend it, or press Esc to cancel. Zoom in to expose the handles on short tracks. Set an in or out point at the playhead or type the trim and fade lengths in seconds. The out point includes the current frame. 重置裁切 restores the full source and clears both fades while retaining its timeline start.
 
 New files travel with the project by default (64 MiB per file). Use 收集到工程 to include a cached or legacy track. Before sharing, choose 转为仅本机 to keep the file in this browser and exclude its original bytes from the next archive. Waveforms and mix settings are retained. Reload or mute missing audio on another device. Video export mixes audible tracks by default.
-{{/release}}
 
 **Interchange**　Export glTF or FBX to bake local object and bone transforms per frame. Choose 绑定模型 glTF or 绑定模型 FBX to include meshes, joints, skin weights, shape keys and baked animation. Deliver materials and audio separately. Import replaces matching unlocked tracks starting at the current frame. Select any companion `.bin` file as well. Disable existing strips, IK and drivers to inspect baked motion on its own.
 
@@ -155,11 +132,7 @@ In a rigged project, move to the desired start frame and choose 动作重定向.
 ## Import MMD motion
 
 1. Enable MMD 动作与模型 under 设置 → 插件与工具. Choose 文件 → 导入模型 → MMD (PMX). Select the PMX and its textures (PNG, JPEG, BMP or TGA), including custom toon ramps and SPH/SPA sphere maps. Only selected files are read. The report flags missing or ambiguous textures.
-{{release 0.4.0}}
-2. Optionally select a VMD motion or a VPD pose. A separate camera VMD overrides an embedded camera. Music starts at frame 1 and stays in the local browser cache. Relink it on other devices. Mouth shapes come from VMD expression keys, not audio analysis.
-{{otherwise}}
 2. Optionally select a VMD motion or a VPD pose. A separate camera VMD overrides an embedded camera. Music starts at frame 1 and travels with the project by default. If you clear 配乐随工程保存, relink the local file on other devices. Mouth shapes come from VMD expression keys, not audio analysis.
-{{/release}}
 3. Choose 新建工程 to enter Animation. Source frame 0 maps to frame 1 at 30 fps. Enter 150 for a five-second check or leave the limit blank. Bullet uses the PMX collision groups, bodies and joints. Disable baking to compare. Save as .arcd to edit without the plugin.
 
 Exact bone names take priority. The importer also accepts unambiguous English names, character-width variants and common Japanese finger spellings. It counts inactive tracks separately. For any remaining unmatched motion, check whether the model has the corresponding bones. IK and append transforms are baked into keys. SDEF and QDEF use linear skinning. Material and UV morphs are not reproduced.

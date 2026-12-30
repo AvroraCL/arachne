@@ -72,8 +72,6 @@ The plugin reuses OIDN with color, albedo and normal inputs. A Rust kernel match
 
 Requires WebGPU and floating-point multiple render targets. Allow extra memory. Upscaling, resume and multi-sample motion blur are unavailable in this mode. Protection applies before video compression, which can introduce minor color differences.
 
-{{development}}
-
 ## Multilayer EXR
 
 Choose OpenEXR in output settings and enable Multilayer EXR. Beauty keeps its selected bit depth. Extra channels use 32-bit floats and require additional GPU memory and disk space.

@@ -4,7 +4,7 @@
 
 ## 安装 CAD Bridge
 
-使用 0.4.0 或更高版本的工作台和 [CLI](cli.html#s1)。解压 [CAD Bridge 独立包](https://github.com/AvroraCL/arachne/releases/download/v0.4.0/Arachne-0.4.0-CAD-Bridge.zip)。在解压目录打开终端。安装脚本通过 CadQuery OCP 调用 Open CASCADE，需要 Python 3.11 至 3.13 和对应平台的二进制包。
+使用 0.4.0 或更高版本的工作台和 [CLI](cli.html#s1)。解压 [CAD Bridge 独立包](https://github.com/AvroraCL/arachne/releases/download/v0.5.0/Arachne-0.5.0-CAD-Bridge.zip)。在解压目录打开终端。安装脚本通过 CadQuery OCP 调用 Open CASCADE，需要 Python 3.11 至 3.13 和对应平台的二进制包。
 
 以下以 Python 3.12 为例。Windows 将第一行的 `python3.12` 换成 `py -3.12`。工作台保持开启。
 

@@ -75,15 +75,17 @@ for folder in [root, root/"en", root/"next", root/"next/en"]:
     commands = json.loads((folder/"operations.json").read_text())["operations"]
     for item in commands:
         assert item["command"] in (folder/"cli.md").read_text()
-    version = "main" if "next" in folder.relative_to(root).parts else "0.4.0"
+    version = "main" if "next" in folder.relative_to(root).parts else "0.5.0"
     workspace = (folder/"workspace.md").read_text()
     for feature in ("Shift+K", "Alt+K", "Shift+D"):
-        assert (feature in workspace) == (version == "main"), (folder, feature)
+        assert feature in workspace, (folder, feature)
+    assert 'id="s21"' in (folder/"model.html").read_text()
+    assert "imageBoardImport" in {item["id"] for item in commands}
     assert "{{release " not in workspace and "{{otherwise}}" not in workspace
     assert json.loads((folder/"operations.json").read_text())["version"] == version
     downloads = (folder/"install.html").read_text()
     for suffix in ("macos-arm64.zip", "windows-x64-setup.exe", "windows-x64.zip"):
-        assert "/releases/download/v0.4.0/Arachne-0.4.0-" + suffix in downloads
+        assert "/releases/download/v0.5.0/Arachne-0.5.0-" + suffix in downloads
     guide = json.loads((folder/"teaching.json").read_text())
     assert guide["lang"] == ("en" if folder.name == "en" else "zh")
     assert guide["guide"] == (folder/"teaching.md").read_text()

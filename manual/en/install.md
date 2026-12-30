@@ -6,7 +6,7 @@ Try [recoloring and rendering M-01](first.html) after installation.
 
 ## Download the desktop app
 
-Using 0.3.4? Export a backup of important projects, then open **Settings → Update Center** to install 0.4.0. Rolling back the app keeps project edits.
+Using 0.4.0? Export a backup of important projects, then open **Settings → Update Center** to install 0.5.0. Rolling back the app keeps project edits.
 
 {{downloads}}
 

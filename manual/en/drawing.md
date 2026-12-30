@@ -122,8 +122,6 @@ Use the overflow button on the left to customize the toolbar. Drag tools or move
 
 The layout is stored locally. After restoring defaults, click Apply. If both Layers and Properties are missing on the right, press `Shift + Tab` in Drawing.
 
-{{development}}
-
 ## Copy or link artwork across boards
 
 **Inspect the canvas.** Drag with the middle mouse button to pan. Scroll to zoom around the pointer, even while dragging. Press `Esc` before releasing the button to restore the previous position and zoom.

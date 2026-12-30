@@ -157,8 +157,6 @@ Use `P` to pin selected vertices, `Alt + P` to unpin them and `Shift + P` to sel
 
 Auto Unwrap and Pack keep entire islands with pins in place by default. A shared pinned vertex holds every island that touches it. Gray islands stay put and orange islands move. If all target islands have pins, unpin some vertices or clear the option to keep pinned islands in the dialog for this operation only.
 
-{{development}}
-
 ## UV editing with modifiers and full atlases
 
 Copy, edit and pack additional sets with modifiers such as Array in the stack. An upstream change stops if edited corners can no longer be matched.

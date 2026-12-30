@@ -393,7 +393,6 @@
     },
     {
       "id": "imageBoardImport",
-      "development": true,
       "command": "arachne image import-svg --project PROJECT_ID --from badge.svg --if-revision REVISION --json",
       "requires": [
         "Read image layers for the latest revision and IDs.",
@@ -408,7 +407,6 @@
     },
     {
       "id": "imageBoardCopy",
-      "development": true,
       "command": "arachne image copy-to --project PROJECT_ID --document SOURCE_ID --target TARGET_ID --layer LAYER_ID --if-revision REVISION --json",
       "requires": [
         "Read image layers for the latest revision and IDs.",
@@ -423,7 +421,6 @@
     },
     {
       "id": "imageBoardRender",
-      "development": true,
       "command": "arachne image render --project PROJECT_ID --job JOB_ID --link --if-revision REVISION --json",
       "requires": [
         "Read image layers for the latest revision and IDs.",
@@ -438,7 +435,6 @@
     },
     {
       "id": "imageBoardRenderPasses",
-      "development": true,
       "command": "arachne image render --project PROJECT_ID --job JOB_ID --passes all --link --if-revision REVISION --json",
       "requires": [
         "A completed native multilayer EXR job from this project.",
@@ -455,7 +451,6 @@
     },
     {
       "id": "imageBoardRenderIds",
-      "development": true,
       "command": "arachne image render-ids --project PROJECT_ID --job JOB_ID --json",
       "requires": [
         "Use a completed native multilayer EXR job."
@@ -470,7 +465,6 @@
     },
     {
       "id": "imageBoardTint",
-      "development": true,
       "command": "arachne image render --project PROJECT_ID --job JOB_ID --material Porcelain --color '#ff7a26' --link --if-revision REVISION --json",
       "requires": [
         "Use a visible, uniquely named material from image render-ids and the current project revision."
@@ -487,7 +481,6 @@
     },
     {
       "id": "imageBoardTintBatch",
-      "development": true,
       "command": "arachne image render --project PROJECT_ID --job JOB_ID --object Dorsal --material Porcelain --color '#ff7a26' --color '#22aa55' --link --if-revision REVISION --json",
       "requires": [
         "Select unique visible targets from the same native multilayer EXR. Use one shared color or one per object followed by one per material."
@@ -504,7 +497,6 @@
     },
     {
       "id": "imageBoardImportLayered",
-      "development": true,
       "command": "arachne image import-layered --project PROJECT_ID --from poster.psd --if-revision REVISION --json",
       "requires": [
         "An existing PSD or OpenRaster file up to 512 MiB.",
@@ -523,7 +515,6 @@
     },
     {
       "id": "imageBoardExportLayered",
-      "development": true,
       "command": "arachne image export-layered --project PROJECT_ID --document DOCUMENT_ID --output poster.ora --if-revision REVISION --json",
       "requires": [
         "A color board ID and its current revision from image layers.",
@@ -545,7 +536,6 @@
     },
     {
       "id": "imageBoardSvg",
-      "development": true,
       "command": "arachne image svg --project PROJECT_ID --document DOCUMENT_ID --layer LAYER_ID --output logo.svg --if-revision REVISION --json",
       "requires": [
         "Read image layers for the latest revision and IDs.",
@@ -562,7 +552,6 @@
     },
     {
       "id": "imageBoardBatch",
-      "development": true,
       "command": "arachne image export-batch --project PROJECT_ID --comps --output boards.zip --if-revision REVISION --json",
       "requires": [
         "Read image layers for the latest revision and IDs.",

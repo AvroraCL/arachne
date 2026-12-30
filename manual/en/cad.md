@@ -4,7 +4,7 @@ Start with a washer 30 mm across and 4 mm thick. Change the bore from 10 to 12 m
 
 ## Set up CAD Bridge
 
-Use workbench and [CLI](cli.html#s1) version 0.4.0 or later. Extract [CAD Bridge](https://github.com/AvroraCL/arachne/releases/download/v0.4.0/Arachne-0.4.0-CAD-Bridge.zip) and open a terminal there. The installer uses Open CASCADE through CadQuery OCP. It needs Python 3.11–3.13 and binary wheels for your platform.
+Use workbench and [CLI](cli.html#s1) version 0.4.0 or later. Extract [CAD Bridge](https://github.com/AvroraCL/arachne/releases/download/v0.5.0/Arachne-0.5.0-CAD-Bridge.zip) and open a terminal there. The installer uses Open CASCADE through CadQuery OCP. It needs Python 3.11–3.13 and binary wheels for your platform.
 
 The example uses Python 3.12. On Windows replace `python3.12` with `py -3.12` on the first line. Keep the workbench running.
 

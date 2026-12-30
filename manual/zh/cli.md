@@ -41,7 +41,7 @@
 
 ## 离线绘制与检查
 
-以下命令适用于 0.4.0。打开一份 M-01 副本，将下文的 `PROJECT_ID` 换成副本 ID。用 `--brief` 获取精简回执，用 `--json` 查看完整信息。
+以下命令适用于 0.5.0。打开一份 M-01 副本，将下文的 `PROJECT_ID` 换成副本 ID。用 `--brief` 获取精简回执，用 `--json` 查看完整信息。
 
 {{summary}}
 
@@ -528,8 +528,6 @@ arachne asset bind-pbr --file ship.glb --from bindings.json --output ship-pbr.gl
 
 - 重命名用 `arachne project rename --project PROJECT_ID --name 新名称 --if-revision REVISION --json`。
 - 经用户确认后，用 `arachne project delete --project PROJECT_ID --if-revision REVISION --json` 移入系统回收站。系统回收站不可用时操作失败，保留原文件。
-
-{{development}}
 
 ## 画板、矢量图和批量交付
 
