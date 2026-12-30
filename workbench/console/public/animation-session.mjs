@@ -228,10 +228,12 @@ export function createSession(project,getView,error,previewPending){
     if(exporting)return;
     stop();
     if(kind!==current.kind)tool='';
-    current={kind,target:target??entries(kind)[0]?.[0]??''};
+    const next={kind,target:target??entries(kind)[0]?.[0]??''};
+    const retain=!!draft&&same(current,next);
+    if(!retain)current=next;
     if(!extend)joints.clear();
     if(kind==='bone'||kind==='ik')joints.add(current.target);
-    seek(frame,'all');
+    seek(frame,'all',retain);
   }
   function sync(){
     const d=doc();if(!d||disposed)return;
@@ -248,33 +250,44 @@ export function createSession(project,getView,error,previewPending){
         if(['bone','ik'].includes(current.kind))joints.add(current.target);
       }
       id=d.id;revision=d.revision;
-      // A newer edit survives an older save. Timing-only edits at the same
-      // frame also leave the pending pose intact until the artist keys it.
+      // A partial insert only owns the channels it wrote. Keep the pose
+      // through the project notification until the write acknowledges them.
       seek(frame,'all',!!writing&&!!draft&&(draft!==writing.draft||
-        writing.keepPose&&writing.frame===frame&&writing.current===current));
+        (writing.channels&&writing.rest||writing.keepPose)&&writing.frame===frame&&writing.current===current));
     }else if(previousView!==getView()&&!exporting){preview();tell();}
   }
   function busyWrite(){
     if(!writing)return false;
     error(Error('正在保存动画，请稍后重试'));return true;
   }
-  async function write(next,at=frame,selectionAfter,{insert=false}={}){
+  async function write(next,at=frame,selectionAfter,{insert=false,channels}={}){
     if(exporting)return;
     const prior=writing;
     if(prior&&!(insert&&prior.insert&&prior.id===id)){busyWrite();return false;}
     stop();
     if(next.preview&&(next.preview[0]<next.start||next.preview[1]>next.end))next={...next,preview:undefined};
     const keepPose=!!draft&&at===frame&&!!timingDelta(clip,next);
-    const request={id,frame,current,selection,draft,insert,next,keepPose};
+    const request={id,frame,current,selection,draft,insert,next,keepPose,channels,rest};
     try{
       const previous=prior?prior.next:doc()?.paint.animation;
       request.job=project.commands([animationCommand(previous,next)],project.origin(),{after:prior?.job});
       writing=request;
       tell('saving');
       const result=await request.job;
+      // Several component insertions may have been queued on the same frame.
+      // Rest is local to one edit; a seek, a new target or a new project
+      // replaces it. Do not clear the pose on a failed or stale write.
+      const submitted=request.draft;
+      const ownPose=!disposed&&result?.id===id&&request.id===id&&request.frame===frame&&
+        request.current===current&&submitted&&draft&&rest&&request.rest===rest&&insert;
+      if(ownPose){
+        for(const i of channels??submitted.keys())rest[i]=submitted[i];
+      }
       if(!disposed&&result?.id===id&&request.id===id&&result.revision===doc()?.revision){
         if(writing===request&&selectionAfter&&selection===request.selection)selection=selectionAfter;
         sync();
+        if(ownPose&&writing===request&&draft&&rest&&draft.every((v,i)=>v===rest[i]))
+          seek(frame,'all');
         if(writing===request&&frame===request.frame&&current===request.current&&!draft&&
            (at!==frame||selectionAfter))seek(at,'all');
         return true;
@@ -309,7 +322,7 @@ export function createSession(project,getView,error,previewPending){
       const next=channelKey(sourceClip,current,k,channels,rest||track()?.rest||initial());
       const t=next.tracks.find(t=>same(t,current));
       if(parent)t.parent=parent;
-      return write(next,frame,undefined,{insert:true});
+      return write(next,frame,undefined,{insert:true,channels});
     }else return write(keyed(sourceClip,current,k,parent),frame,undefined,{insert:true});
   }
   function changeKey(patch){
@@ -372,6 +385,7 @@ export function createSession(project,getView,error,previewPending){
     if(disposed)throw Error('动画会话已关闭');
     if(exporting)throw Error('正在导出动画，请等待当前任务结束');
     if(writing)throw Error('请等待动画修改保存后再导出');
+    if(api.pending)throw Error('请先插帧或还原当前修改，再导出动画');
     stop();
     const view=getView();
     if(!view)throw Error('请等待三维视口载入');
@@ -467,9 +481,9 @@ export function createSession(project,getView,error,previewPending){
     focus=token;
     if(!target[1]||playing||exporting)return;
     select(...target);
-    if(element?.kind==='camera'){
+    if(element?.kind==='camera'&&!api.pending){
       const shot=doc().paint.renderBookmarks?.find(b=>b.id===element.id)?.camera||doc().paint.renderCamera;
-      if(shot)api.draft(packCamera(shot));
+      if(shot)api.draft(packCamera(shot),true);
     }
   }
   const unsubscribe=project.subscribe(e=>{
@@ -525,6 +539,9 @@ export function createSession(project,getView,error,previewPending){
     if((!area||e.key===' ')&&target.closest?.('button,summary,[role=button]'))return;
     const k=e.key.toLowerCase();
     const mod=e.ctrlKey||e.metaKey;
+    if((local||inspector)&&api.pending&&(k==='escape'||mod&&!e.shiftKey&&!e.altKey&&k==='z')){
+      e.preventDefault();e.stopImmediatePropagation();api.restorePending();return;
+    }
     if(inspector){
       // The inspector has no selection of its own. Never promote a key here
       // to a whole-animation edit, even with a focused graph behind it.
@@ -572,6 +589,15 @@ export function createSession(project,getView,error,previewPending){
   const api={get frame(){return frame;},get clip(){return clip;},get playing(){return playing;},get current(){return current;},
     get mode(){return mode;},get parent(){return parent;},get loop(){return loop;},get exporting(){return exporting;},
     get missing(){return missing;},get dirty(){return !!draft;},get document(){return doc();},
+    changed(i){return !!draft&&!!rest&&draft[i]!==rest[i];},
+    get pending(){return !!draft&&!!rest&&draft.some((v,i)=>v!==rest[i]);},
+    keyPending(){
+      if(!api.pending||writing||exporting)return;
+      return save(draft.flatMap((v,i)=>v!==rest[i]?[i]:[]));
+    },
+    restorePending(){
+      if(api.pending&&!writing&&!exporting)seek(frame,'all');
+    },
     get snap(){return snap;},set snap(v){snap=v;},
     get joints(){return joints;},
     get bindingEdit(){return bindingEdit;},
@@ -614,7 +640,7 @@ export function createSession(project,getView,error,previewPending){
 
     edit(v,indices,done=true){
       if(exporting||protect())return;
-      if(!draft)rest=values().slice();
+      if(!rest)rest=values().slice();
       const limits=track()?.limits;
       if(limits){
         v=v.slice();
@@ -628,7 +654,12 @@ export function createSession(project,getView,error,previewPending){
       if(!draft&&key()&&hasChannel(key(),i))removeChannel(i);
       else save([i]);
     },
-    seek(n){if(!exporting){stop();seek(n);}},
+    seek(n){
+      if(exporting)return;
+      stop();
+      // A clamped step or a second click on the playhead is not a frame change.
+      seek(n,'frame',!!draft&&editFrame(n)===frame);
+    },
     boundary(direction){
       const [start,end]=clip.preview??[clip.start,clip.end];
       api.seek(direction<0?start:end);
@@ -646,7 +677,12 @@ export function createSession(project,getView,error,previewPending){
       parent=value;
       if(track())patchTrack(track(),{parent:value||undefined});else save();
     },toggleLoop(){loop=!loop;tell('play');},
-    draft(v){if(exporting||protect())return;stop();draft=v;preview();tell('draft');},
+    draft(v,viewOnly=false){
+      if(exporting||protect())return;
+      stop();
+      if(!rest&&!viewOnly)rest=values().slice();
+      draft=v;preview();tell('draft');
+    },
     capture(){api.draft(packCamera(camera()));},
     turntable(){
       if(clip.end===clip.start)return error(Error('请先增加结束帧'));

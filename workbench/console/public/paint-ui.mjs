@@ -295,14 +295,16 @@ function renderProjectState(){
       draftState==='failed'?'修改仍在内存中，请检查磁盘后点击保存重试，暂勿关闭工程':'');
   const failure=strokeError||projectError||checkpointReadError||layoutError;
   const failureLabel=strokeError?'笔触未保存':projectError?'工程保存失败':checkpointReadError?'无法读取保存状态':'布局未保存';
-  const dirty=!!doc&&(doc.untitled||doc.revision!==checkpoint?.revision);
+  const unkeyed=!!doc&&areaSystem?.pendingPose();
+  const dirty=!!doc&&(doc.untitled||doc.revision!==checkpoint?.revision||unkeyed);
   const state=!doc?'empty':pending?'saving':failure?'error':desktopWorkspace?.saving?'saving':dirty?'draft':'saved';
   const label={empty:'',saving:pending?'正在保存…':'正在保存布局…',
-    error:failureLabel,draft:doc?.untitled?'未命名工程':'未保存到正式工程',saved:'已保存'}[state];
+    error:failureLabel,draft:unkeyed?'动画未插帧':doc?.untitled?'未命名工程':'未保存到正式工程',saved:'已保存'}[state];
   status.parentElement.toggleAttribute('data-dirty',dirty);
   $('project-save-button').toggleAttribute('data-dirty',dirty);
   status.dataset.state=state;if(status.textContent!==label)status.textContent=label;
-  status.title=failure?failureLabel+'：'+failure:draftState==='pending'?'正在写入恢复草稿':dirty?'修改已保留在恢复草稿中':'正式工程已保存';
+  status.title=failure?failureLabel+'：'+failure:unkeyed?'当前动画修改尚未写入，请插帧或还原':
+    draftState==='pending'?'正在写入恢复草稿':dirty?'修改已保留在恢复草稿中':'正式工程已保存';
   $('project-save-button').disabled=$('save-workbench').disabled=!doc||checkpointSaving;
   renderLastProjectSave();
   $('open-project-details').disabled=$('open-project-copy').disabled=!doc;
@@ -2473,6 +2475,10 @@ async function refreshSaveCheckpoint(){
 }
 async function saveWorkbench({automatic=false,name}={}){
   if(!doc||checkpointSaving)return false;
+  if(areaSystem?.pendingPose()&&!writingProject()){
+    if(!automatic)$('status').textContent='尚未保存，请先在动画属性或时间轴插帧或还原';
+    return false;
+  }
   const id=doc.id;
   checkpointRead=null;checkpointSaving=true;checkpointError='';renderProjectState();
   try{

@@ -45,7 +45,12 @@ export function mountSheet(ctx,s,groups,showView){
   const zoom=el('div','motion-zoom'),reset=action('显示全部关键帧  Home',()=>frameView('all'),workspaceIcons.fit);
   const percent=action('显示播放范围  100%',()=>frameView('playback'));
   zoom.append(action('缩小时间轴',()=>scale(1/1.5),'−'),percent,action('放大时间轴',()=>scale(1.5),'+'),reset);
-  footer.append(clock,help,zoom);ctx.host.append(body,footer);
+  const unsaved=el('span','motion-pending');
+  const apply=action('仅为修改过的分量插帧',s.keyPending,'插帧');
+  const restore=action('还原未插帧的修改',s.restorePending,'还原');
+  apply.dataset.flow='timeline.keyDraft';restore.dataset.flow='timeline.restoreDraft';
+  unsaved.hidden=true;unsaved.append(el('span','','未插帧'),apply,restore);
+  footer.append(clock,unsaved,help,zoom);ctx.host.append(body,footer);
   let graph=false,valueMode=false,component=0,cache=null,drag=null,handles=[],points=[],w,h,left,span;
   let tracks=[],range,limits='',hover=null,listKey;
   const expanded=new Set();
@@ -183,6 +188,9 @@ export function mountSheet(ctx,s,groups,showView){
   filter.oninput=()=>{query=filter.value.trim().toLowerCase();s.setSelection(new Set());};list.onscroll=()=>draw();
   function status(){
     const {start,end,fps}=s.clip;
+    const pending=s.pending;
+    if(unsaved.hidden===pending)unsaved.hidden=!pending;
+    if(pending&&apply.disabled!==s.saving)apply.disabled=restore.disabled=s.saving;
     const count=selection().size;
     const delta=drag?.n!=null?drag.next-drag.n:0;
     const moving=drag?.shift||delta!==0||drag?.value!=null||drag?.limited||drag?.axisLock;

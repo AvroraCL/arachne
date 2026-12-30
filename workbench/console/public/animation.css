@@ -158,6 +158,23 @@ dialog.motion-export{color:var(--chrome-text,#e2e2e2);background:var(--chrome-di
 #workspace .motion-bar button.motion-auto[aria-pressed=true]{color:white;background:#ad4146}
 #workspace .motion-inspector button.motion-dot{background:none;min-width:23px;width:23px;color:#a9a9ac;padding:0}
 #workspace .motion-inspector button.motion-dot[data-on=true]{color:#ffc370}
+#workspace .motion-key-field[data-modified]>.workspace-range-field:not(:hover,:focus-within,[data-editing],[data-dragging]){
+  --range-ink:#865431;--range-track:#66422c;color:#fff2db;
+}
+#workspace .motion-key-field[data-modified] button.motion-dot{color:#f3a064}
+.motion-pending{display:flex;align-items:center;gap:4px;color:#efb177;flex:none}
+.motion-pending>span{margin-right:3px}
+#workspace .motion-pending button{font:inherit;color:var(--chrome-text,#dedede);min-height:18px;padding:0 7px;background:var(--chrome-control-bg,#393939);border:0;border-radius:3px}
+#workspace .motion-pending button:hover{background:var(--chrome-hover,#454545)}
+.motion-pending[hidden],.motion-key-actions button[hidden]{display:none}
+@container (max-width:740px){
+  .motion-foot:has(.motion-pending:not([hidden])) .motion-help{display:none}
+  .motion-foot:has(.motion-pending:not([hidden])) .motion-zoom{margin-left:auto}
+}
+@container (max-width:385px){
+  .motion-foot:has(.motion-pending:not([hidden])) .motion-zoom{display:none}
+  .motion-pending{margin-left:auto}
+}
 .motion-section{margin:10px 0}
 .motion-section summary{cursor:pointer;margin:7px 0}
 .motion-inspector .motion-actions button[aria-pressed=true],.motion-section button[aria-pressed=true]{background:var(--chrome-accent,#4772b3);color:white}

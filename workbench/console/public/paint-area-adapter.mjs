@@ -417,6 +417,10 @@ export function setupPaintAreas(hooks){
   });
   function syncWorkspaceButtons(){for(const b of document.querySelectorAll('[data-area-mode]'))b.setAttribute('aria-pressed',String(b.dataset.areaMode===areas.name));}
   function switchWorkspace(next){
+    if(next!==areas.name&&areas.editors().some(editor=>editor.pendingPose?.())){
+      hooks.error('还有未插帧的修改，请在时间轴底部选择插帧或还原');
+      return;
+    }
     const scene=project.scene;
     const drawing=areas.name==='material'&&next==='drawing'
       ?project.drawingSource(hooks.propertyTarget(),$('layer-channel').value||hooks.getImageState().channel):null;
@@ -651,6 +655,7 @@ export function setupPaintAreas(hooks){
     preferencesChanged(){activePreview().preferencesChanged();for(const editor of areas.editors())editor.preferencesChanged?.();},
     imageActivate(){hooks.activateImage();syncWorkspaceButtons();},
     isEditing:()=>hooks.imageEditing()||areas.editors().some(editor=>editor.isEditing?.()),
+    pendingPose:()=>areas.editors().some(editor=>editor.pendingPose?.()),
     strokeSaveStatus:()=>[materialStrokes.status(),...areas.editors().flatMap(editor=>editor.strokeSaveStatus?[editor.strokeSaveStatus()]:[])],
     async saveStrokes({retry}){
       if(materialStrokes.size&&!await (retry&&materialStrokes.status().failure?materialStrokes.retrySave():materialStrokes.flush()))

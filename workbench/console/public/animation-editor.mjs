@@ -98,6 +98,8 @@ function inspector(ctx,s){
   const counter=el('span','motion-time');ctx.tools.append(counter);
   const studio=mountStudio(ctx,s,body,actions,groups,{button,field,select,num,el});
   let signature='',inputs=[],insert,remove,mode;
+  const restore=button('还原未插帧的修改',s.restorePending,'','还原修改');
+  restore.dataset.flow='motion.restoreDraft';
   function sync(reason){
     const {kind,target}=s.current;
     counter.textContent='帧 '+s.frame;
@@ -160,7 +162,7 @@ function inspector(ctx,s){
       body.append(el('h4','','关键帧'));
       mode=field(body,'插值方式',select('插值方式',Object.entries(kind==='camera'?{orbit:'环绕目标',...interpolation}:interpolation),s.mode,v=>s.setMode(v)));
       insert=button('插入关键帧',s.save,'motion-primary');remove=button('删除关键帧',()=>s.changeKey({remove:true}));
-      actions.replaceChildren(insert,remove);
+      actions.replaceChildren(insert,remove,restore);
       const wide=button('创建 360° 转台',()=>{
         if(s.clip.tracks.some(t=>t.kind==='object'&&t.target==='*')&&!confirm('替换整个模型的动画轨道？'))return;
         s.turntable();
@@ -176,6 +178,8 @@ function inspector(ctx,s){
       const value=String(Number(v[i].toFixed(5)));
       if(n!==document.activeElement&&n.value!==value)n.value=value;
       const on=!!k&&hasChannel(k,i);
+      const cell=dot.parentElement;
+      if(cell.hasAttribute('data-modified')!==s.changed(i))cell.toggleAttribute('data-modified',s.changed(i));
       if(dot.dataset.on!==String(on)){dot.textContent=on?'◆':'◇';dot.dataset.on=on;}
       const disabled=locked||!!track?.route&&i<3;
       if(n.disabled!==disabled)n.disabled=dot.disabled=disabled;
@@ -185,6 +189,9 @@ function inspector(ctx,s){
     const label=(s.dirty?'● ':'')+(k?'更新关键帧':'插入关键帧');
     if(insert.textContent!==label)insert.textContent=label;
     if(remove.disabled!==(locked||!k))remove.disabled=locked||!k;
+    if(remove.hidden!==s.pending)remove.hidden=s.pending;
+    if(restore.hidden===s.pending)restore.hidden=!s.pending;
+    if(restore.disabled!==s.saving)restore.disabled=s.saving;
     if(mode.value!==s.mode){mode.value=s.mode;syncSelectMenu(mode);}
   }
   const unregister=registerEditorCommands(ctx,null,null,()=>[
@@ -323,6 +330,7 @@ function exporter(ctx,s){
   body.append(info);foot.append(cancel,go);dialog.append(header,body,foot);document.body.append(dialog);
   [size,scale,format,engine,blur,upscale].forEach(n=>enhanceSelectMenu(n));
   return {open(){
+    if(s.pending)return ctx.error(Error('请先插帧或还原当前修改，再导出动画'));
     s.stop();applyRange([s.clip.start,s.clip.end]);dialog.showModal();refresh();
   },dispose(){window.removeEventListener('arachne-extensions',changed);unload();s.cancel();dialog.remove();}};
 }
@@ -555,6 +563,7 @@ function timeline(ctx,s){
 
 export function registerAnimation(registry,bridge){
   let session;
+  let unkeyed=false;
   const watchers=new Set();
   let activeJoint;
   function updateJoint(){
@@ -573,11 +582,15 @@ export function registerAnimation(registry,bridge){
       const created=session;
       if(source!==undefined)queueMicrotask(()=>{if(!created.disposed)created.seek(source);});
     }
-    const s=session,update=mount(ctx,s),detach=s.attach(reason=>{update(reason);updateJoint();});
+    const s=session,update=mount(ctx,s),detach=s.attach(reason=>{
+      update(reason);updateJoint();
+      if(unkeyed!==s.pending){unkeyed=s.pending;bridge.saveStateChanged?.();}
+    });
     if(name==='timeline'&&ctx.workspaceName==='animation'&&bridge.film?.editingScene)
       ctx.tools.append(button('返回视频序列',()=>{if(!s.exporting)bridge.film.toggle();}));
     update('all');
-    return {kind:name,sync:s.sync,isEditing:()=>s.exporting,dispose(){update.dispose?.();detach();updateJoint();}};
+    return {kind:name,sync:s.sync,isEditing:()=>s.exporting||s.saving||s.pending,
+      pendingPose:()=>s.pending,dispose(){update.dispose?.();detach();updateJoint();}};
   });
   return {
     ready(){session?.sync();},
