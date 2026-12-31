@@ -703,7 +703,13 @@ export function mountSheet(ctx,s,groups,showView){
     left=graph?Math.min(76,w*.25):0;
     span=(w-left)/(range.end-range.start);
     if(cache&&(!valueMode||listClip!==s.clip&&cache.t!==s.track()))cache=null;
-    waves.draw({graph,w,span,range,reason});syncList(reason==='all');handles=[];points=[];
+    waves.draw({graph,w,span,range,reason});syncList(reason==='all');handles=[];
+    // While moving keys, only their ghosts move. Reuse the original
+    // hit positions and selection flags until the gesture ends.
+    const moving=!graph&&drag?.n!=null;
+    if(!moving||drag.pointSelection!==s.selection)points=[];
+    if(moving)drag.pointSelection=s.selection;
+    let count=0;
     const here=drag?.n!=null&&!drag.shift?drag.next:s.frame;
     rect(0,0,w,h,'#212122');
     g.save();g.beginPath();g.rect(0,top,w,h-top);g.clip();
@@ -746,10 +752,15 @@ export function mountSheet(ctx,s,groups,showView){
       }
       for(const k of t.keys){
         if(!visible(k.frame))continue;
-        const px=x(k.frame);points.push({px,py,n:k.frame,key:k,t,axis:t.axis});
-        keyDiamond(px,py,selected(t,k.frame));
+        const px=x(k.frame);
+        let p=points[count];
+        if(!p||p.t!==t||p.key!==k||p.px!==px||p.py!==py)
+          p=points[count]={px,py,n:k.frame,key:k,t,axis:t.axis,marked:selected(t,k.frame)};
+        count++;
+        keyDiamond(px,py,p.marked);
       }
     });
+    if(!graph)points.length=count;
     inlineGuide=positionGuide();
     if(inlineGuide){
       const px=Math.round(x(hover))+.5;

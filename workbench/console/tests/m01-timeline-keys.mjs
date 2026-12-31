@@ -97,7 +97,20 @@ await withUVBrowser(async({base,project,page,until})=>{
   await until(async()=>await page.locator('.motion-track small:visible').first().textContent()==='3','显示三个关键帧');
   await press('a');await press('Shift+d');await press('5');
   assert.match(await clock.textContent(),/复制.*\+5 帧/);
+  // The source hits are stationary during a shift unless the sheet resizes.
+  const shifted=()=>sheet.evaluate(el=>{
+    const px=el.width*((44-1)/119+.06)/1.12;
+    const py=el.height*42.5/el.clientHeight;
+    const [r,g,b]=el.getContext('2d').getImageData(Math.round(px),Math.round(py),1,1).data;
+    return r>240&&g>180&&b<150;
+  });
+  assert.ok(await shifted());
+  await page.setViewportSize({width:1120,height:920});
+  await until(async()=>await sheet.evaluate(el=>el.clientWidth)>box.width&&await shifted(),'缩放后预览跟随关键帧');
+  await page.setViewportSize({width:768,height:920});
+  await until(async()=>Math.abs((await sheet.boundingBox()).width-box.width)<1&&await shifted(),'恢复时间轴宽度');
   await press('Escape');
+  assert.equal(await shifted(),false);
   assert.equal(writes.length,1);
   await press('Shift+d');await press('1');await press('0');await press('Enter');
   await until(async()=>await page.locator('.motion-track small:visible').first().textContent()==='6','确认复制');
