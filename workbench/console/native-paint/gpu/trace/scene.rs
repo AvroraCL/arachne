@@ -76,7 +76,7 @@ pub(super) fn triangles(
         if slot != 0 {
             bound.insert(slot);
         }
-        if slot > 0 && p.uv.is_none() && atlas.words[slot..slot + 6].iter().any(|v| *v != 0) {
+        if p.uv.is_none() && atlas.has_maps(slot) {
             return Err("贴图材质缺少 UV".into());
         }
         let factors = &input["sourceMaterials"][name];

@@ -1,7 +1,10 @@
 //! Lossless 8x8 pages. Solid pages fit in one word. Never allocate
 //! a full RGBA atlas for mostly uniform 4K scalar maps.
 use super::*;
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{atomic::AtomicUsize, Mutex},
+};
 
 #[allow(dead_code)]
 #[path = "../../uv-selection-wasm/src/render_texture_atlas.rs"]
@@ -14,18 +17,82 @@ const SIDE: usize = 8;
 const MAX: usize = 128 * 1024 * 1024 / 4;
 const CHANNELS: [&str; 6] = ["color", "metallic", "roughness", "emission", "normal", "ao"];
 pub(super) struct Atlas {
-    pub words: Vec<u32>,
+    bindings: Vec<u32>,
+    pages: Vec<PackedMap>,
     pub slots: HashMap<String, usize>,
-    pub count: usize,
     pub canvas_maps: usize,
     project: bool,
 }
 
-fn decode(path: &str) -> Result<(Vec<u32>, bool)> {
+#[derive(Default)]
+struct PackedMap {
+    words: Vec<u32>,
+    linear: bool,
+}
+
+// Charge the shared GPU limit while decoding, not after allocating a complete
+// atlas per worker. Each worker can overshoot by at most one 8-pixel band.
+struct PageBudget(AtomicUsize);
+
+impl PageBudget {
+    fn add(&self, count: usize) -> Result<()> {
+        if count != 0 && self.0.fetch_add(count, Ordering::Relaxed) + count > MAX {
+            return Err("纹理页超出 128 MiB，请使用默认渲染器".into());
+        }
+        Ok(())
+    }
+}
+
+fn decode(path: &str, budget: &PageBudget) -> Result<PackedMap> {
     let reader = crate::document_png::open_raster(path)?;
     let info = reader.info();
     let linear = info.srgb.is_none() && info.gama_chunk.is_some_and(|g| g.into_scaled() == 100_000);
-    Ok((pack(reader)?, linear))
+    Ok(PackedMap {
+        words: pack(reader, budget)?,
+        linear,
+    })
+}
+
+// Keep the results in binding order while distributing the next PNG as soon
+// as a worker finishes. Never wait for a complete batch of decoders.
+fn load_maps(paths: &[&str], header_words: usize) -> Result<Vec<PackedMap>> {
+    let budget = PageBudget(AtomicUsize::new(0));
+    budget.add(header_words)?;
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(8)
+        .min(paths.len());
+    let mut maps: Vec<_> = (0..paths.len()).map(|_| PackedMap::default()).collect();
+    let queue = Mutex::new(paths.iter().zip(&mut maps));
+    let worker = || -> std::result::Result<(), String> {
+        loop {
+            let Some((path, dst)) = queue.lock().map_err(|_| "texture worker failed")?.next()
+            else {
+                return Ok(());
+            };
+            *dst = decode(path, &budget).map_err(|e| e.to_string())?;
+        }
+    };
+    std::thread::scope(|scope| -> Result<()> {
+        let mut jobs = Vec::new();
+        for _ in 1..workers {
+            // When the host cannot spawn a worker, the caller can drain the queue.
+            let Ok(job) = std::thread::Builder::new().spawn_scoped(scope, worker) else {
+                break;
+            };
+            jobs.push(job);
+        }
+        let mut result = worker();
+        for job in jobs {
+            result = result.and(job.join().map_err(|_| "texture worker failed")?);
+        }
+        result?;
+        Ok(())
+    })?;
+    Ok(maps)
 }
 
 // The workbench's resizeTexture draws tagged linear PNGs through a
@@ -53,7 +120,10 @@ fn canvas_transfers(input: &Value, sizes: &[[u32; 2]], linear: &[bool]) -> Resul
         .collect())
 }
 
-fn pack<R: std::io::BufRead + std::io::Seek>(mut reader: png::Reader<R>) -> Result<Vec<u32>> {
+fn pack<R: std::io::BufRead + std::io::Seek>(
+    mut reader: png::Reader<R>,
+    budget: &PageBudget,
+) -> Result<Vec<u32>> {
     let (fmt, bits) = reader.output_color_type();
     let (w, h) = (reader.info().width as usize, reader.info().height as usize);
     if w > 8192 || h > 8192 || bits != png::BitDepth::Eight {
@@ -65,28 +135,36 @@ fn pack<R: std::io::BufRead + std::io::Seek>(mut reader: png::Reader<R>) -> Resu
     let stride = fmt.samples();
     let columns = w.div_ceil(SIDE);
     let entries = columns * h.div_ceil(SIDE);
+    budget.add(entries + 2)?;
     let mut words = vec![0; entries + 2];
     words[0] = w as u32;
     words[1] = h as u32;
     let mut band = vec![0u8; SIDE * w * stride];
+    let pixel = |p: &[u8]| {
+        if stride <= 2 {
+            u32::from(p[0]) * 0x010101
+        } else {
+            u32::from_le_bytes([p[0], p[1], p[2], 0])
+        }
+    };
     for row in (0..h).step_by(SIDE) {
         let height = (h - row).min(SIDE);
-        for y in 0..height {
-            let line = reader.next_row()?.ok_or("truncated texture")?;
-            band[y * w * stride..(y + 1) * w * stride].copy_from_slice(line.data());
+        let band = &mut band[..height * w * stride];
+        for line in band.chunks_exact_mut(w * stride) {
+            reader.read_row(line)?.ok_or("truncated texture")?;
         }
+        let first_page = 2 + (row / SIDE) * columns;
+        // Empty areas in painting masks routinely cover entire tile rows.
+        if band[stride..] == band[..band.len() - stride] {
+            words[first_page..first_page + columns].fill(0x80000000 | pixel(band));
+            continue;
+        }
+        let start = words.len();
         for x in (0..w).step_by(SIDE) {
             let width = (w - x).min(SIDE);
-            let offset = 2 + (row / SIDE) * columns + x / SIDE;
+            let offset = first_page + x / SIDE;
             let line = |y: usize| &band[(y * w + x) * stride..(y * w + x + width) * stride];
             let first = line(0);
-            let pixel = |p: &[u8]| {
-                if stride <= 2 {
-                    u32::from(p[0]) * 0x010101
-                } else {
-                    u32::from_le_bytes([p[0], p[1], p[2], 0])
-                }
-            };
             if first[stride..] == first[..first.len() - stride]
                 && (1..height).all(|y| line(y) == first)
             {
@@ -94,9 +172,6 @@ fn pack<R: std::io::BufRead + std::io::Seek>(mut reader: png::Reader<R>) -> Resu
                 continue;
             }
             if stride == 1 {
-                if words.len() + SIDE * SIDE / 4 > MAX {
-                    return Err("纹理页超出存储预算".into());
-                }
                 let start = words.len();
                 words[offset] = 0x40000000 | start as u32;
                 words.resize(start + SIDE * SIDE / 4, 0);
@@ -110,9 +185,6 @@ fn pack<R: std::io::BufRead + std::io::Seek>(mut reader: png::Reader<R>) -> Resu
                 }
                 continue;
             }
-            if words.len() + SIDE * SIDE > MAX {
-                return Err("纹理页超出存储预算".into());
-            }
             let start = words.len();
             words[offset] = start as u32;
             words.resize(start + SIDE * SIDE, 0);
@@ -122,11 +194,53 @@ fn pack<R: std::io::BufRead + std::io::Seek>(mut reader: png::Reader<R>) -> Resu
                 }
             }
         }
+        budget.add(words.len() - start)?;
     }
     reader.finish()?;
     Ok(words)
 }
 impl Atlas {
+    fn chunks(&self) -> impl Iterator<Item = &[u32]> {
+        std::iter::once(self.bindings.as_slice())
+            .chain(self.pages.iter().map(|p| p.words.as_slice()))
+    }
+
+    pub fn byte_len(&self) -> usize {
+        self.chunks().map(std::mem::size_of_val).sum()
+    }
+
+    pub fn count(&self) -> usize {
+        self.pages.len()
+    }
+
+    pub fn has_maps(&self, slot: usize) -> bool {
+        slot != 0
+            && self.bindings[slot..slot + CHANNELS.len()]
+                .iter()
+                .any(|v| *v != 0)
+    }
+
+    // The shader sees one contiguous table. Write the header and individual
+    // PNGs straight into its mapped buffer, retaining CPU pages for GPU retry.
+    pub fn upload(&self, device: &wgpu::Device) -> Result<wgpu::Buffer> {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Native trace texture atlas"),
+            size: self.byte_len() as u64,
+            usage: Usage::STORAGE,
+            mapped_at_creation: true,
+        });
+        {
+            let mut mapped = buffer.slice(..).get_mapped_range_mut();
+            let mut dst = &mut mapped[..];
+            for chunk in self.chunks() {
+                dst.write_all(bytemuck::cast_slice(chunk))?;
+            }
+            debug_assert!(dst.is_empty());
+        }
+        buffer.unmap();
+        Ok(buffer)
+    }
+
     // Studio previews intentionally use factors only. Project jobs must
     // never silently turn an embedded texture into a uniform material.
     pub fn check_material(&self, mat: &Value, slot: usize) -> Result<()> {
@@ -149,7 +263,7 @@ impl Atlas {
             &mat["occlusionTexture"],
         ];
         for (i, source) in sources.iter().enumerate() {
-            if !source.is_null() && (slot == 0 || self.words[slot + i] == 0) {
+            if !source.is_null() && (slot == 0 || self.bindings[slot + i] == 0) {
                 return Err(
                     format!("材质 {name} 的内嵌贴图 {} 需要默认渲染器", CHANNELS[i]).into(),
                 );
@@ -161,7 +275,8 @@ impl Atlas {
     pub fn new(input: &Value, files: &Value) -> Result<Self> {
         let mut words = vec![0];
         let mut slots = HashMap::new();
-        let mut paths = Vec::<&str>::new();
+        let mut paths = Vec::new();
+        let mut by_path = HashMap::new();
         let mut binds = Vec::new();
         let mut add = |name: &str, maps: &Value| -> Result<()> {
             let base = words.len();
@@ -175,7 +290,7 @@ impl Atlas {
                 let path = files[url.as_str().ok_or("invalid texture route")?]
                     .as_str()
                     .ok_or("missing frozen texture")?;
-                let idx = paths.iter().position(|p| *p == path).unwrap_or_else(|| {
+                let idx = *by_path.entry(path).or_insert_with(|| {
                     paths.push(path);
                     paths.len() - 1
                 });
@@ -195,30 +310,16 @@ impl Atlas {
                 add(name, stack)?;
             }
         }
-        let mut offsets = Vec::new();
-        let mut sizes = Vec::new();
-        let mut linear = Vec::new();
-        let parallel = std::thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .min(4);
-        for batch in paths.chunks(parallel) {
-            std::thread::scope(|scope| -> Result<()> {
-                let jobs: Vec<_> = batch
-                    .iter()
-                    .map(|p| scope.spawn(move || decode(p).map_err(|e| e.to_string())))
-                    .collect();
-                for job in jobs {
-                    let (map, tagged) = job.join().map_err(|_| "texture worker failed")??;
-                    if words.len() + map.len() > MAX {
-                        return Err("纹理页超出 128 MiB，请使用默认渲染器".into());
-                    }
-                    sizes.push([map[0], map[1]]);
-                    linear.push(tagged);
-                    offsets.push(words.len() as u32);
-                    words.extend(map);
-                }
-                Ok(())
-            })?;
+        let pages = load_maps(&paths, words.len())?;
+        let mut offsets = Vec::with_capacity(pages.len());
+        let mut sizes = Vec::with_capacity(pages.len());
+        let mut linear = Vec::with_capacity(pages.len());
+        let mut cursor = words.len() as u32;
+        for map in &pages {
+            sizes.push([map.words[0], map.words[1]]);
+            linear.push(map.linear);
+            offsets.push(cursor);
+            cursor += map.words.len() as u32;
         }
         let transfer = canvas_transfers(input, &sizes, &linear)?;
         let mut canvas_maps = 0;
@@ -230,96 +331,14 @@ impl Atlas {
             }
         }
         Ok(Self {
-            words,
+            bindings: words,
+            pages,
             slots,
-            count: offsets.len(),
             canvas_maps,
             project: !files.is_null(),
         })
     }
 }
 
-#[test]
-fn packed_pages_preserve_scalar_color_and_odd_edges() {
-    for (format, stride) in [(png::ColorType::Grayscale, 1), (png::ColorType::Rgb, 3)] {
-        let (w, h) = (19, 11);
-        let mut pixels = vec![72u8; w * h * stride];
-        for y in 0..h {
-            for x in 8..w {
-                for c in 0..stride {
-                    pixels[(y * w + x) * stride + c] = (x + 37 * y + c * 55) as u8;
-                }
-            }
-        }
-        let mut png = Vec::new();
-        let mut encoder = png::Encoder::new(&mut png, w as u32, h as u32);
-        encoder.set_color(format);
-        encoder
-            .write_header()
-            .unwrap()
-            .write_image_data(&pixels)
-            .unwrap();
-        let words =
-            pack(crate::document_png::open_png(std::io::Cursor::new(png)).unwrap()).unwrap();
-        assert_eq!(words[2], 0x80484848);
-        for y in 0..h {
-            for x in 0..w {
-                let page = words[2 + y / 8 * 3 + x / 8];
-                let i = y % 8 * 8 + x % 8;
-                let start = (page & 0x3fffffff) as usize;
-                let rgb = match page >> 30 {
-                    2 => page,
-                    1 => ((words[start + i / 4] >> (i % 4 * 8)) & 255) * 0x010101,
-                    0 => words[start + i],
-                    _ => unreachable!(),
-                };
-                for c in 0..stride {
-                    assert_eq!(rgb.to_le_bytes()[c], pixels[(y * w + x) * stride + c]);
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn project_requires_coverage_of_embedded_channels() {
-    let mat = json!({"pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":0}}});
-    let mut atlas = Atlas::new(&Value::Null, &json!({})).unwrap();
-    assert!(atlas.check_material(&mat, 0).is_err());
-    atlas.words.extend([0, 7, 0, 0, 0, 0]);
-    assert!(atlas.check_material(&mat, 1).is_err());
-    atlas.words[3] = 8;
-    assert!(atlas.check_material(&mat, 1).is_ok());
-    assert!(atlas
-        .check_material(&json!({"alphaMode":"MASK"}), 0)
-        .is_err());
-    let preview = Atlas::new(&Value::Null, &Value::Null).unwrap();
-    assert!(preview.check_material(&mat, 0).is_ok());
-}
-
-#[test]
-fn transfer_follows_reference_resize_and_png_tag() {
-    let mut input = json!({"settings":{"width":512,"height":384},"referenceMemoryMiB":6144});
-    let sizes = [
-        [4096, 4096],
-        [4096, 4096],
-        [64, 64],
-        [4096, 4096],
-        [4096, 4096],
-    ];
-    let tagged = [true, false, true, true, true];
-    assert_eq!(
-        canvas_transfers(&input, &sizes, &tagged).unwrap(),
-        [true, false, false, true, true]
-    );
-    input["referenceMemoryMiB"] = json!(24576);
-    assert_eq!(
-        canvas_transfers(&input, &sizes, &tagged).unwrap(),
-        [false; 5]
-    );
-    input["referenceMemoryMiB"] = Value::Null;
-    assert_eq!(
-        canvas_transfers(&input, &[[4096, 4096]; 25], &[true; 25]).unwrap(),
-        [false; 25]
-    );
-}
+#[cfg(test)]
+mod tests;

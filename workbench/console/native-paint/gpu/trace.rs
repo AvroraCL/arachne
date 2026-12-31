@@ -63,7 +63,7 @@ fn render(
         accel.as_entire_binding()
     };
     let config = init(bytemuck::cast_slice(&params), Usage::UNIFORM);
-    let textures = init(bytemuck::cast_slice(&atlas.words), Usage::STORAGE);
+    let textures = atlas.upload(device)?;
     let rig = init(bytemuck::cast_slice(&studio.uniforms), Usage::STORAGE);
     let size = u64::from(width) * u64::from(height) * 16;
     let create = |usage| {
@@ -264,7 +264,7 @@ fn trace(
     encoder.write_header()?.write_image_data(&rgb)?;
     std::fs::File::create_new(output)?.write_all(&bytes)?;
     Ok(
-        json!({"textureMs":texture_ms,"canvasMaps":atlas.canvas_maps,"maps":atlas.count,"atlasBytes":atlas.words.len()*4,"camera":studio.view,"backend":backend,"traversal":used,"triangles":triangles.len(),"samples":samples,"setupMs":ready,"renderMs":rendered-ready,"totalMs":start.elapsed().as_millis(),"preview":output,"scope":if files.is_null(){"registration-only"}else{"project"}}),
+        json!({"textureMs":texture_ms,"canvasMaps":atlas.canvas_maps,"maps":atlas.count(),"atlasBytes":atlas.byte_len(),"camera":studio.view,"backend":backend,"traversal":used,"triangles":triangles.len(),"samples":samples,"setupMs":ready,"renderMs":rendered-ready,"totalMs":start.elapsed().as_millis(),"preview":output,"scope":if files.is_null(){"registration-only"}else{"project"}}),
     )
 }
 
