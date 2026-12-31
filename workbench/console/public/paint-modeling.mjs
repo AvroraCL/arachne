@@ -63,6 +63,7 @@ export function createPaintModeling(report, project = {}) {
   const point = new THREE.Vector3();
   const raycaster = new THREE.Raycaster();
   let helper, marker, sceneItems = [], triangleCount = 0;
+  let registeredMeshes=false;
   let topologyState = 'idle', topologyMeta = null, topologyRequest = null, selectionVersion=0;
   let visibilityState = null, localCamera = null;
   let excludedNames = new Set(), unselectableNames = new Set();
@@ -2134,6 +2135,8 @@ export function createPaintModeling(report, project = {}) {
     }
     modelHistory=captureModelHistory(root,node=>node.userData.modelingId);
     visibilityState = openModelVisibility(root);
+    registeredMeshes=!wireObjects.size&&meshes.every(mesh=>
+      ownerOf(mesh)?.userData.modelingId>=0&&/^\d+:\d+$/.test(mesh.userData.original.userData.modelingPrimitive));
     sceneItems = [...objects].map(([id,node])=>{
       const depth=visibilityState.modeledDepth(node),parentId=visibilityState.owner(node.parent)?.userData.modelingId??null;
       return {id,label:node.userData.original.userData.modelingLabel||node.name||'未命名物体',depth,parentId};
@@ -2372,6 +2375,17 @@ export function createPaintModeling(report, project = {}) {
       if(!mesh)return null;
       const frame=gestureFrame(mesh,op,op.type==='loop'?null:selectionCenter('median'));
       return ()=>frame(context.getCamera(),context.canvas.getBoundingClientRect());
+    },
+    meshToolAvailable(type){
+      // A registered triangle mesh has a primitive for every selected row.
+      // Defer expanding UV aliases and polygon triangles until the tool runs.
+      if(!canEditSelection()||!selected.size||topologyState!=='ready'||object.userData.modelingId<0)return false;
+      if(!registeredMeshes||!['extrude','inset','bevel','weld'].includes(type))return !!this.meshOperation(type);
+      if(type==='weld')return true;
+      if(element!==(type==='bevel'?'edge':'face'))return false;
+      if(!mixed)return true;
+      for(const item of selected.values())if(entryKind(item.indices)===element)return true;
+      return false;
     },
     meshOperation(type,implicit=false){
       if(!active||!object||gesture||saving||pendingOperation)return null;
