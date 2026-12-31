@@ -60,7 +60,21 @@ await withTimeline(async({page,until,area,read,initial,sheet,focus,press,view})=
   const shifted=await saved('仅移动时间');
   assert.deepEqual(shifted.tracks[0].keys.filter(k=>k.channels?.length===1).map(k=>k.frame),[4,15,17,42]);
   assert.deepEqual(shifted.tracks[1],clip.tracks[1]);
-  await revert();
+
+  // A maximized viewport suspends the timeline without unmounting it.
+  // Undo must retire the previous row even before restoring the layout.
+  const count=page.locator('[data-editor=timeline] .motion-track[data-kind=object] small').first();
+  assert.equal(await count.textContent(),'8');
+  const camera=area.locator('.motion-track[data-kind=camera]');
+  const original=await camera.elementHandle();
+  const viewport=page.locator('[data-editor=viewport]:visible canvas').first();
+  await viewport.hover();await viewport.focus();await press('Control+Space');
+  await sheet.waitFor({state:'hidden'});
+  await press(undo);
+  await until(async()=>await count.textContent()==='4','隐藏时间轴同步撤销');
+  await press('Control+Space');await sheet.waitFor();
+  assert.deepEqual(await saved('撤销轨道移位'),clip);
+  assert.ok(await camera.evaluate((el,prior)=>el===prior,original));
   console.log('PASS M-01 graph group drag, relative decimal, axis locks, cancel, undo and untouched sibling tracks');
 });
 

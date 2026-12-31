@@ -148,7 +148,12 @@ export function mountSheet(ctx,s,groups,showView){
   function mountChannel(t,name){
     const active=same(t,s.current),id=keyId(t,0),open=expanded.has(id);
     const at=list.children[tracks.length-1],saved=searching?.get(t)??at,old=mounted.get(saved);
-    if(old?.track===t&&old.name===name&&old.open===open){
+    // A restored revision replaces every track object. Keep identical
+    // controls but point all future edits at the newly loaded keys.
+    if(old&&old.name===name&&old.open===open&&(old.track===t||
+      !searching&&same(old.track,t)&&old.track.keys.length===t.keys.length&&
+      old.track.muted===t.muted&&old.track.solo===t.solo&&old.track.locked===t.locked)){
+      old.track=t;
       if(saved!==at)put(saved);
       if(old.button.getAttribute('aria-pressed')!==String(active))old.button.setAttribute('aria-pressed',active);
       return open;
@@ -159,8 +164,9 @@ export function mountSheet(ctx,s,groups,showView){
       draw('all');
     },open?'▾':'▸');
     line.append(fold);
+    const row={track:t,name,open};
     const b=action(labels[t.kind]+' · '+name,()=>{
-      if(!same(t,s.current))s.select(t.kind,t.target);
+      if(!same(row.track,s.current))s.select(row.track.kind,row.track.target);
       canvas.focus({preventScroll:true});
     },workspaceIcons[trackIcons[t.kind]]||opacityIcon);
     b.className='motion-track';b.dataset.kind=t.kind;b.setAttribute('aria-pressed',active);
@@ -168,10 +174,10 @@ export function mountSheet(ctx,s,groups,showView){
     const count=el('small','',String(t.keys.length));count.title=t.keys.length+' 个关键帧';
     b.append(count);line.append(b);
     for(const [prop,label,icon] of [['muted','静音','M'],['solo','独显','S'],['locked','锁定',workspaceIcons[t.locked?'lock':'unlock']]]){
-      const btn=action(label+' · '+name,()=>s.patchTrack(t,{[prop]:!t[prop]}),icon);
+      const btn=action(label+' · '+name,()=>s.patchTrack(row.track,{[prop]:!row.track[prop]}),icon);
       btn.disabled=!t.keys.length;btn.dataset.flag=prop;btn.setAttribute('aria-pressed',!!t[prop]);line.append(btn);
     }
-    mounted.set(line,{track:t,name,open,button:b});
+    row.button=b;mounted.set(line,row);
     searching?.set(t,line);
     put(line);
     return open;
@@ -676,7 +682,14 @@ export function mountSheet(ctx,s,groups,showView){
       (valueMode?channelMode(k,component):k.interpolation)==='bezier'));
     cursor.hidden=true;
     labelsAt.length=0;
-    w=canvas.clientWidth;h=canvas.clientHeight;if(w<5||h<5)return;
+    w=canvas.clientWidth;h=canvas.clientHeight;
+    if(w<5||h<5){
+      // A maximized sibling leaves this editor connected. Drop stale hit
+      // targets and keep hidden buttons bound to the current revision.
+      cache=projection=null;points.length=handles.length=0;
+      if(listClip&&listClip!==s.clip)syncList();
+      return;
+    }
     const ratio=devicePixelRatio||1;
     if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){
       canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);
@@ -689,6 +702,7 @@ export function mountSheet(ctx,s,groups,showView){
     }
     left=graph?Math.min(76,w*.25):0;
     span=(w-left)/(range.end-range.start);
+    if(cache&&(!valueMode||listClip!==s.clip&&cache.t!==s.track()))cache=null;
     waves.draw({graph,w,span,range,reason});syncList(reason==='all');handles=[];points=[];
     const here=drag?.n!=null&&!drag.shift?drag.next:s.frame;
     rect(0,0,w,h,'#212122');
