@@ -140,7 +140,12 @@ export function createPaintModeling(report, project = {}) {
     return mode==='edit'?{element,enabled:[...kinds()]}:null;
   }
   // Outside-local status masks the object's own hide flag.
-  const hiddenObjectIds=()=>sceneItems.filter(it=>!objects.get(it.id).visible).map(it=>it.id);
+  // A preview hides the source mesh while its replacement is on screen.
+  // Preserve the user's visibility when snapshotting selection before reload.
+  const hiddenObjectIds=()=>sceneItems.filter(it=>{
+    const node=objects.get(it.id);
+    return !(previewSources?.get(node)??node.visible);
+  }).map(it=>it.id);
   const selectedObjectIds=()=>[...selectedObjects].map(o=>o.userData.modelingId);
   function uvSnapshot(state,toCorners){
     if(!state.layout)return state;

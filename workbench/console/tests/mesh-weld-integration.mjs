@@ -31,7 +31,10 @@ export async function verifyMeshWeld(page,origin,post,until){
   await viewport.locator('.editor-message').filter({hasText:'已选 12 点'}).waitFor();
   assert.equal(await batch.getByRole('spinbutton').inputValue(),'0.1');
   console.log('PASS 多物体编辑全选 M 菜单、取消和一次按距离合并');
-  const imported=await(await post('/api/projects/model-import',seamModel(.0005,{folded:true}),'model/gltf-binary')).json();
+  const fixture=unpack(seamModel(.0005,{folded:true}));
+  fixture.doc.nodes.push({mesh:0,name:'保持隐藏',scale:[.1,.1,.1]});
+  fixture.doc.scenes[0].nodes.push(1);
+  const imported=await(await post('/api/projects/model-import',writer(fixture.doc,fixture.bin).finish(),'model/gltf-binary')).json();
   const route='/api/projects/'+imported.id,url=origin+'/paint.html?project='+imported.id;
   const shot={projection:'perspective',eye:[3,2,4],target:[0,0,0],up:[0,1,0],fov:38,orthoHeight:4};
   const read=async()=>await(await fetch(origin+route)).json();
@@ -61,7 +64,11 @@ export async function verifyMeshWeld(page,origin,post,until){
   assert.equal(await area.locator('[data-camera-frame]').count(),0);
   const doc=await(await post(route+'/paint/commands',{revision:imported.revision,operations:[{op:'renderCamera',camera:shot}]})).json();
   await page.reload();
-  await canvas.waitFor();await page.getByLabel('场景物体列表',{exact:true}).getByText('双面接缝',{exact:true}).click();
+  await canvas.waitFor();
+  const tree=page.getByLabel('场景物体列表',{exact:true});
+  const visibility=name=>tree.locator('[data-scene-object-id]').filter({hasText:name}).locator('.editor-eye-visibility');
+  await visibility('保持隐藏').click();
+  await tree.getByText('双面接缝',{exact:true}).click();
   await area.getByRole('button',{name:'交互模式',exact:true}).click();
   await page.getByRole('option',{name:'编辑模式',exact:true}).click();
   await until(()=>area.getByRole('button',{name:'建模选择',exact:true}).isEnabled());
@@ -111,6 +118,9 @@ export async function verifyMeshWeld(page,origin,post,until){
   await status.filter({hasText:/^合并 0 个顶点$/}).waitFor();
   assert.equal((await read()).revision,saved);
   await page.mouse.up();await count(0);
+  await canvas.waitFor();
+  assert.match(await visibility('双面接缝').getAttribute('aria-label'),/^隐藏/,'拖动预览结束后源物体应可见');
+  assert.match(await visibility('保持隐藏').getAttribute('aria-label'),/^显示/,'预览不得恢复用户隐藏的物体');
   await panel.getByRole('spinbutton').fill('1');await count(2);
   await include.uncheck();await count(0);assert.deepEqual((await model()).points,before.points);
   await include.check();await count(2);
