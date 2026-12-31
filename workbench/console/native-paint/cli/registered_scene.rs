@@ -515,11 +515,13 @@ pub fn edit(project: Option<&str>, configured: Option<PathBuf>, request: Value) 
 }
 
 pub(super) fn offline_snapshot(data: &Path, id: &str) -> Result<Box<serde_json::value::RawValue>> {
+    offline_fields(data, id, &[])
+}
+
+fn offline_fields(data: &Path, id: &str, keys: &[&str]) -> Result<Box<serde_json::value::RawValue>> {
     let layout = super::offline_layout(&workspace()?)?;
-    arachne_project_transaction::open_registered_project(
-        &data.join("projects"),
-        id,
-        &serde_json::value::to_raw_value(&layout)?,
+    arachne_project_transaction::open_registered_fields(
+        &data.join("projects"), id, &serde_json::value::to_raw_value(&layout)?, keys,
     )?
     .ok_or_else(|| super::Error::new("not_found", "工程不存在").into())
 }
@@ -530,7 +532,8 @@ fn list_parts(data: &Path, id: &str) -> Result<Value> {
         revision: u64,
         source: Value,
     }
-    let project: Project = serde_json::from_str(offline_snapshot(data, id)?.get())?;
+    let fields = offline_fields(data, id, &["revision", "source"])?;
+    let project: Project = serde_json::from_str(fields.get())?;
     let path = project.source["reviewSource"]
         .as_str()
         .filter(|path| !path.is_empty() && project.source["format"] == "glb")

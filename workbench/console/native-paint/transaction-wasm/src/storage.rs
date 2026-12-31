@@ -179,7 +179,18 @@ fn opened<T>(result: Result<T, &'static str>) -> io::Result<Option<T>> {
 pub fn open_registered_project(
     root: &Path, id: &str, layout: &RawValue,
 ) -> io::Result<Option<Box<RawValue>>> {
-    let result = inspect_registered_project(root, id, layout, |fields| {
+    open_registered_fields(root, id, layout, &[])
+}
+
+/// Return the requested top-level fields in authored order. An empty
+/// selection requests the full document for existing editing clients.
+pub fn open_registered_fields(
+    root: &Path, id: &str, layout: &RawValue, keys: &[&str],
+) -> io::Result<Option<Box<RawValue>>> {
+    let result = inspect_registered_project(root, id, layout, |mut fields| {
+        if !keys.is_empty() {
+            fields.retain(|key, _| keys.contains(&key.as_str()));
+        }
         serde_json::value::to_raw_value(&fields)
     })?;
     Ok(opened(result)?.transpose()?)
@@ -365,6 +376,9 @@ mod registered_tests {
         let direct = read().unwrap().unwrap();
         assert_eq!(direct.get(), content.replace("/old/", "/here/"));
         assert_eq!(bytes().unwrap().unwrap(), direct.get().as_bytes());
+        let selected = open_registered_fields(&root, "robot", &layout, &["revision", "source"])
+            .unwrap().unwrap();
+        assert_eq!(selected.get(), r#"{"source":{"bundle":"/here/data/x"},"revision":2}"#);
         assert_eq!(wire.get(), format!(r#"{{"document":{}}}"#, direct.get()));
         let head = storage_value(&root, "revision", ("robot", &layout)).unwrap();
         assert_eq!(head, json!({"revision":{"value":2,"paint":true}}));
