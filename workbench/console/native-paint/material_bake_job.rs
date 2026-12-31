@@ -1822,8 +1822,7 @@ impl Stack {
         let margin = if separate { 0 } else { halo };
         let capacity = total.min(tile_size + 2 * margin);
         let input_size = total.min(tile_size + 2 * halo);
-        let requested = std::env::var("ARACHNE_BAKE_THREADS").ok()
-            .and_then(|value| value.parse::<usize>().ok()).filter(|n| *n > 0).unwrap_or(8);
+        let requested = crate::pixel_bands::bake_limit();
         // Include the expanded UVs and temporary filter planes in the worker budget.
         let footprint = if separate { capacity + (input_size - capacity) / 3 } else { capacity };
         let worker_limit = (1_048_576 / footprint).clamp(1, 8).min(requested);

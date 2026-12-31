@@ -1,6 +1,6 @@
 //! Write the frozen PBR result and its UV coverage report from packed texels.
 
-use crate::material_channels::{Pixel, CHANNELS};
+use crate::material_channels::{Channel, Pixel, CHANNELS};
 use crate::document_png::{document_png_info, encode_filtered_scanlines};
 use png::{ColorType, Filter};
 use serde::{Deserialize, Serialize};
@@ -142,86 +142,94 @@ fn png_file(
     Ok(digest_hex(file.sha256.finalize()))
 }
 
-fn write_maps(
+fn write_channel(
     folder: &Path,
     size: [usize; 2],
     pixels: &[Pixel],
+    channel: &Channel,
     graph: bool,
     verify: bool,
-) -> Result<Fingerprints> {
-    let mut files = Fingerprints::new();
+) -> Result<(String, String)> {
     let width = size[0];
-    for channel in CHANNELS.iter() {
-        let file = if graph {
-            format!("node-paint-{}.png", channel.name)
-        } else {
-            channel.file.to_owned()
-        };
-        let range = channel.start..channel.start + channel.samples;
-        let mut expected = crate::file_hash::HashWriter::new(io::sink());
-        let hash = png_file(
-            &folder.join(&file),
-            size,
-            channel.samples,
-            channel.png_tag(),
-            Filter::Adaptive,
-            |png| {
-                let mut scanline = vec![0; width * channel.samples];
-                // Worker UV storage starts at the bottom, PNG scanlines at the top.
-                for row in pixels.rchunks_exact(width) {
-                    if channel.samples == 1 {
-                        for (output, texel) in scanline.iter_mut().zip(row) {
-                            *output = texel[channel.start];
-                        }
-                    } else {
-                        for (output, texel) in scanline.chunks_exact_mut(3).zip(row) {
-                            output.copy_from_slice(&texel[range.clone()]);
-                        }
+    let file = if graph {
+        format!("node-paint-{}.png", channel.name)
+    } else {
+        channel.file.to_owned()
+    };
+    let range = channel.start..channel.start + channel.samples;
+    let mut expected = crate::file_hash::HashWriter::new(io::sink());
+    let hash = png_file(
+        &folder.join(&file),
+        size,
+        channel.samples,
+        channel.png_tag(),
+        Filter::Adaptive,
+        |png| {
+            let mut scanline = vec![0; width * channel.samples];
+            // Worker UV storage starts at the bottom, PNG scanlines at the top.
+            for row in pixels.rchunks_exact(width) {
+                if channel.samples == 1 {
+                    for (output, texel) in scanline.iter_mut().zip(row) {
+                        *output = texel[channel.start];
                     }
-                    if verify { expected.write_all(&scanline)?; }
-                    png.write_all(&scanline)?;
+                } else {
+                    for (output, texel) in scanline.chunks_exact_mut(3).zip(row) {
+                        output.copy_from_slice(&texel[range.clone()]);
+                    }
                 }
-                Ok(())
-            },
+                if verify {
+                    expected.write_all(&scanline)?;
+                }
+                png.write_all(&scanline)?;
+            }
+            Ok(())
+        },
+    )?;
+    if verify {
+        let color = if channel.samples == 3 {
+            ColorType::Rgb
+        } else {
+            ColorType::Grayscale
+        };
+        crate::texture_pack::verify_pixels(
+            &folder.join(&file),
+            size.map(|v| v as u32),
+            (color, expected.finish()?),
         )?;
-        if verify {
-            let color = if channel.samples == 3 { ColorType::Rgb } else { ColorType::Grayscale };
-            crate::texture_pack::verify_pixels(
-                &folder.join(&file), size.map(|v| v as u32), (color, expected.finish()?),
-            )?;
-        }
-        files.insert(file, hash);
     }
-    Ok(files)
+    Ok((file, hash))
 }
 
-fn write_support_images(
+fn write_base(config: &Config, size: [usize; 2], channel: &Channel) -> Result<()> {
+    let [width, height] = size;
+    let file = if channel.name == "color" {
+        "base.png".to_owned()
+    } else {
+        format!("base-{}.png", channel.name)
+    };
+    let row = config.base[channel.start..channel.start + channel.samples].repeat(width);
+    png_file(
+        &config.out.join(file),
+        size,
+        channel.samples,
+        channel.png_tag(),
+        Filter::Up,
+        |png| {
+            for _ in 0..height {
+                png.write_all(&row)?;
+            }
+            Ok(())
+        },
+    )?;
+    Ok(())
+}
+
+fn write_coverage(
     config: &Config,
     size: [usize; 2],
     [protected, conflict, written, _]: [&[u8]; 4],
 ) -> Result<()> {
     let [width, height] = size;
-    for channel in CHANNELS.iter() {
-        let file = if channel.name == "color" {
-            "base.png".to_owned()
-        } else {
-            format!("base-{}.png", channel.name)
-        };
-        let row = config.base[channel.start..channel.start + channel.samples].repeat(width);
-        png_file(
-            &config.out.join(file),
-            size,
-            channel.samples,
-            channel.png_tag(),
-            Filter::Up,
-            |png| {
-                for _ in 0..height {
-                    png.write_all(&row)?;
-                }
-                Ok(())
-            },
-        )?;
-    }
     const PALETTE: [[u8; 3]; 4] = [[0, 0, 0], [232, 92, 72], [235, 169, 60], [63, 215, 182]];
     png_file(
         &config.out.join("coverage.png"),
@@ -258,15 +266,71 @@ pub(crate) fn write_bake(
     graph: Option<&[Pixel]>,
     masks: [&[u8]; 4],
 ) -> Result<()> {
+    let limit = if pixels.len() < 256 * 1024 {
+        1
+    } else {
+        crate::pixel_bands::bake_limit()
+    };
+    write_bake_with_limit(config, size, pixels, graph, masks, limit)
+}
+
+fn write_bake_with_limit(
+    config: Config,
+    size: [usize; 2],
+    pixels: &[Pixel],
+    graph: Option<&[Pixel]>,
+    masks: [&[u8]; 4],
+    limit: usize,
+) -> Result<()> {
     fs::create_dir_all(config.out.parent().ok_or("贴图输出目录无效")?)?;
     fs::create_dir(&config.out)?;
     let verify = !config.render_view && !config.inputs.draft;
-    let files = write_maps(&config.out, size, pixels, false, verify)?;
-    let graph_source_files = graph
-        .map(|pixels| write_maps(&config.out, size, pixels, true, verify))
-        .transpose()?;
+    // A task owns one PNG stream. Pixel storage stays shared and read-only;
+    // verification still decodes every production map before publication.
+    enum Plane<'a> {
+        Map(&'a Channel, &'a [Pixel], bool),
+        Base(&'a Channel),
+        Coverage,
+    }
+    let mut planes = vec![];
+    for (data, source) in [(Some(pixels), false), (graph, true)] {
+        if let Some(data) = data {
+            planes.extend(
+                CHANNELS
+                    .iter()
+                    .map(|channel| Plane::Map(channel, data, source)),
+            );
+        }
+    }
     if !config.render_view {
-        write_support_images(&config, size, masks)?;
+        planes.push(Plane::Coverage);
+        planes.extend(CHANNELS.iter().map(Plane::Base));
+    }
+    let write = |plane: &Plane| -> Result<Option<(String, String)>> {
+        match plane {
+            Plane::Map(channel, data, source) => {
+                return write_channel(&config.out, size, data, channel, *source, verify).map(Some);
+            }
+            Plane::Base(channel) => write_base(&config, size, channel)?,
+            Plane::Coverage => write_coverage(&config, size, masks)?,
+        }
+        Ok(None)
+    };
+    let mut results = vec![Ok(None); planes.len()];
+    crate::pixel_bands::for_each_task(&mut results, limit, |i, slot| {
+        *slot = write(&planes[i]).map_err(|e| e.to_string());
+    });
+    let mut files = Fingerprints::new();
+    let mut graph_source_files = Fingerprints::new();
+    for (plane, result) in planes.iter().zip(results) {
+        if let Some((file, hash)) = result? {
+            let output = if matches!(plane, Plane::Map(_, _, true)) {
+                &mut graph_source_files
+            } else {
+                &mut files
+            };
+            output.insert(file, hash);
+        }
     }
     let report = Report {
         inputs: &config.inputs,
@@ -275,7 +339,7 @@ pub(crate) fn write_bake(
             .inputs
             .material_fingerprint
             .as_ref()
-            .map(|_| graph_source_files.unwrap_or_default()),
+            .map(|_| graph_source_files),
         resolution: size,
         uv_unchanged: true,
         coverage: Coverage::count(masks),
@@ -288,6 +352,57 @@ pub(crate) fn write_bake(
     );
     serde_json::to_writer(&mut file, &report)?;
     file.flush()?;
+    Ok(())
+}
+
+#[test]
+fn parallel_bakes_preserve_all_planes_and_fingerprints() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("arachne-planes-{}", uuid::Uuid::new_v4()));
+    let size = [131, 77];
+    let pixels: Vec<Pixel> = (0..size[0] * size[1])
+        .map(|i| std::array::from_fn(|channel| (i * 7 + channel * 23) as u8))
+        .collect();
+    let mask: Vec<u8> = (0..pixels.len()).map(|i| (i % 4) as u8).collect();
+    let graph: Vec<_> = pixels.iter().rev().copied().collect();
+    for (render, draft, nodes) in [
+        (false, false, true),
+        (false, true, false),
+        (true, false, false),
+    ] {
+        let bake = |limit| -> Result<BTreeMap<_, _>> {
+            let folder = root.join(format!("{render}-{draft}-{limit}"));
+            let config = serde_json::from_value(serde_json::json!({
+                "out": folder, "renderView": render, "base": pixels[0], "revision": 1,
+                "bindingFingerprint": "test", "activeChannels": [], "draft": draft,
+                "materialFingerprint": nodes.then_some("nodes")
+            }))?;
+            write_bake_with_limit(
+                config,
+                size,
+                &pixels,
+                nodes.then_some(graph.as_slice()),
+                [&mask; 4],
+                limit,
+            )?;
+            let mut files = BTreeMap::new();
+            for entry in fs::read_dir(folder)? {
+                let entry = entry?;
+                files.insert(entry.file_name(), fs::read(entry.path())?);
+            }
+            Ok(files)
+        };
+        let reference = bake(1)?;
+        let parallel = bake(8)?;
+        assert_eq!(
+            reference.len(),
+            1 + CHANNELS.len() * (1 + nodes as usize) + if render { 0 } else { CHANNELS.len() + 1 }
+        );
+        assert_eq!(reference.len(), parallel.len());
+        for (file, data) in reference {
+            assert!(parallel.get(&file) == Some(&data), "{file:?}");
+        }
+    }
+    fs::remove_dir_all(root)?;
     Ok(())
 }
 
