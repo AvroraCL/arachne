@@ -1058,7 +1058,7 @@ export function visitModelEditElements(geometry, topology, kind, filter, visit){
 }
 
 const editActions={add:0,extend:1,subtract:2,invert:3,toggle:5,intersect:6};
-export function createModelEditSelection(resolveItem){
+export function createModelEditSelection(resolveItem,resolveTargets){
   let handle=0,snapshot=null;
   function allocate(){
     requireKernel();
@@ -1068,16 +1068,16 @@ export function createModelEditSelection(resolveItem){
     if(handle)kernel.reset_model_edit_selection(handle,action);
     snapshot=null;
   }
-  function items(){
+  function resolved(){
     if(snapshot)return snapshot;
     const count=handle&&kernel.model_edit_selection_size(handle);
-    if(!count)return snapshot=[];
+    if(!count)return snapshot={items:[]};
     const pointer=kernel.model_edit_selection_items(handle);
     const packed=new Uint32Array(kernel.memory.buffer,pointer,count*4).slice();
     const result=[];
     for(let i=0;i<packed.length;i+=4)
       result.push(resolveItem(packed[i],packed[i+1],packed[i+2],packed[i+3]));
-    return snapshot=result;
+    return snapshot={items:result};
   }
   return {
     get size(){return handle&&kernel.model_edit_selection_size(handle);},
@@ -1088,8 +1088,15 @@ export function createModelEditSelection(resolveItem){
       return new Uint32Array(kernel.memory.buffer,at,count*4).slice();
     },
     key(){return handle&&this.size?String(kernel.model_edit_selection_key(handle)):'0';},
-    values(){return items().values();},
-    last(){return items().at(-1);},
+    values(){return resolved().items.values();},
+    last(){return resolved().items.at(-1);},
+    targets(){
+      // Each selection mutation replaces the snapshot, even when swapping
+      // UV seam representatives leaves the authored selection key unchanged.
+      const state=resolved();
+      const targets=state.targets??=resolveTargets(state.items);
+      return targets.map(({mesh,vertices})=>({mesh,vertices:vertices.slice()}));
+    },
     clear(){reset(0);},
     invert(){reset(1);},
     finishInvert(){reset(2);},

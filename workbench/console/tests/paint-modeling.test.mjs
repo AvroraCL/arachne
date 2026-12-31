@@ -137,6 +137,34 @@ test('marquee batches deduplicate material aliases and finalize partial hits bef
   }finally{selection.dispose();}
 });
 
+test('edit targets belong to one selection snapshot, including seam and model changes',()=>{
+  let calls=0;
+  const selection=createModelEditSelection((mesh,_kind,a)=>({mesh,a}),items=>{
+    calls++;
+    return items.map(({mesh,a})=>({mesh,vertices:[a]}));
+  });
+  const add=(mesh,index)=>selection.addRows(mesh,9,'vertex',[index],{vertices:[41,41]});
+  try{
+    add(3,0);
+    const before=selection.targets(),key=selection.key();
+    before[0].vertices.push(5);
+    before[0].mesh=2;
+    assert.deepEqual(selection.targets(),[{mesh:3,vertices:[0]}]);
+    assert.equal(calls,1);
+    add(5,1);
+    assert.equal(selection.key(),key);
+    assert.deepEqual(selection.targets(),[{mesh:5,vertices:[1]}]);
+    selection.clear();
+    assert.deepEqual(selection.targets(),[]);
+    add(3,0);
+    assert.deepEqual(selection.targets(),[{mesh:3,vertices:[0]}]);
+    selection.dispose();
+    add(3,1);
+    assert.deepEqual(selection.targets(),[{mesh:3,vertices:[1]}]);
+    assert.equal(calls,5);
+  }finally{selection.dispose();}
+});
+
 test('edit selection keeps authored aliases, local weld scopes and ordered representatives',()=>{
   const geometry=new BufferGeometry();
   geometry.setAttribute('position',new Float32BufferAttribute([0,0,0,1,0,0,0,1,0],3));

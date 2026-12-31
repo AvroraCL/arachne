@@ -58,7 +58,7 @@ export function createPaintModeling(report, project = {}) {
     const start=3*a;
     return {mesh,triangle:a,indices:mesh.geometry.index?.array.subarray(start,start+3)??[start,start+1,start+2]};
   };
-  const selected=createModelEditSelection(resolveSelection);
+  const selected=createModelEditSelection(resolveSelection,resolveTargets);
   const welds = new WeakMap(), materialSlots = new WeakMap();
   const point = new THREE.Vector3();
   const raycaster = new THREE.Raycaster();
@@ -564,8 +564,11 @@ export function createPaintModeling(report, project = {}) {
     if (mode === 'object') {
       return visibilityState.hierarchyTargets(selectedObjects,false).map(node=>({id:node.userData.modelingId}));
     }
-    if(!selected.size)return [];
-    const groups=Map.groupBy(selected.values(),item=>ownerOf(item.mesh));
+    return selected.size?selected.targets():[];
+  }
+
+  function resolveTargets(items) {
+    const groups=Map.groupBy(items,item=>ownerOf(item.mesh));
     return Array.from(groups,([owner,items])=>sourceAliases(owner).targets(
       items.map(({mesh,indices})=>({mesh:mesh.userData.modelingMesh,indices})))).flat();
   }
