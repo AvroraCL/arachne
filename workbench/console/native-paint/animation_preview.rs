@@ -1,11 +1,12 @@
 //! Bounded playback session. The authoring clip stays immutable; pose drafts
 //! replace one FK/IK track for a single sample and are then removed.
-use super::{prepare_track, Clip, Track};
+use super::{motion::ForwardPlayback, prepare_track, Clip, Track};
 use serde_json::Value;
 
 pub(crate) struct Preview {
     clip: Clip,
     layout: Value,
+    forward: Option<ForwardPlayback>,
 }
 impl Preview {
     pub(crate) fn open(bytes: &[u8]) -> Option<Self> {
@@ -13,6 +14,7 @@ impl Preview {
         Some(Self {
             clip,
             layout: Value::Null,
+            forward: None,
         })
     }
     // Sliding windows of a single immutable clip. Only replace complete
@@ -94,6 +96,9 @@ impl Preview {
         }
         let c = &mut self.clip;
         let mut pose = if draft.is_empty() {
+            if let Some(plan) = &mut self.forward {
+                return Some(plan.sample(c, frame));
+            }
             c.sample(frame)
         } else {
             let mut t: Track = serde_json::from_slice(draft).ok()?;
@@ -112,6 +117,7 @@ impl Preview {
                 .tracks
                 .iter()
                 .position(|v| v.kind == t.kind && v.target == t.target)?;
+            self.forward = None;
             let old = c.tracks.remove(slot);
             c.tracks.push(t);
             let value = c.sample(frame);
@@ -151,6 +157,9 @@ impl Preview {
         if self.layout != pose {
             serde_json::to_writer(&mut bytes, &pose).ok()?;
             self.layout = pose;
+        }
+        if draft.is_empty() {
+            self.forward = ForwardPlayback::prepare(c, &self.layout);
         }
         Some(bytes)
     }

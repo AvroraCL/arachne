@@ -582,6 +582,131 @@ fn two_link(
         std::array::from_fn(|k| root[k] + d * n[k]),
     ])
 }
+impl Bone {
+    fn fk(&self, v: impl Fn(usize) -> f64) -> Matrix {
+        let mut local = ID;
+        let axes = if self.local {
+            let unit = |p: V| p.map(|v| v / len(p));
+            let y = unit(sub(self.tail, self.head));
+            let x = unit(cross(
+                y,
+                if y[2].abs() > 0.999 {
+                    [0., 1., 0.]
+                } else {
+                    [0., 0., 1.]
+                },
+            ));
+            let x = point(
+                rotation(y, self.roll.unwrap_or(0.).to_radians(), [0.; 3]),
+                x,
+            );
+            [x, y, cross(x, y)]
+        } else {
+            [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
+        };
+        for (i, axis) in axes.into_iter().enumerate() {
+            local = mul(rotation(axis, v(3 + i).to_radians(), self.head), local);
+        }
+        for (i, r) in local.iter_mut().enumerate() {
+            r[3] += (0..3).map(|j| v(j) * axes[j][i]).sum::<f64>()
+        }
+        local
+    }
+}
+
+// The first ordinary sample establishes the wire layout. Sliding a window
+// only changes key data, so later samples can reuse offsets and parent indices.
+// Drafts and clips with changing layouts or post-track evaluation use solve().
+#[cfg(target_arch = "wasm32")]
+pub(super) struct ForwardPlayback {
+    tracks: Vec<(usize, usize)>,
+    joints: Vec<(Option<usize>, usize, bool)>,
+    matrices: Vec<Matrix>,
+    values: Vec<f64>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl ForwardPlayback {
+    pub(super) fn prepare(clip: &Clip, layout: &Value) -> Option<Self> {
+        if clip.bones.is_empty()
+            || !clip.strips.is_empty()
+            || !clip.drivers.is_empty()
+            || clip.markers.iter().any(|m| m.camera.is_some())
+            || clip.tracks.iter().any(|t| t.kind == "ik")
+        {
+            return None;
+        }
+        let indices: HashMap<_, _> = clip
+            .bones
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id.as_str(), i))
+            .collect();
+        let mut offsets = vec![None; clip.bones.len()];
+        let mut tracks = Vec::new();
+        let solo = clip.tracks.iter().any(|t| t.solo);
+        let mut active = clip
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| !t.muted && (!solo || t.solo));
+        let mut size = 0;
+        for row in layout.as_array()? {
+            let keyed = if let Some((index, track)) = active.next() {
+                if row["kind"] != track.kind || row["target"] != track.target {
+                    return None;
+                }
+                tracks.push((index, size));
+                true
+            } else {
+                false
+            };
+            if row["matrix"] == true {
+                let index = *indices.get(row["target"].as_str()?)?;
+                offsets[index] = Some((size, keyed));
+                size += 12;
+            }
+            size += row["values"].as_u64()? as usize;
+        }
+        let mut joints = Vec::with_capacity(clip.bones.len());
+        for (b, slot) in clip.bones.iter().zip(offsets) {
+            let (offset, keyed) = slot?;
+            joints.push((indices.get(b.parent.as_str()).copied(), offset, keyed));
+        }
+        Some(Self {
+            tracks,
+            joints,
+            matrices: Vec::with_capacity(clip.bones.len()),
+            values: vec![0.; size],
+        })
+    }
+
+    pub(super) fn sample(&mut self, clip: &Clip, frame: f64) -> Vec<u8> {
+        for &(index, offset) in &self.tracks {
+            let row = clip.tracks[index].at(frame);
+            self.values[offset..offset + row.len()].copy_from_slice(&row);
+        }
+        self.matrices.clear();
+        for (bone, &(parent, offset, keyed)) in clip.bones.iter().zip(&self.joints) {
+            let local = if keyed {
+                bone.fk(|k| self.values[offset + k])
+            } else {
+                ID
+            };
+            let matrix = mul(parent.map_or(ID, |j| self.matrices[j]), local);
+            self.matrices.push(matrix);
+            self.values[offset + 6..offset + 18].copy_from_slice(matrix.as_flattened());
+        }
+        let size = 4 + self.values.len() * 8;
+        let mut bytes = Vec::with_capacity(size);
+        bytes.extend_from_slice(&(size as u32).to_le_bytes());
+        for n in &self.values {
+            bytes.extend_from_slice(&n.to_le_bytes());
+        }
+        bytes
+    }
+}
+
 impl Clip {
     fn solve(&self, pose: &mut Vec<Value>, frame: f64) {
         let index: HashMap<_, _> = self
@@ -606,33 +731,10 @@ impl Clip {
         for (i, b) in self.bones.iter().enumerate() {
             let parent = index.get(b.parent.as_str()).copied();
             parents.push(parent);
-            let mut local = ID;
-            if let Some(slot) = fk[i] {
-                let p = &pose[slot];
-                let v = |i: usize| p["values"][i].as_f64().unwrap();
-                let axes = if b.local {
-                    let unit = |p: V| p.map(|v| v / len(p));
-                    let y = unit(sub(b.tail, b.head));
-                    let x = unit(cross(
-                        y,
-                        if y[2].abs() > 0.999 {
-                            [0., 1., 0.]
-                        } else {
-                            [0., 0., 1.]
-                        },
-                    ));
-                    let x = point(rotation(y, b.roll.unwrap_or(0.).to_radians(), [0.; 3]), x);
-                    [x, y, cross(x, y)]
-                } else {
-                    [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
-                };
-                for (i, axis) in axes.into_iter().enumerate() {
-                    local = mul(rotation(axis, v(3 + i).to_radians(), b.head), local);
-                }
-                for (i, r) in local.iter_mut().enumerate() {
-                    r[3] += (0..3).map(|j| v(j) * axes[j][i]).sum::<f64>()
-                }
-            }
+            let local = fk[i].map_or(ID, |slot| {
+                let values = &pose[slot]["values"];
+                b.fk(|k| values[k].as_f64().unwrap())
+            });
             matrices.push(mul(parent.map_or(ID, |j| matrices[j]), local));
         }
         let mut moved = vec![false; matrices.len()];
