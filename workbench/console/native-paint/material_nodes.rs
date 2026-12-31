@@ -198,6 +198,10 @@ fn math(mode: u8, a: f64, b: f64) -> f64 {
         }
     }
 }
+fn slope(i: usize, a: Option<usize>, b: Option<usize>, f: impl Fn(usize) -> f64) -> f64 {
+    (f(b.unwrap_or(i)) - f(a.unwrap_or(i))) * if a.is_some() && b.is_some() { 0.5 } else { 1. }
+}
+
 impl Tile<'_> {
     fn neighbour(&self, i: usize, dx: i64, dy: i64) -> Option<usize> {
         let n = self.indices[i];
@@ -213,10 +217,27 @@ impl Tile<'_> {
             self.indices.binary_search(&(n + delta)).ok()
         }
     }
-    fn slope(&self, i: usize, dx: i64, dy: i64, f: impl Fn(usize) -> f64) -> f64 {
-        let a = self.neighbour(i, -dx, -dy);
-        let b = self.neighbour(i, dx, dy);
-        (f(b.unwrap_or(i)) - f(a.unwrap_or(i))) * if a.is_some() && b.is_some() { 0.5 } else { 1. }
+    fn contiguous(&self) -> bool {
+        isize::try_from(self.size[0]).is_ok()
+            && self.indices.first().is_some_and(|&id| id >= 0)
+            && self.indices.windows(2).all(|pair| pair[0].checked_add(1) == Some(pair[1]))
+    }
+
+    fn neighbours(&self, i: usize, dense: bool) -> [Option<usize>; 4] {
+        if !dense {
+            return [(-1, 0), (1, 0), (0, 1), (0, -1)]
+                .map(|(dx, dy)| self.neighbour(i, dx, dy));
+        }
+        // In a contiguous tile, row neighbours are exactly one width away.
+        // A band or halo can start or end partway through an atlas row.
+        let width = self.size[0] as usize;
+        let col = self.indices[i] % self.size[0];
+        [
+            if col > 0 { i.checked_sub(1) } else { None },
+            (col + 1 < self.size[0] && i + 1 < self.count).then_some(i + 1),
+            (i + width < self.count).then_some(i + width),
+            i.checked_sub(width),
+        ]
     }
     pub(super) fn compute(&mut self, op: &Compute) {
         use Op::*;
@@ -230,6 +251,8 @@ impl Tile<'_> {
             Project(_) => 2,
             _ => 3,
         };
+        let dense = matches!(op.op, Geometry | Bump(_) | Scatter(_))
+            && self.contiguous();
         let mut cell = VoronoiCell::new();
         let mut data = Vec::with_capacity(count * width);
         for i in 0..count {
@@ -262,21 +285,23 @@ impl Tile<'_> {
                 }
                 Bump(invert) => {
                     let a = decode(v(0));
+                    let [left, right, next, previous] = self.neighbours(i, dense);
                     let h = |j| args[1].value(j, 0);
                     let k = s(2) * if invert { -1. } else { 1. };
                     encode([
-                        a[0] - k * self.size[0] as f64 * self.slope(i, 1, 0, h),
-                        a[1] + k * self.size[1] as f64 * self.slope(i, 0, 1, h),
+                        a[0] - k * self.size[0] as f64 * slope(i, left, right, h),
+                        a[1] + k * self.size[1] as f64 * slope(i, previous, next, h),
                         a[2],
                     ])
                 }
                 Geometry => {
-                    let d = |x, y| {
+                    let [left, right, next, previous] = self.neighbours(i, dense);
+                    let d = |a, b| {
                         std::array::from_fn(|j| {
-                            self.slope(i, x, y, |k| f64::from(self.points[k][j]))
+                            slope(i, a, b, |k| f64::from(self.points[k][j]))
                         })
                     };
-                    unit(cross(d(1, 0), d(0, -1)))
+                    unit(cross(d(left, right), d(next, previous)))
                 }
                 Position => self.points[i].map(f64::from),
                 Encode => encode(v(0)),
@@ -357,14 +382,14 @@ impl Tile<'_> {
                     }
                 }
                 Emission => v(0).map(|a| a * s(1)),
-                Scatter(amount) => std::array::from_fn(|j| {
-                    let a = args[0].value(i, j);
-                    let total = [(-1, 0), (1, 0), (0, 1), (0, -1)]
-                        .iter()
-                        .map(|&(x, y)| args[0].value(self.neighbour(i, x, y).unwrap_or(i), j))
-                        .sum::<f64>();
-                    mix(a, total * 0.25, amount * [1., 0.6, 0.35][j])
-                }),
+                Scatter(amount) => {
+                    let rows = self.neighbours(i, dense).map(|index| index.unwrap_or(i));
+                    std::array::from_fn(|j| {
+                        let a = args[0].value(i, j);
+                        let total = rows.iter().map(|&row| args[0].value(row, j)).sum::<f64>();
+                        mix(a, total * 0.25, amount * [1., 0.6, 0.35][j])
+                    })
+                }
             };
             data.extend(result[..width].iter().map(|&x| {
                 if x.is_finite() {
@@ -384,6 +409,32 @@ mod tests {
     use super::super::{BakeGraph, Plan};
     use super::*;
     use serde_json::{json, Value};
+    #[test]
+    fn dense_neighbours_match_indexed_lookup_at_partial_rows_and_halos() {
+        let check = |width: i64, indices: &[i64], dense: bool| {
+            let tile = Tile {
+                points: &[], count: indices.len(), size: [width; 2], indices,
+                uv: None, paint: Field::from_storage(&[0f32; 3], 0, 1, 0), width: 3,
+                slots: Vec::new(), arena: Default::default(),
+            };
+            assert_eq!(tile.contiguous(), dense);
+            if dense {
+                for i in 0..indices.len() {
+                    assert_eq!(tile.neighbours(i, true), tile.neighbours(i, false));
+                }
+            }
+        };
+        for width in [1, 3, 256, 4096, 8192] {
+            for first in [0, 1, width - 1, width + 7] {
+                check(width, &[first], true);
+                check(width, &(first..first + width * 3 + 5).collect::<Vec<_>>(), true);
+            }
+        }
+        check(5, &[9, 10, 13, 14], false);
+        check(5, &[0, 1, 1, 2], false);
+        check(5, &[-1, 0, 1], false);
+    }
+
     fn sample(node: Value, port: &str, target: &str) -> Vec<[f32; 14]> {
         let graph = json!({"nodes":[node,{"id":"p","type":"pbr","params":{},"inputs":{
             (target):{"node":"n","port":port}}},
