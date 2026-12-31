@@ -50,6 +50,56 @@ pub(super) enum PaintLayer {
     Sampled(SparsePaint),
 }
 
+// Bound the retained ID and coverage payload instead of replaying after
+// every eight strokes. Tiny strokes can share a union, while a full atlas
+// never waits for seven more to be rasterized before it can be released.
+const PREFERRED_SAMPLES: usize = 1024 * 1024;
+const MAX_SAMPLES: usize = 8 * PREFERRED_SAMPLES;
+const MAX_STROKES: usize = 64;
+
+struct StrokeBatch {
+    strokes: Vec<PaintSamples>,
+    samples: usize,
+    atlas: usize,
+}
+
+impl StrokeBatch {
+    fn new(atlas: usize) -> Self {
+        Self {
+            strokes: Vec::with_capacity(8),
+            samples: 0,
+            atlas,
+        }
+    }
+
+    fn flush(&mut self, paint: &mut SparsePaint) -> Result<()> {
+        if !self.strokes.is_empty() {
+            paint.replay(self.atlas, &self.strokes)?;
+            self.strokes.clear();
+            self.samples = 0;
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, paint: &mut SparsePaint, stroke: PaintSamples) -> Result<()> {
+        let count = stroke.ids.len();
+        // Keep the old eight-stroke grouping for broad fills unless the
+        // batch would exceed 64 MiB of sample IDs and weights.
+        if self.samples + count > MAX_SAMPLES {
+            self.flush(paint)?;
+        }
+        self.samples += count;
+        self.strokes.push(stroke);
+        if self.samples >= MAX_SAMPLES
+            || self.strokes.len() == MAX_STROKES
+            || (self.strokes.len() >= 8 && self.samples >= PREFERRED_SAMPLES)
+        {
+            self.flush(paint)?;
+        }
+        Ok(())
+    }
+}
+
 impl PaintLayer {
     pub(super) fn authored(strokes: &[Value]) -> Result<Self> {
         Ok(Self::Authored(decode_strokes(strokes)?))
@@ -71,7 +121,7 @@ impl PaintLayer {
             unreachable!("paint is prepared once")
         };
         let mut paint = SparsePaint::default();
-        let mut batch = Vec::with_capacity(8);
+        let mut batch = StrokeBatch::new(atlas.allowed.len());
         let mut pending_whole: Option<AffineUv> = None;
         let full = if changes.is_empty() {
             Vec::new()
@@ -98,8 +148,7 @@ impl PaintLayer {
         };
         for (index, edit) in strokes.into_iter().map(Some).chain([None]).enumerate() {
             while let Some((_, map)) = moves.next_if(|(n, _)| *n == index) {
-                paint.replay(atlas.allowed.len(), &batch)?;
-                batch.clear();
+                batch.flush(&mut paint)?;
                 flush_whole(&mut paint, &mut pending_whole, allowed)?;
                 allowed = if moves.peek().is_some() {
                     &full
@@ -122,15 +171,13 @@ impl PaintLayer {
             let stroke = match edit {
                 Edit::Stroke(stroke) => {
                     if pending_whole.is_some() {
-                        paint.replay(atlas.allowed.len(), &batch)?;
-                        batch.clear();
+                        batch.flush(&mut paint)?;
                         flush_whole(&mut paint, &mut pending_whole, allowed)?;
                     }
                     stroke
                 }
                 Edit::Clear(clear) => {
-                    paint.replay(atlas.allowed.len(), &batch)?;
-                    batch.clear();
+                    batch.flush(&mut paint)?;
                     flush_whole(&mut paint, &mut pending_whole, allowed)?;
                     let side = atlas.side;
                     let selection = clear.shape.selection(
@@ -142,8 +189,7 @@ impl PaintLayer {
                     continue;
                 }
                 Edit::Transform(transform) => {
-                    paint.replay(atlas.allowed.len(), &batch)?;
-                    batch.clear();
+                    batch.flush(&mut paint)?;
                     let uv = transform.uv;
                     if uv.is_whole_layer() {
                         let affine = AffineUv::from_authored(&uv)?;
@@ -200,19 +246,15 @@ impl PaintLayer {
                 };
                 ink[i] = Some(Ink { values, wide });
             }
-            batch.push(PaintSamples {
+            batch.push(&mut paint, PaintSamples {
                 ids,
                 weights,
                 ink,
                 erase: stroke.erase,
                 preserve_alpha: false,
-            });
-            if batch.len() == 8 {
-                paint.replay(atlas.allowed.len(), &batch)?;
-                batch.clear();
-            }
+            })?;
         }
-        paint.replay(atlas.allowed.len(), &batch)?;
+        batch.flush(&mut paint)?;
         flush_whole(&mut paint, &mut pending_whole, allowed)?;
         Ok(Self::Sampled(paint))
     }
@@ -284,6 +326,73 @@ impl PaintLayer {
         if layer.anchor_channels != 0 {
             tile.anchors.borrow_mut().insert(layer.id.clone(), anchors);
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stroke(step: usize, count: usize) -> PaintSamples {
+        let ink = std::array::from_fn(|i| {
+            ((step + i) % 3 != 0).then_some(Ink {
+                values: [0.75, 0.19, (step % 13) as f64 / 13.],
+                wide: i == 0,
+            })
+        });
+        PaintSamples {
+            ids: (0..count).map(|i| (i + step % 7) as i32).collect(),
+            weights: (0..count).map(|i| ((step + i) % 27) as f32 / 27.).collect(),
+            ink,
+            erase: step % 11 == 0,
+            preserve_alpha: false,
+        }
+    }
+
+    #[test]
+    fn overlapping_strokes_keep_all_channel_values_and_erase_order() -> Result<()> {
+        let mut sequential = SparsePaint::default();
+        let mut actual = SparsePaint::default();
+        let mut batch = StrokeBatch::new(1024);
+        for i in 0..149 {
+            sequential.replay(1024, &[stroke(i, 513)])?;
+            batch.push(&mut actual, stroke(i, 513))?;
+            assert_eq!(batch.strokes.len(), (i + 1) % MAX_STROKES);
+        }
+        batch.flush(&mut actual)?;
+        assert_eq!(actual.ids, sequential.ids);
+        for (a, b) in actual.channels.iter().zip(sequential.channels) {
+            let a = a.as_ref().unwrap();
+            let b = b.unwrap();
+            assert_eq!(a.alpha, b.alpha);
+            assert_eq!(a.values, b.values);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn narrow_and_broad_brushes_use_different_batch_limits() -> Result<()> {
+        let mut paint = SparsePaint::default();
+        let mut batch = StrokeBatch::new(2048);
+        // Use short paths but account for a large retained payload. This
+        // exercises both thresholds without allocating a full 8K atlas.
+        for i in 0..7 {
+            batch.push(&mut paint, stroke(i, 4))?;
+        }
+        batch.samples = PREFERRED_SAMPLES;
+        batch.push(&mut paint, stroke(7, 4))?;
+        assert!(batch.strokes.is_empty());
+        batch.push(&mut paint, stroke(8, 4))?;
+        assert_eq!(batch.strokes.len(), 1);
+        assert_eq!(batch.samples, 4);
+        batch.samples = MAX_SAMPLES - 1;
+        batch.push(&mut paint, stroke(9, 4))?;
+        assert_eq!(batch.samples, 4);
+        batch.samples = MAX_SAMPLES - 4;
+        batch.push(&mut paint, stroke(10, 4))?;
+        assert!(batch.strokes.is_empty());
+        assert_eq!(batch.samples, 0);
         Ok(())
     }
 }
