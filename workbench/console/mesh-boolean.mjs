@@ -10,23 +10,22 @@ import {chartFaces} from './mesh-operators.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
 let kernel;
-export function combinePrimitives(parts){
+// Base-level strokes only need the shared vertex map.
+export function bindPrimitiveVertices(parts){
   // Record the first position of each local ID once, in corner order.
-  const positions=[],bindings=[];
+  const positions=[],locals=[];
   for(const part of parts){
     const local=new Map();
     for(const face of part.faces.values())for(const {id,p} of face)if(!local.has(id)){
       local.set(id,positions.length/3);
       positions.push(p.x,p.y,p.z);
     }
-    bindings.push({ids:new Map(),local});
+    locals.push(local);
   }
   // Preserve double precision, including small offsets on imported seams.
   const aliases=weldModelPositions({array:positions,count:positions.length/3,itemSize:3});
-  const faces=new Map(),slots=new Map();
   let start=0,nextVertex=0;
-  for(const [slot,part] of parts.entries()){
-    const {local,ids}=bindings[slot];
+  for(const local of locals){
     // Equal positions in the first primitive containing them stay distinct.
     // The last of those IDs is the seam representative for later primitives.
     // Rust always points to the first row. Reuse that row only after reading it.
@@ -39,6 +38,16 @@ export function combinePrimitives(parts){
       }
     }
     start+=local.size;
+  }
+  return {locals,nextVertex};
+}
+
+export function combinePrimitives(parts){
+  const {locals,nextVertex}=bindPrimitiveVertices(parts),bindings=[];
+  const faces=new Map(),slots=new Map();
+  for(const [slot,part] of parts.entries()){
+    const local=locals[slot],ids=new Map();
+    bindings.push({ids,local});
     for(const [source,face] of part.faces){
       const id=faces.size;slots.set(id,slot);ids.set(source,id);
       const merged=face.map(c=>({...c,id:local.get(c.id)}));

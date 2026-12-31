@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
-import {unpack,loadPart,rows} from '../mesh-glb.mjs';
+import {unpack,loadPart,rows,encodeMesh} from '../mesh-glb.mjs';
+import {seamModel} from './mesh-seam-fixture.mjs';
 
 const archive=readFileSync(new URL('../../../examples/m01/M-01.arcd',import.meta.url));
 const model='registration/model.glb';
@@ -199,4 +200,24 @@ test('M-01 Keel retopology keeps source, original materials and closed boundarie
       }
     }
   }
+});
+
+test('分级雕刻在多材质接缝共享位置，切级重开后仍保留各自的 UV',async()=>{
+  const file=unpack(seamModel(0)),mesh=loadPart(file,0),out=writer(file.doc,file.bin);
+  file.doc.materials.push({...file.doc.materials[0],name:'右'});
+  file.doc.meshes[0].primitives=[...mesh.faces.values()].map((face,material)=>
+    encodeMesh({...mesh,material,faces:new Map([[0,face]])},out));
+  const apply=async(bytes,count,targets)=>(await evaluateMesh(bytes,{operation:{type:'multires',node:0,count,targets}})).bytes;
+  const base=await apply(out.finish(),0);
+  const sides=bytes=>[0,1].map(i=>[...loadPart(unpack(bytes),0,i).faces.values()][0]);
+  const [left,right]=sides(base);
+  const row=left.findIndex(c=>c.p.x===0&&c.p.z===1);
+  const peer=right.findIndex(c=>c.p.equals(left[row].p));
+  const moved=await apply(base,0,[{primitive:0,vertices:[row],positions:[0,.25,1]}]);
+  const [a,b]=sides(await apply(await apply(moved,1),0));
+  assert.deepEqual(a[row].p.toArray(),[0,.25,1]);
+  assert.deepEqual(b[peer].p,a[row].p);
+  assert.deepEqual(a[row].uv,left[row].uv);
+  assert.deepEqual(b[peer].uv,right[peer].uv);
+  assert.notDeepEqual(a[row].uv,b[peer].uv);
 });

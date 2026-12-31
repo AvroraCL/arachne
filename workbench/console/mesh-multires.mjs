@@ -1,5 +1,5 @@
 import {Vector3} from 'three';
-import {combinePrimitives} from './mesh-boolean.mjs';
+import {bindPrimitiveVertices} from './mesh-boolean.mjs';
 import {subdivideSlots,editNormals} from './mesh-refinement.mjs';
 
 // One terminal operation owns sparse displacements at each resolution.
@@ -40,8 +40,8 @@ export function applyLevels(parts,op,indexSelection){
     if(!stroke&&!op.levels[level].length)continue;
     // Slot-local vertex IDs overlap on the base level. Subdivision already
     // assigns shared IDs on either side of each material seam.
-    const maps=!level&&parts.length>1?combinePrimitives(parts).bindings:null;
-    const key=(slot,id)=>maps?maps[slot].local.get(id):id;
+    const maps=!level&&parts.length>1?bindPrimitiveVertices(parts).locals:null;
+    const key=(slot,id)=>maps?maps[slot].get(id):id;
     const deltas=new Map(op.levels[level]);
     if(stroke){
       for(const {primitive,vertices,positions} of stroke){
