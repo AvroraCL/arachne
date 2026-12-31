@@ -47,6 +47,10 @@ pub(crate) fn plan(
     }
     let mut points = HashMap::new();
     let mut faces = Vec::new();
+    let mut links = Vec::new();
+    if kind == 1 {
+        links.reserve(parts.iter().map(|part| part.edges.len()).sum());
+    }
     for part in &parts {
         for (&id, &point) in part.ids.iter().zip(part.positions) {
             if id == u32::MAX || !point.iter().all(|v| v.is_finite()) {
@@ -61,14 +65,17 @@ pub(crate) fn plan(
         for &[_, end] in part.spans {
             let edges = part.edges.get(start..end as usize).ok_or(INVALID)?;
             start = end as usize;
-            let mut ring = Vec::with_capacity(edges.len());
+            let mut ring = Vec::with_capacity(if kind == 1 { 0 } else { edges.len() });
+            // Only slide needs each polygon's winding. The distance field
+            // uses a single contiguous list of authored boundaries.
+            let output = if kind == 1 { &mut links } else { &mut ring };
             for &[a, b] in edges {
                 let (a, b) = (
                     *part.ids.get(a as usize).ok_or(INVALID)?,
                     *part.ids.get(b as usize).ok_or(INVALID)?,
                 );
                 if a != b {
-                    ring.push([a, b]);
+                    output.push([a, b]);
                 }
             }
             if !ring.is_empty() {
@@ -79,14 +86,13 @@ pub(crate) fn plan(
     let mut tracks = HashMap::new();
     let mut rails = Vec::new();
     let mut distances = HashMap::new();
-    if selected_only {
+    if selected_only || (kind < 2 && selected.len() == points.len()) {
         distances.extend(selected.iter().map(|&id| (id, (0., id))));
     } else if kind < 2 {
-        let scene: HashMap<_, _> = points
-            .iter()
-            .map(|(&id, &p)| (id, transform(p, world)))
-            .collect();
-        distances = distance::field(&scene, &faces, &selected, kind == 1);
+        for p in points.values_mut() {
+            *p = transform(*p, world);
+        }
+        distances = distance::field(points, links, &selected, kind == 1);
     } else {
         for (id, paths) in slide::plan(&points, &faces, &selected, &pairs)? {
             tracks.insert(id, rails.len());

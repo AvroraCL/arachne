@@ -1,5 +1,6 @@
 //! Nearest selected point in world coordinates or shortest path along real
 //! polygon boundaries. Hidden triangulation diagonals are never shortcuts.
+use super::super::Rows;
 use super::{difference, dot, Edge, HashMap, HashSet, Point};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -50,8 +51,8 @@ fn nearest(points: &[(Point, u32)], query: Point, axis: usize, limit: (f64, u32)
 }
 
 pub(super) fn field(
-    points: &HashMap<u32, Point>,
-    faces: &[Vec<Edge>],
+    points: HashMap<u32, Point>,
+    mut edges: Vec<Edge>,
     selected: &HashSet<u32>,
     connected: bool,
 ) -> HashMap<u32, (f64, u32)> {
@@ -73,40 +74,94 @@ pub(super) fn field(
             })
             .collect();
     }
-    let mut graph: HashMap<u32, Vec<(u32, f64)>> = HashMap::new();
-    for &[a, b] in faces.iter().flatten() {
-        let length = squared(points[&a], points[&b]).sqrt();
-        graph.entry(a).or_default().push((b, length));
-        graph.entry(b).or_default().push((a, length));
+    // Resolve sparse authored IDs once. Distances and contiguous neighbour
+    // ranges then scale with actual vertices, never the largest imported ID.
+    let count = points.len();
+    let mut slots = Rows {
+        dense: vec![None; count],
+        sparse: HashMap::new(),
+    };
+    let mut vertices = Vec::with_capacity(count);
+    for (id, point) in points {
+        slots.row(id, || vertices.len() as u32);
+        vertices.push((id, point));
     }
-    let mut distances = HashMap::new();
+    let mut starts = vec![0usize; count + 1];
+    for id in edges.as_flattened_mut() {
+        *id = slots.get(*id).unwrap();
+        starts[*id as usize] += 1;
+    }
+    // Accumulate end offsets, then fill each range backwards to leave
+    // its starting offset in place. The sentinel remains the total length.
+    let mut total = 0;
+    for end in &mut starts {
+        total += *end;
+        *end = total;
+    }
+    let mut links = vec![0; total];
+    for [a, b] in edges {
+        for (from, to) in [(a, b), (b, a)] {
+            let at = &mut starts[from as usize];
+            *at -= 1;
+            links[*at] = to;
+        }
+    }
+    let mut best = vec![None; count];
+    let mut pinned = vec![false; count];
     let mut queue = BinaryHeap::new();
     for &id in selected {
-        distances.insert(id, (0., id));
-        queue.push(Reverse((0u64, id, id)));
+        let row = slots.get(id).unwrap() as usize;
+        pinned[row] = true;
+        best[row] = Some((0., id));
+        queue.push(Reverse((0u64, id, row)));
     }
+    drop(slots);
     // Non-negative f64 values have the same order as their unsigned bit patterns.
-    while let Some(Reverse((bits, seed, id))) = queue.pop() {
+    while let Some(Reverse((bits, seed, row))) = queue.pop() {
         let prev = f64::from_bits(bits);
-        if (prev, seed) != distances[&id] {
+        if best[row] != Some((prev, seed)) {
             continue;
         }
-        for &(other, w) in graph.get(&id).into_iter().flatten() {
-            let d = prev + w;
-            if !selected.contains(&other)
-                && distances.get(&other).is_none_or(|&best| (d, seed) < best)
-            {
-                distances.insert(other, (d, seed));
+        for &other in &links[starts[row]..starts[row + 1]] {
+            let other = other as usize;
+            if pinned[other] {
+                continue;
+            }
+            let d = prev + squared(vertices[row].1, vertices[other].1).sqrt();
+            if best[other].is_none_or(|cost| (d, seed) < cost) {
+                best[other] = Some((d, seed));
                 queue.push(Reverse((d.to_bits(), seed, other)));
             }
         }
     }
-    distances
+    vertices
+        .into_iter()
+        .zip(best)
+        .filter_map(|((id, _), cost)| cost.map(|value| (id, value)))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn connected_ties_use_authored_ids_and_preserve_coincident_seeds() {
+        let high = u32::MAX - 1;
+        let nodes = HashMap::from([
+            (high, [-1., 0., 0.]),
+            (1, [0.; 3]),
+            (5, [1., 0., 0.]),
+            (9, [1., 0., 0.]),
+        ]);
+        let edges = vec![[high, 1], [1, high], [1, 5], [5, 9]];
+        let seeds = HashSet::from([high, 5, 9]);
+        let along = field(nodes, edges, &seeds, true);
+        assert_eq!(along[&1], (1., 5));
+        for id in seeds {
+            assert_eq!(along[&id], (0., id));
+        }
+    }
+
     #[test]
     fn connected_excludes_nearby_isolated_surfaces() {
         let nodes = HashMap::from([
@@ -115,10 +170,10 @@ mod tests {
             (2, [1., 1., 0.]),
             (3, [0., 0., 0.1]),
         ]);
-        let path = vec![vec![[0, 1], [1, 2]]];
+        let path = vec![[0, 1], [1, 2]];
         let seeds = HashSet::from([0]);
-        let along = field(&nodes, &path, &seeds, true);
-        let direct = field(&nodes, &path, &seeds, false);
+        let along = field(nodes.clone(), path, &seeds, true);
+        let direct = field(nodes, Vec::new(), &seeds, false);
         assert_eq!(along[&2], (2., 0));
         assert!(!along.contains_key(&3));
         assert_eq!(direct[&3], (0.1, 0));
