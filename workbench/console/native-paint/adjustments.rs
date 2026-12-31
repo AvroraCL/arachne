@@ -30,9 +30,12 @@ enum Batch<'a> {
     },
 }
 
+const MASK_BAND_PIXELS: usize = DOCUMENT_TILE_PIXELS / 4;
+
 enum MaskCoverage<'a> {
+    Dense(&'a [f32]),
     Sampled(&'a [isize], &'a [f32]),
-    Replayed(&'a [i32], &'a [f32]),
+    Replayed(&'a [i32], &'a [f32], usize),
 }
 
 impl Batch<'_> {
@@ -88,14 +91,19 @@ fn apply_layer(
             }
         };
         match mask {
+            MaskCoverage::Dense(coverage) => {
+                for (id, &value) in coverage.iter().enumerate() {
+                    masked(id, value);
+                }
+            }
             MaskCoverage::Sampled(ids, coverage) => {
                 for (&id, &value) in ids.iter().zip(coverage) {
                     masked(id as usize, value);
                 }
             }
-            MaskCoverage::Replayed(ids, coverage) => {
+            MaskCoverage::Replayed(ids, coverage, first) => {
                 for (&id, &value) in ids.iter().zip(coverage) {
-                    masked(id as usize, value);
+                    masked(id as usize - first, value);
                 }
             }
         }
@@ -115,7 +123,10 @@ fn hue_angle([r, g, b]: Rgb, high: f32, delta: f32) -> f32 {
     } else {
         (r - g) / distance + 4.0
     };
-    (hue * 60.0).rem_euclid(360.0)
+    // The channel differences are bounded by the distance, so one turn
+    // covers the full range of angles from red through magenta.
+    let degrees = hue * 60.0;
+    if degrees < 0.0 { degrees + 360.0 } else { degrees }
 }
 
 fn hue_saturation(rgb: Rgb, [hue, strength, light, center, width, falloff]: [f32; 6]) -> Rgb {
@@ -123,7 +134,10 @@ fn hue_saturation(rgb: Rgb, [hue, strength, light, center, width, falloff]: [f32
     let delta = high - low;
     let chromatic = delta > 1e-7;
     let angle = hue_angle(rgb, high, delta);
-    let hue = ((angle + hue) / 360.0).rem_euclid(1.0);
+    let turns = (angle + hue) / 360.0;
+    // A normalized turn (including 1 after rounding) puts all three
+    // channel offsets in [0, 20]. Each crosses the seam at most once.
+    let hue = turns - turns.floor();
     let mut lightness = (high + low) * 0.5;
     let mut saturation = (delta / (1.0 - (2.0 * lightness - 1.0).abs()).max(1e-7)).clamp(0.0, 1.0);
     saturation += (if strength >= 0.0 { 1.0 - saturation } else { saturation }) * strength;
@@ -133,7 +147,8 @@ fn hue_saturation(rgb: Rgb, [hue, strength, light, center, width, falloff]: [f32
     lightness += (if light >= 0.0 { 1.0 - lightness } else { lightness }) * light;
     let amplitude = saturation * lightness.min(1.0 - lightness);
     let adjusted = [0.0, 8.0, 4.0].map(|offset| {
-        let p = (offset + hue * 12.0).rem_euclid(12.0);
+        let p = offset + hue * 12.0;
+        let p = if p >= 12.0 { p - 12.0 } else { p };
         lightness - amplitude * (p - 3.0).min(9.0 - p).clamp(-1.0, 1.0)
     });
     if center < 0.0 {
@@ -255,7 +270,8 @@ impl PreparedAdjustment {
     }
 
     pub(crate) fn apply(
-        &self, target: &mut [[f32; 4]], space: &str, opacity: f32, blend: u8, mask: Option<&DrawingMask>,
+        &self, target: &mut [[f32; 4]], space: &str, opacity: f32, blend: u8,
+        mask: Option<&DrawingMask>, parallel_masks: bool,
     ) {
         let space = if matches!(self.0, Program::Exposure(_)) { "linear" } else { space };
         let options = LayerOptions { transfer: WorkingTransfer::new(space), opacity, blend };
@@ -265,25 +281,85 @@ impl PreparedAdjustment {
             });
             return;
         };
-        // The plan is borrowed for the adjustment; these IDs belong to target.
+        let parallel = parallel_masks && target.len() >= 2 * MASK_BAND_PIXELS
+            && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1);
         if let Some((ids, coverage)) = unsafe { mask.sparse_coverage(target.len()) } {
+            self.apply_replayed(target, ids, coverage, &options, parallel);
+        } else {
+            self.apply_sampled(target, mask, &options, parallel);
+        }
+    }
+
+    // Replayed IDs are sorted and unique. Partition their borrowed
+    // coverage by the same boundaries as the destination pixels.
+    fn apply_replayed(
+        &self, target: &mut [[f32; 4]], ids: &[i32], coverage: &[f32], options: &LayerOptions,
+        parallel: bool,
+    ) {
+        if !parallel || ids.len() < 2 * MASK_BAND_PIXELS {
             run(Batch::Layer {
-                target, mask: Some(MaskCoverage::Replayed(ids, coverage)), options: &options,
+                target, mask: Some(MaskCoverage::Replayed(ids, coverage, 0)), options,
             }, &self.0);
             return;
         }
+        let first = ids[0] as usize;
+        let last = ids[ids.len() - 1] as usize;
+        crate::pixel_bands::for_each_band(&mut target[first..=last], MASK_BAND_PIXELS, |offset, pixels| {
+            let start = first + offset;
+            let lo = ids.partition_point(|&id| (id as usize) < start);
+            let hi = ids.partition_point(|&id| (id as usize) < start + pixels.len());
+            let mask = MaskCoverage::Replayed(&ids[lo..hi], &coverage[lo..hi], start);
+            run(Batch::Layer { target: pixels, mask: Some(mask), options }, &self.0);
+        });
+    }
+
+    fn apply_sampled(
+        &self, target: &mut [[f32; 4]], mask: &DrawingMask, options: &LayerOptions, parallel: bool,
+    ) {
+        // Read each mask tile in authored order on this thread. Only the
+        // materialized weights and disjoint colors go to worker threads.
+        const BATCH: usize = 4 * DOCUMENT_TILE_PIXELS;
         let count = target.len();
         let mut scratch = Vec::new();
         let mut ids = Vec::with_capacity(count.min(DOCUMENT_TILE_PIXELS));
-        for start in (0..count).step_by(DOCUMENT_TILE_PIXELS) {
-            let end = (start + DOCUMENT_TILE_PIXELS).min(count);
-            occupied_ids(&target[start..end], start, &mut ids);
-            if !ids.is_empty() {
-                let weights = unsafe { mask.weights(&ids, &mut scratch) };
-                run(Batch::Layer {
-                    target, mask: Some(MaskCoverage::Sampled(&ids, weights)), options: &options,
-                }, &self.0);
+        let mut dense = Vec::new();
+        for batch in (0..count).step_by(BATCH) {
+            let end = count.min(batch + BATCH);
+            dense.clear();
+            for start in (batch..end).step_by(DOCUMENT_TILE_PIXELS) {
+                let stop = (start + DOCUMENT_TILE_PIXELS).min(end);
+                occupied_ids(&target[start..stop], start, &mut ids);
+                if ids.is_empty() {
+                    continue;
+                }
+                if !parallel || ids.len() < 2 * MASK_BAND_PIXELS {
+                    let weights = unsafe { mask.weights(&ids, &mut scratch) };
+                    run(Batch::Layer {
+                        target, mask: Some(MaskCoverage::Sampled(&ids, weights)), options,
+                    }, &self.0);
+                    continue;
+                }
+                // Leave gaps for sparse or empty tiles at zero. This caps
+                // dense coverage at 2 MiB even for the full editing grid.
+                if dense.is_empty() {
+                    dense.reserve_exact(count.min(BATCH));
+                }
+                dense.resize(stop - batch, 0.0);
+                if ids.len() == stop - start {
+                    unsafe { mask.read(|i| ids[i], &mut dense[start - batch..]) };
+                } else {
+                    let weights = unsafe { mask.weights(&ids, &mut scratch) };
+                    for (&id, &weight) in ids.iter().zip(weights) {
+                        dense[id as usize - batch] = weight;
+                    }
+                }
             }
+            crate::pixel_bands::for_each_band(&mut target[batch..batch + dense.len()], MASK_BAND_PIXELS, |offset, pixels| {
+                let weights = &dense[offset..offset + pixels.len()];
+                run(Batch::Layer {
+                    target: pixels, mask: Some(MaskCoverage::Dense(weights)), options,
+                }, &self.0);
+            });
         }
     }
 }
@@ -322,7 +398,7 @@ pub unsafe extern "C" fn arachne_apply_adjustment_layer_v3(
 ) -> bool {
     let Ok(space) = std::str::from_utf8(unsafe { from_raw_parts(space, space_length) }) else { return false };
     let target = unsafe { from_raw_parts_mut(target, count) };
-    program.apply(target, space, opacity, blend, mask);
+    program.apply(target, space, opacity, blend, mask, true);
     true
 }
 
@@ -377,6 +453,29 @@ mod tests {
     use crate::mask_replay::MaskPixels;
 
     #[test]
+    fn hue_cycles_preserve_sector_edges_and_negative_turns() {
+        for rgb in [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.], [1., 0., 1.], [1., 0., 1e-8]] {
+            let (low, high) = range(rgb);
+            let [r, g, b] = rgb;
+            let distance = high - low;
+            let sector = if high == r { (g - b) / distance }
+                else if high == g { (b - r) / distance + 2. }
+                else { (r - g) / distance + 4. };
+            let angle = (sector * 60.).rem_euclid(360.);
+            assert_eq!(hue_angle(rgb, high, distance).to_bits(), angle.to_bits());
+            for shift in [-720., -360., -180., -60., -0.00001, 0., 120., 180., 360., 720.] {
+                let hue = ((angle + shift) / 360.).rem_euclid(1.);
+                let expected = [0., 8., 4.].map(|offset| {
+                    let p = (offset + hue * 12.).rem_euclid(12.);
+                    0.5 - 0.5 * (p - 3.).min(9. - p).clamp(-1., 1.)
+                });
+                let actual = hue_saturation(rgb, [shift, 0., 0., -1., 30., 20.]);
+                assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits));
+            }
+        }
+    }
+
+    #[test]
     fn unmasked_bands_match_single_pass_including_transparent_margins() {
         let count = 2 * DOCUMENT_TILE_PIXELS + 41;
         let mut actual = vec![[0.25, -0., 0.75, 0.]; count];
@@ -394,10 +493,87 @@ mod tests {
             blend,
         };
         run(Batch::Layer { target: &mut expected, mask: None, options: &options }, &adjustment.0);
-        adjustment.apply(&mut actual, "display-p3", 0.73, blend, None);
+        adjustment.apply(&mut actual, "display-p3", 0.73, blend, None, true);
         for (a, b) in actual.iter().zip(expected) {
             assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits));
         }
+    }
+
+    #[test]
+    fn sampled_bands_match_one_pass_across_sparse_gaps_and_partial_tiles() {
+        let side = 785;
+        let grid = [side, side, 0, 0];
+        let sources = [AuthoredMaskSource {
+            pixels: MaskPixels::rectangles(side, &[([9, 71, 5, 750], 0.54, 0.92)]),
+            grid, space: DEFAULT_MASK_SPACE, step: 0,
+        }];
+        let authored = AuthoredMask {
+            grid, current: DEFAULT_MASK_SPACE, gradient: None,
+            base: 0.25, density: 0.7, feather: 0., transformed: false, warps: Vec::new(),
+        };
+        let adjustment = PreparedAdjustment(Program::Invert);
+        let mut actual: Vec<_> = (0..side * side).map(|i| {
+            let alpha = match i / DOCUMENT_TILE_PIXELS {
+                1 => 0.,
+                2 if i % 29 != 0 => 0.,
+                3 if i % 3 == 0 => 0.,
+                _ => 0.75,
+            };
+            [(i % 17) as f32 * 0.04, 0.25, 0.35, alpha]
+        }).collect();
+        let mut expected = actual.clone();
+        let blend = crate::drawing_blend_mode::OVERLAY;
+        let options = LayerOptions {
+            transfer: WorkingTransfer::new("display-p3"), opacity: 0.73, blend,
+        };
+        authored.read(&sources, |mask| {
+            let mut serial = actual.clone();
+            adjustment.apply(&mut serial, "display-p3", options.opacity, blend, mask, false);
+            adjustment.apply(&mut actual, "display-p3", options.opacity, blend, mask, true);
+            assert!(actual == serial);
+            let mut ids = Vec::new();
+            occupied_ids(&expected, 0, &mut ids);
+            let mut scratch = Vec::new();
+            let weights = unsafe { mask.unwrap().weights(&ids, &mut scratch) };
+            run(Batch::Layer {
+                target: &mut expected, mask: Some(MaskCoverage::Sampled(&ids, weights)), options: &options,
+            }, &adjustment.0);
+        });
+        for (a, b) in actual.iter().zip(expected) {
+            assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits));
+        }
+    }
+
+    #[test]
+    fn replayed_bands_keep_offsets_for_disjoint_mask_rectangles() {
+        let side = 512;
+        let grid = [side, side, 0, 0];
+        let sources = [AuthoredMaskSource {
+            pixels: MaskPixels::rectangles(side, &[
+                ([15, 435, 11, 144], 0.85, 0.57),
+                ([106, 366, 330, 489], 0.31, 0.67),
+            ]),
+            grid, space: DEFAULT_MASK_SPACE, step: 0,
+        }];
+        let authored = AuthoredMask {
+            grid, current: DEFAULT_MASK_SPACE, gradient: None,
+            base: 0., density: 1., feather: 0., transformed: false, warps: Vec::new(),
+        };
+        let adjustment = PreparedAdjustment(Program::Invert);
+        let mut actual = vec![[0.12, 0.34, 0.56, 0.75]; side * side];
+        let mut expected = actual.clone();
+        authored.read(&sources, |mask| {
+            adjustment.apply(&mut actual, "srgb", 0.73, NORMAL, mask, true);
+            let (ids, values) = unsafe { mask.unwrap().sparse_coverage(expected.len()) }.unwrap();
+            assert!(ids.len() > DOCUMENT_TILE_PIXELS / 2);
+            let options = LayerOptions {
+                transfer: WorkingTransfer::new("srgb"), opacity: 0.73, blend: NORMAL,
+            };
+            run(Batch::Layer {
+                target: &mut expected, mask: Some(MaskCoverage::Replayed(ids, values, 0)), options: &options,
+            }, &adjustment.0);
+        });
+        assert!(actual == expected);
     }
 
     #[test]
@@ -442,7 +618,7 @@ mod tests {
                     let mut actual = input.clone();
                     let mut expected = input.clone();
                     let opacity = 0.63;
-                    adjustment.apply(&mut actual, space, opacity, blend, Some(mask));
+                    adjustment.apply(&mut actual, space, opacity, blend, Some(mask), true);
                     let options = LayerOptions { transfer: WorkingTransfer::new(space), opacity, blend };
                     run(Batch::Layer {
                         target: &mut expected, mask: Some(MaskCoverage::Sampled(&indices, weights)), options: &options,

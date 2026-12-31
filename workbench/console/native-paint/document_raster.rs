@@ -1436,7 +1436,8 @@ impl Canvas<'_> {
             return Ok(());
         }
         self.with_layer_mask(raw, layer, |mask| {
-            program.apply(target, self.space, opacity, layer.mode, mask);
+            // Move previews can already render two windows concurrently.
+            program.apply(target, self.space, opacity, layer.mode, mask, self.window.is_none());
             Ok(())
         })
     }
