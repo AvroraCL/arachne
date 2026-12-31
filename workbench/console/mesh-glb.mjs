@@ -1,6 +1,6 @@
 import {readCornerData,writeCornerData} from './mesh-corner-data.mjs';
 import {getHeapStatistics} from 'node:v8';
-import {capacity,recommendedCapacity,editVertexIds,packEditTriangles,reserveEditUV} from './public/uv-selection-geometry.mjs';
+import {capacity,recommendedCapacity,editBoundary,editVertexIds,packEditTriangles,reserveEditUV} from './public/uv-selection-geometry.mjs';
 import {Matrix4,Quaternion,ShapeUtils,Vector2,Vector3} from 'three';
 
 export function unpack(bytes){
@@ -127,6 +127,8 @@ export function reserveOriginalUV(file,part,cells,key='TEXCOORD_0'){
   reserveEditUV(cells,read(part.attributes[key],'VEC2'),part.indices==null?null:read(part.indices,'SCALAR'));
 }
 export function boundary(faces){
+  const rim=editBoundary(faces);
+  if(rim)return rim;
   const edges=new Map();
   for(const face of faces)face.forEach((a,i)=>{
     const b=face[(i+1)%face.length],key=edgeKey(a.id,b.id),previous=edges.get(key);

@@ -204,3 +204,44 @@ fn fit_thin_oblique_caps_and_skip_degenerate_faces() {
     assert!(project_edit_face(&mut flipped, 128., true));
     assert_eq!([flipped[5], flipped[7], flipped[9]], [high, high, low]);
 }
+
+/// Mark boundary half-edges in traversal order without allocating JS keys.
+/// Each pair's second ID becomes a boundary flag. A reversed second visit
+/// cancels the first; any other repeat is invalid winding or non-manifold.
+///
+/// # Safety
+/// The buffer must hold count initialized, writable vertex ID pairs.
+#[no_mangle]
+pub unsafe extern "C" fn edit_boundary(edges: *mut [u32; 2], count: usize) -> bool {
+    use std::collections::hash_map::Entry;
+    let edges = unsafe { slice::from_raw_parts_mut(edges, count) };
+    let mut seen = HashMap::with_capacity(count / 2);
+    for i in 0..count {
+        let [a, b] = edges[i];
+        match seen.entry([a.min(b), a.max(b)]) {
+            Entry::Vacant(entry) => {
+                entry.insert(i);
+                edges[i][1] = 1;
+            }
+            Entry::Occupied(entry) => {
+                let first = &mut edges[*entry.get()];
+                if first[1] == 0 || first[0] == a {
+                    return false;
+                }
+                first[1] = 0;
+                edges[i][1] = 0;
+            }
+        }
+    }
+    true
+}
+
+#[test]
+fn ordered_half_edges_reject_winding_and_non_manifold_conflicts() {
+    let valid = |edges: &mut [[u32; 2]]| unsafe { edit_boundary(edges.as_mut_ptr(), edges.len()) };
+    let mut pair = [[3, 2], [2, 7], [7, 3], [7, 2], [2, 0], [0, 7]];
+    assert!(valid(&mut pair));
+    assert_eq!(pair.map(|e| e[1]), [1, 0, 1, 0, 1, 1]);
+    assert!(!valid(&mut [[0, 4], [0, 4]]));
+    assert!(!valid(&mut [[4, 0], [0, 4], [0, 4]]));
+}

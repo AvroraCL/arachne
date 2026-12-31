@@ -3383,6 +3383,30 @@ export function reserveEditUV(cells,uv,indices){
   cells.set(mask);
 }
 
+// A short rim is cheaper to walk directly. Preserve JS corner objects and
+// their traversal order, sending only directed ID pairs to the kernel.
+export function editBoundary(faces){
+  if(!kernel?.edit_boundary||!Array.isArray(faces)||faces.length<64)return;
+  let count=0;
+  for(const face of faces)count+=face.length;
+  if(!count||count>capacity.triangles*3)return;
+  const ptr=coordinates(count).byteOffset;
+  const pairs=new Uint32Array(kernel.memory.buffer,ptr,2*count);
+  let k=0;
+  for(const face of faces)for(let i=0;i<face.length;i++){
+    const id=face[i].id;
+    if((id>>>0)!==id)return;
+    pairs[k++]=id;
+    pairs[k++]=face[(i+1)%face.length].id;
+  }
+  if(!kernel.edit_boundary(ptr,count))throw Error('选区含非流形边或相反的面绕序');
+  const flags=new Uint32Array(kernel.memory.buffer,ptr,2*count),rim=[];
+  k=1;
+  for(const face of faces)for(let i=0;i<face.length;i++,k+=2)
+    if(flags[k])rim.push([face[i],face[(i+1)%face.length]]);
+  return rim;
+}
+
 export function editVertexIds(xyz){
   if(!xyz.length||xyz.length%3)throw Error("网格坐标数量无效");
   const count=xyz.length/3;
