@@ -235,6 +235,8 @@ export function createPaintModeling(report, project = {}) {
   // The edit cage is rebuilt after every transform. Keep its fixed styles
   // alive until close() so the renderer can reuse their programs.
   let helperMaterials={};
+  const previewWireMaterial=()=>helperMaterials.previewWire??=
+    new THREE.LineBasicMaterial({color:0xe69a45,transparent:true,opacity:.45,depthWrite:false});
   const selectionStyles=new Map();
 
   function resetOverlay(node) {
@@ -2576,7 +2578,7 @@ export function createPaintModeling(report, project = {}) {
           const lines=new THREE.BufferGeometry();
           lines.setAttribute('position',geometry.attributes.position);
           lines.setIndex(new THREE.BufferAttribute(edges,1));
-          const ink=new THREE.LineBasicMaterial({color:0xe69a45,transparent:true,opacity:.45,depthWrite:false});
+          const ink=previewWireMaterial();
           const batch=mirror?new THREE.Mesh(geometry,paintMaterial):new THREE.InstancedMesh(geometry,paintMaterial,copies-1);
           batch.layers.mask=mesh.layers.mask;batch.userData.meshPaintPreview=true;
           const transform=new THREE.Matrix4();
@@ -2614,7 +2616,7 @@ export function createPaintModeling(report, project = {}) {
           const lines=new THREE.BufferGeometry(),edges=viewportEdges(index,geometry.attributes.position.count,changed);
           lines.setAttribute('position',geometry.attributes.position);
           lines.setIndex(new THREE.BufferAttribute(edges,1));
-          ghost.add(new THREE.LineSegments(lines,new THREE.LineBasicMaterial({color:0xe69a45,transparent:true,opacity:.45,depthWrite:false})));
+          ghost.add(new THREE.LineSegments(lines,previewWireMaterial()));
         }
         ghost.matrix.copy(mesh.matrix);ghost.matrixAutoUpdate=false;mesh.parent.add(ghost);hidden.set(mesh,mesh.visible);
       }
@@ -2637,7 +2639,7 @@ export function createPaintModeling(report, project = {}) {
           for(const child of ghost.children){
             if(child.isInstancedMesh)child.dispose();
             const line=child.isLineSegments?child:child.children[0];
-            line.geometry.dispose();line.material.dispose();
+            line.geometry.dispose();
           }
           ghost.geometry.dispose();
         }
