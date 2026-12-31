@@ -137,6 +137,25 @@ test('marquee batches deduplicate material aliases and finalize partial hits bef
   }finally{selection.dispose();}
 });
 
+test('edit keys follow owner changes without resolving vertex arrays',()=>{
+  const selection=createModelEditSelection(()=>assert.fail('key queries must stay lazy'));
+  const select=mesh=>selection.addRows(mesh,mesh,'vertex',[0],{vertices:[12]});
+  try{
+    select(3);
+    const first=selection.key();
+    assert.equal(selection.key(),first);
+    select(4);
+    assert.notEqual(selection.key(),first);
+    selection.retain([4]);
+    assert.equal(selection.size,1);
+    assert.notEqual(selection.key(),first);
+    selection.clear();
+    assert.equal(selection.key(),'0');
+    select(3);
+    assert.equal(selection.key(),first);
+  }finally{selection.dispose();}
+});
+
 test('edit targets belong to one selection snapshot, including seam and model changes',()=>{
   let calls=0;
   const selection=createModelEditSelection((mesh,_kind,a)=>({mesh,a}),items=>{

@@ -1069,15 +1069,17 @@ export function createModelEditSelection(resolveItem,resolveTargets){
     snapshot=null;
   }
   function resolved(){
-    if(snapshot)return snapshot;
+    const state=snapshot??={};
+    if(state.items)return state;
     const count=handle&&kernel.model_edit_selection_size(handle);
-    if(!count)return snapshot={items:[]};
+    if(!count){state.items=[];return state;}
     const pointer=kernel.model_edit_selection_items(handle);
     const packed=new Uint32Array(kernel.memory.buffer,pointer,count*4).slice();
     const result=[];
     for(let i=0;i<packed.length;i+=4)
       result.push(resolveItem(packed[i],packed[i+1],packed[i+2],packed[i+3]));
-    return snapshot={items:result};
+    state.items=result;
+    return state;
   }
   return {
     get size(){return handle&&kernel.model_edit_selection_size(handle);},
@@ -1087,7 +1089,12 @@ export function createModelEditSelection(resolveItem,resolveTargets){
       const at=kernel.model_edit_selection_items(handle);
       return new Uint32Array(kernel.memory.buffer,at,count*4).slice();
     },
-    key(){return handle&&this.size?String(kernel.model_edit_selection_key(handle)):'0';},
+    key(){
+      if(!this.size)return '0';
+      // Pointer updates report the same selection throughout a transform.
+      const state=snapshot??={};
+      return state.key??=String(kernel.model_edit_selection_key(handle));
+    },
     values(){return resolved().items.values();},
     last(){return resolved().items.at(-1);},
     targets(){
