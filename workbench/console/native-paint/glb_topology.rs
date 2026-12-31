@@ -6,11 +6,12 @@ use crate::registered_glb::{with_registered_geometry, RegisteredGlb};
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{ser::Formatter, value::RawValue};
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry as Slot, HashMap, HashSet};
 use std::ffi::{c_char, CStr};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
+use std::rc::Rc;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 const INVALID_GROUPS: &str = "GLB 建模拓扑标记无效";
@@ -76,14 +77,14 @@ pub struct Primitive {
 struct Numbering {
     start: usize,
     count: usize,
-    groups: Option<Vec<usize>>,
+    groups: Option<Rc<Vec<usize>>>,
 }
 
 impl Serialize for Numbering {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut array = serializer.serialize_seq(Some(self.count))?;
         if let Some(groups) = &self.groups {
-            for &id in groups {
+            for &id in groups.iter() {
                 array.serialize_element(&(self.start + id))?;
             }
         } else {
@@ -161,21 +162,31 @@ where F: FnOnce(&[usize]) -> bool
             continue;
         }
         // A POSITION accessor is shared only within the same mesh.
-        let start = *accessors.entry((part.mesh, part.accessor)).or_insert_with(|| {
-            let start = vertex;
-            vertex += part.vertex_count;
-            start
-        });
-        let shared = document.vertex_groups(part.accessor, part.vertex_count)?;
-        if shared.as_deref().is_some_and(|ids| !positions_agree(ids)) {
-            return Err("GLB 建模顶点组包含不同位置的顶点");
+        // Material splits share the vertex-group table. The FFI can supply
+        // distinct position slices, so validate every part against that table.
+        let (start, shared) = match accessors.entry((part.mesh, part.accessor)) {
+            Slot::Occupied(slot) => slot.into_mut(),
+            Slot::Vacant(slot) => {
+                let groups = document.vertex_groups(part.accessor, part.vertex_count)?.map(Rc::new);
+                let start = vertex;
+                vertex += part.vertex_count;
+                slot.insert((start, groups))
+            }
+        };
+        if let Some(ids) = shared.as_ref() {
+            if ids.len() != part.vertex_count {
+                return Err(INVALID_GROUPS);
+            }
+            if !positions_agree(ids) {
+                return Err("GLB 建模顶点组包含不同位置的顶点");
+            }
         }
         let entry = document.meshes.get(part.mesh).and_then(|mesh| mesh.primitives.get(part.part))
             .ok_or(INVALID_GROUPS)?;
         let faces = entry.groups("arachneFaceGroups", part.face_count)?;
         topology.push((key, Groups {
-            vertices: Numbering { start, count: part.vertex_count, groups: shared },
-            polygons: Numbering { start: polygon, count: part.face_count, groups: faces },
+            vertices: Numbering { start: *start, count: part.vertex_count, groups: shared.clone() },
+            polygons: Numbering { start: polygon, count: part.face_count, groups: faces.map(Rc::new) },
         }));
         polygon += part.face_count;
     }
@@ -272,4 +283,29 @@ pub(crate) fn write_model_topology(model: &RegisteredGlb<'_>, digest: &str, outp
         let _ = fs::remove_file(temporary);
     }
     result
+}
+
+#[test]
+fn shared_position_tables_keep_mesh_local_ids_and_validate_each_part() {
+    let doc: Document<'_> = serde_json::from_str(r#"{
+        "accessors":[{"extras":{"arachneVertexGroups":[0,1,0]}}],
+        "meshes":[{"primitives":[{},{}]},{"primitives":[{}]}]
+    }"#).unwrap();
+    let plan = |count, agree| {
+        let parts = [(0, 0, 3, true), (0, 1, count, agree), (1, 0, 3, true)];
+        number(&doc, parts.into_iter().map(|(mesh, part, vertex_count, valid)| {
+            let shape = Shape { mesh, part, accessor: 0, vertex_count, face_count: 1 };
+            Ok((shape, move |_: &[usize]| valid))
+        }))
+    };
+    let mut output = Vec::new();
+    write(&mut output, "source", plan(3, true).unwrap()).unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(data["primitives"], serde_json::json!({
+        "0:0":{"vertices":[0,1,0],"polygons":[0]},
+        "0:1":{"vertices":[0,1,0],"polygons":[1]},
+        "1:0":{"vertices":[3,4,3],"polygons":[2]}
+    }));
+    assert_eq!(plan(2, true).err(), Some(INVALID_GROUPS));
+    assert_eq!(plan(3, false).err(), Some("GLB 建模顶点组包含不同位置的顶点"));
 }
