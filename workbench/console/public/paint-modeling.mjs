@@ -633,7 +633,9 @@ export function createPaintModeling(report, project = {}) {
     const ndc = new THREE.Vector2();
     const pickAt = (x,y) => {
       raycaster.setFromCamera(ndc.set(x/width*2-1,1-y/height*2),camera);
-      return raycaster.intersectObject(root,true).find(hit=>!hit.object.userData.meshPaintPreview&&!hit.object.parent?.userData.meshPaintPreview&&context.pickVisible(hit.object,root)&&inLocalView(hit.object)&&isSelectable(hit.object));
+      // The editable meshes follow cloneNode's traversal order. Intersect
+      // only those sources, never the live preview or its wire children.
+      return raycaster.intersectObjects(meshes,false).find(hit=>context.pickVisible(hit.object,root)&&inLocalView(hit.object)&&isSelectable(hit.object));
     };
     let hit = pickAt(cursor.x,cursor.y);
     if (!hit && near) {
