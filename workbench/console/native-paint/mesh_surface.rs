@@ -8,11 +8,20 @@ mod surface_cache;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
-    io::{self, Read},
+    io::{self, BufReader, BufWriter, Read, Write},
 };
 
 type Point = [f64; 3];
-type Face = Vec<(usize, Vec<f64>)>;
+type Face = Vec<(usize, [f64; 2])>;
+impl subdivision::Channels for [f64; 2] {
+    fn generate(width: usize, value: impl FnMut(usize) -> f64) -> Self {
+        debug_assert_eq!(width, 2);
+        std::array::from_fn(value)
+    }
+    fn midpoint(&self, other: &Self) -> Self {
+        std::array::from_fn(|d| (self[d] + other[d]) * 0.5)
+    }
+}
 #[derive(Deserialize)]
 struct Request {
     points: Vec<Point>,
@@ -41,9 +50,7 @@ struct Surface {
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let faces = arachne_paint::capacity::current(2);
     let mut req: Request = serde_json::from_reader(
-        io::stdin()
-            .lock()
-            .take((faces as u64 * 400).max(1024 * 1024)),
+        BufReader::new(io::stdin().lock()).take((faces as u64 * 400).max(1024 * 1024)),
     )?;
     let n = req.points.len();
     if n < 3
@@ -53,7 +60,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         || req
             .faces
             .iter()
-            .any(|f| f.len() < 3 || f.iter().any(|(i, uv)| *i >= n || uv.len() != 2))
+            .any(|f| f.len() < 3 || f.iter().any(|(i, _)| *i >= n))
     {
         return Err("网格输入无效".into());
     }
@@ -125,12 +132,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     if (req.preview || !req.preview_parts.is_empty()) && req.resolution == 0 {
         if let Some(bytes) = preview::pack(&result, &req.preview_parts) {
-            use std::io::Write;
             io::stdout().lock().write_all(&bytes)?;
             return Ok(());
         }
     }
-    serde_json::to_writer(io::stdout().lock(), &result)?;
+    let mut output = BufWriter::new(io::stdout().lock());
+    serde_json::to_writer(&mut output, &result)?;
+    output.flush()?;
     Ok(())
 }
 
@@ -264,7 +272,7 @@ fn voxel(req: &Request) -> Result<Surface, &'static str> {
                             .push(std::array::from_fn(|i| lo[i] + step * a[i] as f64));
                         out.points.len() - 1
                     });
-                    face.push((id, vec![u as f64, v as f64]));
+                    face.push((id, [u as f64, v as f64]));
                 }
                 if side == 0 {
                     face.reverse();
@@ -307,4 +315,39 @@ fn voxel(req: &Request) -> Result<Surface, &'static str> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inline_uv_matches_dynamic_channels_through_creases_and_seams() {
+        let mut points = vec![[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 1.]];
+        let mut faces: Vec<Face> = vec![
+            vec![(0, [0., 0.]), (1, [1., 0.]), (2, [1., 1.])],
+            vec![(0, [0.25, 0.]), (2, [0.75, 1.]), (3, [0., 1.])],
+        ];
+        let dynamic = |faces: &[Face]| {
+            faces
+                .iter()
+                .map(|f| {
+                    f.iter()
+                        .map(|(id, uv)| (*id, uv.to_vec()))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut reference = dynamic(&faces);
+        let mut positions = points.clone();
+        let mut crease = HashMap::from([((0, 2), 0.75)]);
+        let mut other = crease.clone();
+        for _ in 0..3 {
+            faces = subdivision::refine_creased(&mut points, faces, 5, &mut crease);
+            reference = subdivision::refine_creased(&mut positions, reference, 5, &mut other);
+            assert_eq!(points, positions);
+            assert_eq!(dynamic(&faces), reference);
+            assert_eq!(crease, other);
+        }
+    }
 }

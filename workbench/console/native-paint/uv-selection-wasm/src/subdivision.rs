@@ -2,7 +2,7 @@
 // respective side of a seam. Triangulation is deferred to the final pass.
 use std::collections::HashMap;
 type P = [f64; 3];
-type Corner = (usize, Vec<f64>);
+type Corner<T = Vec<f64>> = (usize, T);
 fn add(a: P, b: P) -> P {
     std::array::from_fn(|i| a[i] + b[i])
 }
@@ -12,8 +12,19 @@ fn scale(a: P, k: f64) -> P {
 fn pair(a: usize, b: usize) -> (usize, usize) {
     (a.min(b), a.max(b))
 }
-fn mid(a: &[f64], b: &[f64]) -> Vec<f64> {
-    a.iter().zip(b).map(|(x, y)| (x + y) * 0.5).collect()
+// The desktop surface tool needs exactly two inline UV components.
+// The viewport may carry a variable number of face-varying channels.
+pub(crate) trait Channels: Clone + std::ops::Index<usize, Output = f64> {
+    fn generate(width: usize, value: impl FnMut(usize) -> f64) -> Self;
+    fn midpoint(&self, other: &Self) -> Self;
+}
+impl Channels for Vec<f64> {
+    fn generate(width: usize, value: impl FnMut(usize) -> f64) -> Self {
+        (0..width).map(value).collect()
+    }
+    fn midpoint(&self, other: &Self) -> Self {
+        self.iter().zip(other).map(|(x, y)| (x + y) * 0.5).collect()
+    }
 }
 #[derive(Default)]
 struct Fan {
@@ -43,7 +54,7 @@ trait CageFace {
     fn size(&self) -> usize;
     fn vertex(&self, i: usize) -> usize;
 }
-impl CageFace for Vec<Corner> {
+impl<T> CageFace for Vec<Corner<T>> {
     fn size(&self) -> usize {
         self.len()
     }
@@ -181,27 +192,27 @@ fn refine_points(
     }
 }
 
-pub(crate) fn refine_creased(
+pub(crate) fn refine_creased<T: Channels>(
     p: &mut Vec<P>,
-    faces: Vec<Vec<Corner>>,
+    faces: Vec<Vec<Corner<T>>>,
     stride: usize,
     creases: &mut HashMap<(usize, usize), f64>,
-) -> Vec<Vec<Corner>> {
+) -> Vec<Vec<Corner<T>>> {
     let base = p.len();
     let edge_base = base + faces.len();
     let plan = connectivity(&faces);
     refine_points(p, &faces, &plan, creases);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(plan.sides.len());
     let mut offset = 0;
     for (i, f) in faces.into_iter().enumerate() {
         let n = f.len();
-        let c: Vec<_> = (0..stride - 3)
-            .map(|j| f.iter().map(|v| v.1[j]).sum::<f64>() / n as f64)
-            .collect();
+        let c = T::generate(stride - 3, |j| f.iter().map(|v| v.1[j]).sum::<f64>() / n as f64);
         for j in 0..n {
             let (_, ref va) = f[j];
-            let side =
-                |k: usize, other: usize| (edge_base + plan.sides[offset + k], mid(va, &f[other].1));
+            let side = |k: usize, other: usize| {
+                let channels = va.midpoint(&f[other].1);
+                (edge_base + plan.sides[offset + k], channels)
+            };
             out.push(vec![
                 f[j].clone(),
                 side(j, (j + 1) % n),

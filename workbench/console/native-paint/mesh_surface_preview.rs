@@ -83,10 +83,13 @@ pub(super) fn pack(mesh: &Surface, parts: &[usize]) -> Option<Vec<u8>> {
         out.extend(b"MSP2");
         parts
     };
+    // Reuse the first UV row for each vertex across adjacent quads.
+    // Only additional seam variants require hashing.
+    let mut first = vec![u32::MAX; mesh.points.len()];
     let mut start = 0usize;
     for &len in parts {
         let end = start.checked_add(len)?;
-        append_part(&mut out, mesh, &normals, &orders, start..end)?;
+        append_part(&mut out, mesh, &normals, &orders, start..end, &mut first)?;
         start = end;
     }
     (start == mesh.faces.len()).then_some(out)
@@ -98,22 +101,32 @@ fn append_part(
     normals: &[Point],
     orders: &[[u8; 6]],
     range: std::ops::Range<usize>,
+    first: &mut [u32],
 ) -> Option<()> {
     let faces = mesh.faces.get(range.clone())?;
     let mut indices = Vec::with_capacity(faces.len() * 6);
-    let mut rows = Vec::new();
+    let mut rows = Vec::<(usize, [f32; 2])>::with_capacity(faces.len());
     let mut lookup = HashMap::new();
     for (face, order) in faces.iter().zip(&orders[range]) {
         let mut corners = [0; 4];
         for (i, (id, uv)) in face.iter().enumerate() {
             let uv = [uv[0] as f32, uv[1] as f32];
             let next = u32::try_from(rows.len()).ok()?;
-            corners[i] = *lookup
-                .entry((*id, uv.map(f32::to_bits)))
-                .or_insert_with(|| {
-                    rows.push((*id, uv));
-                    next
-                });
+            let row = first[*id];
+            corners[i] = if row == u32::MAX {
+                first[*id] = next;
+                rows.push((*id, uv));
+                next
+            } else if rows[row as usize].1.map(f32::to_bits) == uv.map(f32::to_bits) {
+                row
+            } else {
+                *lookup
+                    .entry((*id, uv.map(f32::to_bits)))
+                    .or_insert_with(|| {
+                        rows.push((*id, uv));
+                        next
+                    })
+            };
         }
         indices.extend(order.map(|i| corners[i as usize]));
     }
@@ -123,6 +136,7 @@ fn append_part(
     out.extend(u32::try_from(faces.len()).ok()?.to_le_bytes());
     out.extend(u32::try_from(rows.len()).ok()?.to_le_bytes());
     for &(id, _) in &rows {
+        first[id] = u32::MAX; // The next material has independent indices.
         for x in mesh.points[id] {
             out.extend((x as f32).to_le_bytes());
         }
@@ -150,6 +164,27 @@ fn append_part(
 #[cfg(test)]
 mod tests {
     use super::order;
+    #[test]
+    fn preview_preserves_uv_bits_and_restarts_indices_for_each_material() {
+        let face = |u| vec![(0, [u, 0.]), (1, [1., 0.]), (2, [1., 1.]), (3, [0., 1.])];
+        let mesh = super::Surface {
+            points: vec![[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]],
+            faces: vec![face(0.), face(0.125), face(0.125), face(-0.), face(0.)],
+            ..Default::default()
+        };
+        let bytes = super::pack(&mesh, &[4, 1]).unwrap();
+        let read = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+        assert_eq!(&bytes[..4], b"MSP2");
+        assert_eq!(read(4 + 8), 6);
+        let uv = 4 + 12 + 6 * 24;
+        assert_eq!(read(uv + 4 * 8), 0.125f32.to_bits());
+        assert_eq!(read(uv + 5 * 8), (-0.0f32).to_bits());
+        let second = 4 + 12 + 6 * 32 + 4 * 24;
+        assert_eq!(read(second + 8), 4);
+        let indices = second + 12 + 4 * 32;
+        assert!((0..6).all(|i| read(indices + i * 4) < 4));
+    }
+
     #[test]
     fn concave_diagonal_and_ambiguous_projection() {
         let z = [0., 0., 1.];
