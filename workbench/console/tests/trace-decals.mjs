@@ -71,7 +71,7 @@ async function verifyTraceCancellation(page){
   const errors=[];
   page.on('pageerror',error=>errors.push(error.message));
   const result=await page.evaluate(async()=>{
-    const {WebGLRenderer}=await import('three');
+    const {WebGLRenderer,Scene,Mesh,BoxGeometry,MeshStandardMaterial,PerspectiveCamera}=await import('three');
     const {createPathTracingEngine}=await import('/path-tracing-engine.mjs');
     const renderer=new WebGLRenderer();
     renderer.setSize(32,16);
@@ -80,18 +80,26 @@ async function verifyTraceCancellation(page){
     let calls=0;
     const original=renderer.compile;
     renderer.compile=(...args)=>{calls++;return original.apply(renderer,args);};
+    // The initial empty scene deliberately defers compilation. Only a real
+    // scene should enqueue the final variant, even with several edits.
+    material.setDefine('ARACHNE_TEST_SWITCH',0);
+    await Promise.resolve();
+    const emptyCalls=calls;
+    const scene=new Scene(),mesh=new Mesh(new BoxGeometry(),new MeshStandardMaterial());
+    scene.add(mesh);
+    engine.setScene(scene,new PerspectiveCamera());
     for(let i=1;i<=3;i++)material.setDefine('ARACHNE_TEST_SWITCH',i);
     await Promise.resolve();
     const pending=engine.isCompiling;
-    engine.dispose();renderer.dispose();
+    engine.dispose();mesh.geometry.dispose();mesh.material.dispose();renderer.dispose();
     const start=performance.now();
     do{
       await new Promise(r=>setTimeout(r,30));
     }while(engine.isCompiling&&performance.now()-start<2000);
-    return {calls,pending,finished:!engine.isCompiling};
+    return {emptyCalls,calls,pending,finished:!engine.isCompiling};
   });
   assert.deepEqual(errors,[]);
-  assert.deepEqual(result,{calls:1,pending:true,finished:true});
+  assert.deepEqual(result,{emptyCalls:0,calls:1,pending:true,finished:true});
 }
 
 // Compare the actual traced pixel with the object ID in the EXR geometry payload.
