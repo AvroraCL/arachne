@@ -1,6 +1,6 @@
 //! Shared glTF/FBX bake. Preserve the workbench's Y-up conversion,
 //! quaternion order and arithmetic when reducing a parent transform.
-use super::{mul, point, Clip, ForwardPlayback, Matrix, V};
+use super::{mul, point, Clip, Matrix, PackedPlayback, V};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -124,7 +124,7 @@ fn append_object(out: &mut Vec<f64>, values: [f64; 9]) {
     out.extend(scale);
 }
 
-impl ForwardPlayback {
+impl PackedPlayback {
     fn bake(
         &mut self,
         clip: &Clip,
@@ -163,7 +163,7 @@ impl ForwardPlayback {
             for (source, out) in sources.iter().zip(channels.iter_mut()) {
                 match *source {
                     Source::Bone(i) => {
-                        let parent = self.joints[i].0.map(|j| self.matrices[j]);
+                        let parent = self.parents[i].map(|j| self.matrices[j]);
                         append_joint(out, self.matrices[i], parent, clip.bones[i].head)?;
                     }
                     Source::Shape(i) => out.push(self.values[i]),
@@ -261,9 +261,9 @@ impl Clip {
                 return Err(bad.into());
             }
             // Reuse the first frame's channel order through this immutable
-            // batch. IK, strips, drivers and camera cuts stay on clip.sample.
+            // batch. Strips, drivers and camera cuts stay on clip.sample.
             if frame == start && count > 1 {
-                if let Some(mut plan) = ForwardPlayback::prepare(&clip, &sample) {
+                if let Some(mut plan) = PackedPlayback::prepare(&clip, &sample) {
                     plan.bake(&clip, start + 1..start + count, &names, &mut channels)?;
                     break;
                 }

@@ -20,6 +20,7 @@ const clip={
 test('batch motion channels equal individual solved frames for reordered, unkeyed and local joints',()=>{
   for(const patch of [
     {},
+    {bones:[],tracks:clip.tracks.filter(t=>t.kind!=='bone')},
     {tracks:clip.tracks.map(t=>({...t,muted:t.target==='arm'}))},
     {tracks:clip.tracks.map(t=>({...t,solo:t.target==='hand'}))},
     {drivers:[{kind:'bone',target:'hand',index:0,sourceKind:'shape',source:'face',sourceIndex:0,expression:'x * 2',muted:false}]},

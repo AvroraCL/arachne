@@ -1,20 +1,31 @@
 //! Bounded playback session. The authoring clip stays immutable; pose drafts
 //! replace one FK/IK track for a single sample and are then removed.
-use super::{motion::ForwardPlayback, prepare_track, Clip, Track};
+use super::{motion::PackedPlayback, prepare_track, Clip, Track};
 use serde_json::Value;
 
 pub(crate) struct Preview {
     clip: Clip,
+    output: PoseWriter,
+}
+// A draft moves its track to the end. A different track or activation flag
+// changes the wire layout; key values and limits alone do not.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DraftLayout {
+    slot: usize,
+    muted: bool,
+    solo: bool,
+}
+#[derive(Default)]
+struct PoseWriter {
     layout: Value,
-    forward: Option<ForwardPlayback>,
+    plan: Option<(Option<DraftLayout>, PackedPlayback)>,
 }
 impl Preview {
     pub(crate) fn open(bytes: &[u8]) -> Option<Self> {
         let clip = Clip::prepare(serde_json::from_slice(bytes).ok()?).ok()?;
         Some(Self {
             clip,
-            layout: Value::Null,
-            forward: None,
+            output: PoseWriter::default(),
         })
     }
     // Sliding windows of a single immutable clip. Only replace complete
@@ -95,36 +106,47 @@ impl Preview {
             return None;
         }
         let c = &mut self.clip;
-        let mut pose = if draft.is_empty() {
-            if let Some(plan) = &mut self.forward {
+        if draft.is_empty() {
+            return self.output.sample(c, frame, None);
+        }
+        let mut t: Track = serde_json::from_slice(draft).ok()?;
+        if !matches!(t.kind.as_str(), "bone" | "ik")
+            || t.keys.len() != 1
+            || t.route.is_some()
+            || t.parent.is_some()
+            || !super::name(&t.target)
+            || !c.drivers.is_empty()
+            || !c.strips.is_empty()
+        {
+            return None;
+        }
+        prepare_track(&mut t).ok()?;
+        let slot = c
+            .tracks
+            .iter()
+            .position(|v| v.kind == t.kind && v.target == t.target)?;
+        let draft = DraftLayout {
+            slot,
+            muted: t.muted,
+            solo: t.solo,
+        };
+        let old = c.tracks.remove(slot);
+        c.tracks.push(t);
+        let result = self.output.sample(c, frame, Some(draft));
+        c.tracks.pop();
+        c.tracks.insert(slot, old);
+        result
+    }
+}
+
+impl PoseWriter {
+    fn sample(&mut self, c: &Clip, frame: f64, draft: Option<DraftLayout>) -> Option<Vec<u8>> {
+        if let Some((layout, plan)) = &mut self.plan {
+            if *layout == draft {
                 return Some(plan.sample(c, frame));
             }
-            c.sample(frame)
-        } else {
-            let mut t: Track = serde_json::from_slice(draft).ok()?;
-            if !matches!(t.kind.as_str(), "bone" | "ik")
-                || t.keys.len() != 1
-                || t.route.is_some()
-                || t.parent.is_some()
-                || !super::name(&t.target)
-                || !c.drivers.is_empty()
-                || !c.strips.is_empty()
-            {
-                return None;
-            }
-            prepare_track(&mut t).ok()?;
-            let slot = c
-                .tracks
-                .iter()
-                .position(|v| v.kind == t.kind && v.target == t.target)?;
-            self.forward = None;
-            let old = c.tracks.remove(slot);
-            c.tracks.push(t);
-            let value = c.sample(frame);
-            c.tracks.pop();
-            c.tracks.insert(slot, old);
-            value
-        };
+        }
+        let mut pose = c.sample(frame);
         // LE u32 metadata offset, LE doubles, optional changed JSON layout.
         // Carry the extra fields verbatim (including camera cuts and parents).
         let mut bytes = vec![0; 4];
@@ -158,9 +180,7 @@ impl Preview {
             serde_json::to_writer(&mut bytes, &pose).ok()?;
             self.layout = pose;
         }
-        if draft.is_empty() {
-            self.forward = ForwardPlayback::prepare(c, &self.layout);
-        }
+        self.plan = PackedPlayback::prepare(c, &self.layout).map(|plan| (draft, plan));
         Some(bytes)
     }
 }

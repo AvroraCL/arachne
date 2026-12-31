@@ -656,23 +656,23 @@ impl Bone {
 
 // The first ordinary sample establishes the wire layout. Sliding a window
 // only changes key data, so later samples can reuse offsets and parent indices.
-// Drafts and clips with changing layouts or post-track evaluation use solve().
+// Camera cuts, strips and drivers still need the ordinary sample path.
 #[cfg(target_arch = "wasm32")]
-pub(super) struct ForwardPlayback {
+pub(super) struct PackedPlayback {
     tracks: Vec<(usize, usize)>,
-    joints: Vec<(Option<usize>, usize, bool)>,
+    joints: Vec<(usize, bool)>,
+    parents: Vec<Option<usize>>,
+    goals: Vec<(usize, usize)>,
     matrices: Vec<Matrix>,
     values: Vec<f64>,
 }
 
 #[cfg(target_arch = "wasm32")]
-impl ForwardPlayback {
+impl PackedPlayback {
     pub(super) fn prepare(clip: &Clip, layout: &Value) -> Option<Self> {
-        if clip.bones.is_empty()
-            || !clip.strips.is_empty()
+        if !clip.strips.is_empty()
             || !clip.drivers.is_empty()
             || clip.markers.iter().any(|m| m.camera.is_some())
-            || clip.tracks.iter().any(|t| t.kind == "ik")
         {
             return None;
         }
@@ -684,6 +684,7 @@ impl ForwardPlayback {
             .collect();
         let mut offsets = vec![None; clip.bones.len()];
         let mut tracks = Vec::new();
+        let mut goals = Vec::new();
         let solo = clip.tracks.iter().any(|t| t.solo);
         let mut active = clip
             .tracks
@@ -695,6 +696,12 @@ impl ForwardPlayback {
             let keyed = if let Some((index, track)) = active.next() {
                 if row["kind"] != track.kind || row["target"] != track.target {
                     return None;
+                }
+                if track.kind == "ik" {
+                    let joint = *indices.get(track.target.as_str())?;
+                    if clip.bones[joint].chain > 0 {
+                        goals.push((joint, size));
+                    }
                 }
                 tracks.push((index, size));
                 true
@@ -713,14 +720,17 @@ impl ForwardPlayback {
                 count => count.as_u64()? as usize,
             };
         }
-        let mut joints = Vec::with_capacity(clip.bones.len());
-        for (b, slot) in clip.bones.iter().zip(offsets) {
-            let (offset, keyed) = slot?;
-            joints.push((indices.get(b.parent.as_str()).copied(), offset, keyed));
-        }
+        // Overlapping chains must solve in rig order, independent of track order.
+        goals.sort_unstable_by_key(|&(joint, _)| joint);
         Some(Self {
             tracks,
-            joints,
+            joints: offsets.into_iter().collect::<Option<_>>()?,
+            parents: clip
+                .bones
+                .iter()
+                .map(|b| indices.get(b.parent.as_str()).copied())
+                .collect(),
+            goals,
             matrices: Vec::with_capacity(clip.bones.len()),
             values: vec![0.; size],
         })
@@ -732,7 +742,9 @@ impl ForwardPlayback {
             self.values[offset..offset + row.len()].copy_from_slice(&row);
         }
         self.matrices.clear();
-        for (bone, &(parent, offset, keyed)) in clip.bones.iter().zip(&self.joints) {
+        for ((bone, &(offset, keyed)), &parent) in
+            clip.bones.iter().zip(&self.joints).zip(&self.parents)
+        {
             let local = if keyed {
                 bone.fk(|k| self.values[offset + k])
             } else {
@@ -740,6 +752,14 @@ impl ForwardPlayback {
             };
             let matrix = mul(parent.map_or(ID, |j| self.matrices[j]), local);
             self.matrices.push(matrix);
+        }
+        if !self.goals.is_empty() {
+            let goals = self.goals.iter().map(|&(i, offset)| {
+                (i, std::array::from_fn(|k| self.values[offset + k]))
+            });
+            clip.solve_ik(frame, &self.parents, &mut self.matrices, goals);
+        }
+        for (&(offset, _), matrix) in self.joints.iter().zip(&self.matrices) {
             self.values[offset + 6..offset + 18].copy_from_slice(matrix.as_flattened());
         }
     }
@@ -786,16 +806,35 @@ impl Clip {
             });
             matrices.push(mul(parent.map_or(ID, |j| matrices[j]), local));
         }
+        let goals = ik.into_iter().enumerate().filter_map(|(i, slot)| {
+            let p = &pose[slot?];
+            Some((i, std::array::from_fn(|j| p["values"][j].as_f64().unwrap())))
+        });
+        self.solve_ik(frame, &parents, &mut matrices, goals);
+        for ((b, m), slot) in self.bones.iter().zip(matrices).zip(fk) {
+            if let Some(slot) = slot {
+                pose[slot]["matrix"] = json!(m);
+            } else {
+                pose.push(json!({"kind":"bone","target":b.id,"values":[0,0,0,0,0,0],"matrix":m}));
+            }
+        }
+    }
+
+    fn solve_ik(
+        &self,
+        frame: f64,
+        parents: &[Option<usize>],
+        matrices: &mut [Matrix],
+        goals: impl Iterator<Item = (usize, V)>,
+    ) {
         let mut moved = vec![false; matrices.len()];
         // Cyclic coordinate descent: update all descendants, including siblings
         // attached to a rotated joint, with the same pivot correction.
-        for (i, b) in self.bones.iter().enumerate() {
+        for (i, goal) in goals {
+            let b = &self.bones[i];
             if b.chain == 0 {
                 continue;
             }
-            let Some(slot) = ik[i] else { continue };
-            let p = &pose[slot];
-            let goal = std::array::from_fn(|j| p["values"][j].as_f64().unwrap());
             let mix = match (
                 b.mixes.range(..=frame.floor() as u32).next_back(),
                 b.mixes.range(frame.ceil() as u32..).next(),
@@ -880,13 +919,6 @@ impl Clip {
                         }
                     }
                 }
-            }
-        }
-        for ((b, m), slot) in self.bones.iter().zip(matrices).zip(fk) {
-            if let Some(slot) = slot {
-                pose[slot]["matrix"] = json!(m);
-            } else {
-                pose.push(json!({"kind":"bone","target":b.id,"values":[0,0,0,0,0,0],"matrix":m}));
             }
         }
     }
