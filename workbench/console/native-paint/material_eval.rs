@@ -986,6 +986,11 @@ impl Tile<'_> {
         self.slots.push(field);
     }
 
+    fn publish_image(&mut self, result: Vec<[f64; 5]>) {
+        let pixels = self.arena.doubles(result.into_flattened(), 5);
+        self.slots.extend([pixels, pixels.component(3), pixels.component(4)]);
+    }
+
     fn run(&mut self, plan: &Plan, images: &[GraphImage<'_>]) {
         for node in &plan.nodes {
             match node {
@@ -1057,8 +1062,16 @@ impl Tile<'_> {
                     self.slots.push(self.arena.floats(values, 1));
                 }
                 Node::Image(source, index, srgb) => {
-                    let uv = self.get(*source);
                     let image = &images[*index];
+                    // An external UV field may encode a transferred or tiled
+                    // layout. Only bypass implicit, unmodified centers.
+                    if matches!(source, Source::Uv) && self.uv.is_none() {
+                        if let Some(pixels) = image.sample_grid(self.size, self.indices, *srgb) {
+                            self.publish_image(pixels);
+                            continue;
+                        }
+                    }
+                    let uv = self.get(*source);
                     let mut result = Vec::<[f64; 5]>::with_capacity(self.count);
                     let success = unsafe {
                         image.sample(&uv.data, *srgb, &mut result.spare_capacity_mut()[..self.count])
@@ -1094,9 +1107,7 @@ impl Tile<'_> {
                             });
                         }
                     }
-                    let pixels = self.arena.doubles(result.into_flattened(), 5);
-                    self.slots
-                        .extend([pixels, pixels.component(3), pixels.component(4)]);
+                    self.publish_image(result);
                 }
                 Node::Separate(source) => {
                     let color = self.get(*source);

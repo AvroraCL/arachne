@@ -1848,6 +1848,50 @@ pub(crate) struct GraphImage<'a> {
 }
 
 impl GraphImage<'_> {
+    // A power-of-two atlas has exactly representable texel centers. For
+    // an integral image-to-atlas ratio, the half-texel shift lands on a
+    // single image texel (odd ratio) or four equal taps (even ratio).
+    pub(crate) fn sample_grid(
+        &self, [width, height]: [i64; 2], indices: &[i64], srgb: bool,
+    ) -> Option<Vec<[f64; 5]>> {
+        let side = usize::try_from(width).ok()?;
+        if width != height || !side.is_power_of_two() || self.width != self.height
+            || self.width > 8192 || self.width < side || self.width % side != 0
+            || indices.iter().any(|&i| i < 0 || i >= (side * side) as i64)
+        {
+            return None;
+        }
+        let step = self.width / side;
+        let shift = side.trailing_zeros();
+        let mask = side - 1;
+        let color = texture_decode_table(srgb);
+        let decode = |index| {
+            let [r, g, b, a] = self.texel(index);
+            [color[r as usize], color[g as usize], color[b as usize], LINEAR_BYTES[a as usize]].map(f64::from)
+        };
+        let read = |&index: &i64| {
+            let index = index as usize;
+            let x = (index & mask) * step + (step - 1) / 2;
+            let y = (mask - (index >> shift)) * step + (step - 1) / 2;
+            let first = y * self.width + x;
+            let p00 = decode(first);
+            let [r, g, b, a] = if step % 2 != 0 {
+                p00
+            } else {
+                let p01 = decode(first + 1);
+                let p10 = decode(first + self.width);
+                let p11 = decode(first + self.width + 1);
+                std::array::from_fn(|i| {
+                    let hi = p00[i] * 0.5 + p01[i] * 0.5;
+                    let lo = p10[i] * 0.5 + p11[i] * 0.5;
+                    hi * 0.5 + lo * 0.5
+                })
+            };
+            [r, g, b, a, linear_luminance64([r, g, b])]
+        };
+        Some(indices.iter().map(read).collect())
+    }
+
     pub(crate) fn texel(&self, index: usize) -> [u8; 4] {
         if self.bytes.len() == self.width * self.height {
             let gray = self.bytes[index];
@@ -1896,6 +1940,37 @@ unsafe fn sample_graph_texture(
         }};
     }
     if uv.kind == 0 { sample!(f32) } else { sample!(f64) }
+}
+
+#[test]
+fn aligned_graph_samples_match_center_uvs_for_partial_reversed_and_repeated_tiles() {
+    for edge in [8, 16, 24, 32, 128] {
+        for channels in [1, 4] {
+            let pixels: Vec<_> = (0..edge * edge * channels)
+                .map(|i| (i * 73 + (i / edge) * 11) as u8).collect();
+            let image = GraphImage { bytes: &pixels, width: edge, height: edge };
+            let ids = [15, 14, 1, 0, 63, 63, 59, 9, 34, 54, 16, 32];
+            let uv = ids.map(|i| [((i % 8) as f64 + 0.5) / 8., ((i / 8) as f64 + 0.5) / 8.]);
+            let coords = GraphSamples {
+                samples: uv.as_ptr().cast(), row_stride: 16, channel_stride: 8, kind: 1,
+            };
+            for srgb in [false, true] {
+                let mut expected = [MaybeUninit::uninit(); 12];
+                // The UV array contains one aligned f64 pair per output.
+                assert!(unsafe { image.sample(&coords, srgb, &mut expected) });
+                let actual = image.sample_grid([8; 2], &ids, srgb).unwrap();
+                for (pixel, reference) in actual.iter().zip(expected) {
+                    assert_eq!(pixel.map(f64::to_bits), unsafe { reference.assume_init() }.map(f64::to_bits));
+                }
+            }
+            assert!(image.sample_grid([8; 2], &[0, 64], true).is_none());
+            assert!(image.sample_grid([8; 2], &[0, 1 << 32], true).is_none());
+            assert!(image.sample_grid([8; 2], &[0, -1], true).is_none());
+            assert!(image.sample_grid([3; 2], &ids, true).is_none());
+            assert!(image.sample_grid([8, 16], &ids, true).is_none());
+            assert!(image.sample_grid([256; 2], &ids, true).is_none());
+        }
+    }
 }
 
 #[test]
