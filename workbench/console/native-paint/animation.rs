@@ -348,6 +348,12 @@ impl Clip {
         Self::prepare(serde_json::from_value(value).map_err(|_| "动画数据格式无效")?)
     }
 
+    /// Validate imported animation without cloning the editable JSON tree.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn read_ref(value: &Value) -> Result<Self, String> {
+        Self::prepare(Self::deserialize(value).map_err(|_| "动画数据格式无效")?)
+    }
+
     /// Decode only the animation and revision for CLI sampling. Some legacy
     /// numeric spellings require the editor's intermediate JSON representation.
     #[cfg(not(target_arch = "wasm32"))]
@@ -908,6 +914,31 @@ mod tests {
         json!({"start":1,"end":25,"fps":24,"tracks":[{"kind":"opacity","target":"a","keys":[
  {"frame":1,"values":[0.],"interpolation":mode},{"frame":25,"values":[1.],"interpolation":"linear"}]}]})
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn borrowed_rig_import_matches_owned_weights_and_validation() {
+        let mut data = json!({"start":1,"end":5,"fps":24,"bones":[
+            {"id":"A","name":"Root","object":"body","head":[0,0,0],"tail":[0,0,1],
+             "weight":0,"weights":{"2":0.8},"bindings":{"arm":{"weight":0,"weights":{"8":0.5}}}}
+        ],"shapes":[{"id":"S","name":"Blink","object":"body","deltas":{"1":[0,0,0.5]}}],
+        "tracks":[{"kind":"bone","target":"A","keys":[
+            {"frame":1,"values":[0,0,0,0,0,0],"interpolation":"linear"}
+        ]}]});
+        let borrowed = Clip::read_ref(&data).unwrap();
+        let owned = Clip::read(data.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&borrowed).unwrap(),
+            serde_json::to_vec(&owned).unwrap()
+        );
+        for invalid in [json!([0, 0]), json!("bad row")] {
+            data["tracks"][0]["keys"][0]["values"] = invalid;
+            assert_eq!(
+                Clip::read_ref(&data).err().unwrap(),
+                Clip::read(data.clone()).err().unwrap()
+            );
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn project_sampling_checks_the_clip_and_keeps_the_editor_fallback() {

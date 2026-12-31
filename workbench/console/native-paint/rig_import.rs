@@ -367,8 +367,8 @@ pub(super) fn extract(input: &Path, out: &Path) -> Result<Option<Value>> {
     if rig.bones.is_empty() && rig.shapes.is_empty() {
         return Ok(None);
     }
-    let clip = motion::bake(&model, &source, &rig)?;
-    crate::animation::Clip::read(clip.clone())?;
+    let clip = motion::bake(&model, &source, rig)?;
+    crate::animation::Clip::read_ref(&clip)?;
     write_glb(out, &metadata, bin)?;
     Ok(Some(clip))
 }

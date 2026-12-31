@@ -157,17 +157,16 @@ fn push(track: &mut Value, frame: usize, mut values: Vec<f64>) -> Result<()> {
     keys.push(json!({"frame":frame,"values":values,"interpolation":"linear"}));
     Ok(())
 }
-pub(super) fn bake(model: &RegisteredGlb<'_>, src: &Value, rig: &Rig) -> Result<Value> {
+pub(super) fn bake(model: &RegisteredGlb<'_>, src: &Value, rig: Rig) -> Result<Value> {
     let bones = rig.bindings(model)?;
-    let shapes: Vec<_> = rig.shapes.iter().map(|s| &s.doc).collect();
     let mut tracks: Vec<_> = bones
         .iter()
         .map(|b| json!({"kind":"bone","target":b["id"],"keys":[]}))
         .collect();
     tracks.extend(
-        shapes
+        rig.shapes
             .iter()
-            .map(|s| json!({"kind":"shape","target":s["id"],"keys":[]})),
+            .map(|s| json!({"kind":"shape","target":s.doc["id"],"keys":[]})),
     );
     if tracks.is_empty() {
         return Err(BAD.into());
@@ -181,7 +180,7 @@ pub(super) fn bake(model: &RegisteredGlb<'_>, src: &Value, rig: &Rig) -> Result<
     let mut fps = 0usize;
     let mut takes = Vec::new();
     for anim in animations {
-        let curves = curves(model, anim, rig)?;
+        let curves = curves(model, anim, &rig)?;
         for c in &curves {
             for pair in c.times.windows(2) {
                 fps = fps.max((1. / (pair[1] - pair[0])).round().min(120.) as usize);
@@ -276,7 +275,12 @@ pub(super) fn bake(model: &RegisteredGlb<'_>, src: &Value, rig: &Rig) -> Result<
     } else {
         first - 1
     };
-    Ok(
-        json!({"bones":bones,"shapes":shapes,"tracks":tracks,"clips":clips,"start":1,"end":end,"fps":fps}),
-    )
+    // Move the baked keys and weights into the document. Passing the arrays
+    // through json! would recursively serialize every Value a second time.
+    let mut clip = json!({"bones":null,"shapes":null,"tracks":null,"clips":null,"start":1,"end":end,"fps":fps});
+    clip["bones"] = Value::Array(bones);
+    clip["shapes"] = Value::Array(rig.shapes.into_iter().map(|s| s.doc).collect());
+    clip["tracks"] = Value::Array(tracks);
+    clip["clips"] = Value::Array(clips);
+    Ok(clip)
 }
