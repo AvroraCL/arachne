@@ -394,8 +394,9 @@ export function createSession(project,getView,error,previewPending){
     const {start,end,step,count}=framePlan(snapshot,options);
     exportSide=sequenceResolution(doc(),width,height,true,view);
     const liveCamera=clip.tracks.some(t=>t.kind==='camera'&&!t.muted&&(!clip.tracks.some(o=>o.solo)||t.solo));
-    const stamp=JSON.stringify([projectId,doc().revision,doc().textureSetName,width,height,options,clip,
-      liveCamera?null:preCut||view.readCamera(),view.animationSettings?.(),doc().paint.renderOptics]);
+    const settings=[projectId,doc().revision,doc().textureSetName,width,height,options,clip,
+      liveCamera?null:preCut||view.readCamera(),view.animationSettings?.(),doc().paint.renderOptics];
+    const stamp=options.resume?JSON.stringify(settings):undefined;
     exporting=true;cancelled=false;
     try{
       const {exportFrames}=await import('./animation-export.mjs');
@@ -433,12 +434,15 @@ export function createSession(project,getView,error,previewPending){
             previous=n;
             let poses=[pose],times;
             if(blur>1){
-              // Batch all shutter samples in one Rust call. At the clip edges and
+              // Reuse the prepared Rust rig across shutter samples. At the clip edges and
               // on camera cuts, hold the center pose for the unavailable half.
               const delta=shutter/blur,holdLeft=n===start||cuts.some(m=>m.frame===n);
               const holdRight=n===end,left=holdLeft?blur/2:0,right=holdRight?blur/2:0;
               const first=n+(left+.5-blur/2)*delta,count=blur-left-right;
-              const samples=count?animationFrames(windowAt(first,count,delta),first,count,delta):[];
+              const samples=Array.from({length:count},(_,i)=>{
+                const at=first+i*delta;
+                return live.sample(at,null,true)??sampleAnimation(windowAt(at),at);
+              });
               if(preCut&&pose.some(p=>p.kind==='camera')){
                 for(const sub of samples)if(!sub.some(p=>p.kind==='camera'))
                   sub.push({kind:'camera',target:'view',values:preCut});

@@ -239,13 +239,18 @@ try{
     async function run(mode){
       const animation={start:1,end:5,fps:24,tracks:[]};
       const paint={animation};
-      if(mode==='ocean')paint.renderLighting={world:{ocean:{}}};
+      if(mode==='dense')animation.tracks.push({kind:'object',target:'*',keys:Array.from({length:8192},(_,i)=>({
+        frame:i,values:[i,0,0,0,0,0,1,1,1],interpolation:'linear'
+      }))});
+      else if(mode==='ocean')paint.renderLighting={world:{ocean:{}}};
       else if(mode!=='static')animation.simulation={kind:0,n:24,frames:48,fps:24,seed:1,gravity:9.81,wind:.1};
-      if(mode==='cut')animation.markers=[{name:'Cut',frame:3,camera:[2,1,2,0,0,0,0,1,0,30,2,0]}];
+      if(mode==='cut'||mode==='dense')animation.markers=[{name:'Cut',frame:3,camera:[2,1,2,0,0,0,0,1,0,30,2,0]}];
       const project={document:{id:'shutter',revision:1,paint},subscribe:()=>()=>{}};
       let times=[],time;
       const view={readCamera:()=>({eye:[1,1,1],target:[0,0,0],up:[0,1,0],fov:40,orthoHeight:2}),prepareSimulation(){},setAnimationPaint(){},
-        animationFrame(_pose,_playing,_clip,frame){time=frame;},
+        animationFrame(pose,_playing,_clip,frame){
+          time=mode==='dense'&&pose?pose.find(p=>p.kind==='object').values[0]:frame;
+        },
         beginAnimationExport(){return {draw(canvas){
           times.push(time);
           const ctx=canvas.getContext('2d');
@@ -268,18 +273,18 @@ try{
         return {mode,full,partial,resumed,trim:times,matched:JSON.stringify(reference)===JSON.stringify(saved)};
       }finally{detach();}
     }
-    return [await run('physics'),await run('ocean'),await run('cut'),await run('static')];
+    return [await run('physics'),await run('ocean'),await run('cut'),await run('dense'),await run('static')];
   });
   for(const {mode,full,partial,resumed,trim,matched} of shutter){
     assert.ok(matched,mode+' PNG data changed after resume');
     if(mode==='static'){assert.deepEqual(full,[1]);continue;}
-    const left=mode==='cut'?3:2.75;
+    const left=mode==='cut'||mode==='dense'?3:2.75;
     assert.deepEqual(full,[1,1.25,1.75,2.25,left,3.25,3.75,4.25,4.75,5]);
     assert.deepEqual(partial,full.slice(0,4),'cancelling before frame 3 must skip both shutter samples');
     assert.deepEqual(partial.concat(resumed),full);
     assert.deepEqual(trim,[2,2.25,left,3.25,3.75,4]);
   }
-  console.log('PASS physics and ocean shutter samples respect export boundaries, cuts and interrupted PNG resumes');
+  console.log('PASS dense animation, physics and ocean shutter samples respect export boundaries, cuts and interrupted PNG resumes');
   const header=Buffer.from(cases.header);
   assert.equal(header.readUInt32BE(header.indexOf('mvhd')+20),5);
   assert.deepEqual(Array.from({length:6},(_,i)=>header.readUInt32BE(header.indexOf('stts')+4+i*4)),[0,2,1,3,1,2]);
