@@ -163,32 +163,31 @@ pub fn run(
             json!({"project":id,"revision":result["revision"],"animation":result["paint"]["animation"]}),
         );
     }
-    let mut doc = workbench.request(&root, None)?;
-    let value = doc["paint"]["animation"].take();
-    let clip = if value.is_null() {
-        json!({"start":1,"end":120,"fps":24,"tracks":[]})
-    } else {
-        value
-    };
+    if args.frame.is_none() && args.frames.is_none() {
+        let mut doc = workbench.request(&root, None)?;
+        let value = doc["paint"]["animation"].take();
+        return Ok(if value.is_null() {
+            json!({"start":1,"end":120,"fps":24,"tracks":[]})
+        } else {
+            value
+        });
+    }
+    let (clip, revision) = Clip::read_project(workbench.project_json(&id)?.as_ref())?;
     if let Some(frame) = args.frame {
-        let clip = Clip::read(clip)?;
         let frame = match args.clip {
             Some(name) => clip.clip_frame(&name, frame)?,
             None => frame,
         };
         return Ok(clip.sample(frame as f64));
     }
-    if let Some(range) = args.frames {
-        let clip = Clip::read(clip)?;
-        let revision = doc["revision"].as_u64().ok_or("缺少工程修订号")?;
-        let mut result = json!({"project":id,"revision":revision,"fps":clip.fps});
-        if let Some(name) = &args.clip {
-            result["clip"] = json!(name);
-        }
-        result["frames"] = range.sample(&clip, args.clip.as_deref())?;
-        return Ok(result);
+    let range = args.frames.ok_or("缺少采样范围")?;
+    let revision = revision.ok_or("缺少工程修订号")?;
+    let mut result = json!({"project":id,"revision":revision,"fps":clip.fps});
+    if let Some(name) = &args.clip {
+        result["clip"] = json!(name);
     }
-    Ok(clip)
+    result["frames"] = range.sample(&clip, args.clip.as_deref())?;
+    Ok(result)
 }
 
 #[cfg(test)]

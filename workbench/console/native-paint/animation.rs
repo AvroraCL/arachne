@@ -348,6 +348,37 @@ impl Clip {
         Self::prepare(serde_json::from_value(value).map_err(|_| "动画数据格式无效")?)
     }
 
+    /// Decode only the animation and revision for CLI sampling. Some legacy
+    /// numeric spellings require the editor's intermediate JSON representation.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read_project(raw: &serde_json::value::RawValue) -> Result<(Self, Option<u64>), String> {
+        #[derive(Deserialize)]
+        struct Project {
+            #[serde(default)]
+            revision: Value,
+            paint: Option<Paint>,
+        }
+        #[derive(Deserialize)]
+        struct Paint {
+            animation: Option<Clip>,
+        }
+        let blank = || json!({"start":1,"end":120,"fps":24,"tracks":[]});
+        match serde_json::from_str::<Project>(raw.get()) {
+            Ok(doc) => {
+                let clip = match doc.paint.and_then(|p| p.animation) {
+                    Some(clip) => Self::prepare(clip)?,
+                    None => Self::read(blank())?,
+                };
+                Ok((clip, doc.revision.as_u64()))
+            }
+            Err(_) => {
+                let mut doc: Value = serde_json::from_str(raw.get()).map_err(|_| "动画数据格式无效")?;
+                let clip = doc.pointer_mut("/paint/animation").map(Value::take).unwrap_or_default();
+                Ok((Self::read(if clip.is_null() { blank() } else { clip })?, doc["revision"].as_u64()))
+            }
+        }
+    }
+
     /// Use the same validation as the editor without building two generic
     /// JSON trees for dense animation. A legacy numeric spelling that cannot
     /// be decoded directly still goes through the normal editor import.
@@ -851,6 +882,32 @@ mod tests {
     fn clip(mode: &str) -> Value {
         json!({"start":1,"end":25,"fps":24,"tracks":[{"kind":"opacity","target":"a","keys":[
  {"frame":1,"values":[0.],"interpolation":mode},{"frame":25,"values":[1.],"interpolation":"linear"}]}]})
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn project_sampling_checks_the_clip_and_keeps_the_editor_fallback() {
+        let read = |doc: Value| {
+            let raw = serde_json::value::to_raw_value(&doc).unwrap();
+            Clip::read_project(&raw)
+        };
+        let (empty, revision) = read(json!({"paint": {}, "revision": 7})).unwrap();
+        assert_eq!(revision, Some(7));
+        assert_eq!((empty.start, empty.end, empty.fps), (1, 120, 24));
+        assert_eq!(empty.sample(60.), json!([]));
+
+        let data = orbit_clip();
+        let expected = Clip::read(data.clone()).unwrap();
+        let (actual, revision) = read(json!({"paint":{"animation":data}, "source":{"label":"demo"}})).unwrap();
+        assert_eq!(revision, None);
+        assert_eq!(actual.sample(12.5), expected.sample(12.5));
+        // The old Value reader uses the final occurrence of a repeated field.
+        let legacy = r#"{"paint":{"animation":{"start":0,"start":1,"end":24,"fps":24,"tracks":[]}}}"#;
+        let raw = serde_json::from_str(legacy).unwrap();
+        assert_eq!(Clip::read_project(raw).unwrap().0.start, 1);
+        let mut invalid = clip("linear");
+        invalid["tracks"][0]["keys"][1]["frame"] = json!(1);
+        assert!(read(json!({"paint":{"animation":invalid}})).is_err());
+        assert!(read(json!({"paint":{"animation":clip("unexpected")}})).is_err());
     }
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
