@@ -1297,7 +1297,8 @@ export function createPaintModeling(report, project = {}) {
     if (!active || gesture || saving || !object) return null;
     const bounds = new THREE.Box3();
     if (mode === 'edit' && selected.size) {
-      for (const {mesh,indices} of selected.values()) {
+      // Bounds depend on mesh-local vertices, not repeated edge and face corners.
+      for (const {mesh,indices} of selected.vertexRuns()) {
         extendModelVertexBounds(bounds,mesh.geometry.attributes.position,indices,mesh.matrixWorld);
       }
     } else {
