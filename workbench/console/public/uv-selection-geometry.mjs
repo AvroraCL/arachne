@@ -3250,22 +3250,23 @@ export function seamTopology(faces,first,end){
 }
 
 export function bakeMotionBatch(clip,start,count){
-  return projectReply('bake_motion',{clip,start,count},bytes=>{
-    if(bytes[0]===123)return readProjectJSON(bytes);
-    if(bytes.length<8||decoder.decode(bytes.subarray(0,4))!=='TRS1')throw Error('动画烘焙格式错误');
-    const end=8+new DataView(bytes.buffer,bytes.byteOffset,8).getUint32(4,true);
-    const names=JSON.parse(decoder.decode(bytes.subarray(8,end)));
-    const data=new Float64Array(bytes.slice(Math.ceil(end/8)*8).buffer);
-    let cursor=0;
-    const channels=names.map(([kind,id])=>{
-      const stride=kind==='shape'?1:kind==='bone'?7:10;
-      const offset=cursor;
-      cursor+=stride*count;
-      return {kind,id,stride,values:data.subarray(offset,cursor)};
-    });
-    if(cursor!==data.length)throw Error('动画烘焙长度错误');
-    return channels;
+  return projectReply('bake_motion',{clip,start,count},bytes=>decodeMotionChannels(bytes,count));
+}
+function decodeMotionChannels(bytes,count){
+  if(bytes[0]===123)return readProjectJSON(bytes);
+  if(bytes.length<8||decoder.decode(bytes.subarray(0,4))!=='TRS1')throw Error('动画烘焙格式错误');
+  const end=8+new DataView(bytes.buffer,bytes.byteOffset,8).getUint32(4,true);
+  const names=JSON.parse(decoder.decode(bytes.subarray(8,end)));
+  const data=new Float64Array(bytes.slice(Math.ceil(end/8)*8).buffer);
+  let cursor=0;
+  const channels=names.map(([kind,id])=>{
+    const stride=kind==='shape'?1:kind==='bone'?7:10;
+    const offset=cursor;
+    cursor+=stride*count;
+    return {kind,id,stride,values:data.subarray(offset,cursor)};
   });
+  if(cursor!==data.length)throw Error('动画烘焙长度错误');
+  return channels;
 }
 
 // SKW1 contains either a packed adjacency table or (vertex, bone, weight)
@@ -3442,7 +3443,7 @@ export function openMotionSampler(clip){
       let length=0;
       for(const i of indices){
         const {keys}=tracks[i];
-        if(!keys.length)return false;
+        if(!keys.length||!Array.isArray(keys[0].values))return false;
         length+=2+keys.length*(1+keys[0].values.length);
       }
       const rows=coordinates(length);
@@ -3451,12 +3452,22 @@ export function openMotionSampler(clip){
         const {keys}=tracks[i];
         rows[at++]=i;rows[at++]=keys.length;
         for(const key of keys){
-          if(key.values.length!==keys[0].values.length)return false;
+          // Typed arrays would silently coerce missing or non-numeric input.
+          if(!Number.isInteger(key.frame)||!Array.isArray(key.values)||key.values.length!==keys[0].values.length)return false;
           rows[at++]=key.frame;
-          rows.set(key.values,at);at+=key.values.length;
+          for(const value of key.values){
+            if(!Number.isFinite(value))return false;
+            rows[at++]=value;
+          }
         }
       }
       return !!kernel.slide_motion(state,rows.byteOffset,at);
+    },
+    bake(start,count){
+      if(!state)throw Error('动画采样已关闭');
+      if(!kernel.bake_window||!Number.isInteger(start)||start<0||start>100000||
+        !Number.isInteger(count)||count<1||count>128)return null;
+      return kernelReply(kernel.bake_window(state,start,count),bytes=>decodeMotionChannels(bytes,count));
     },
     sample(frame,draft){
       if(!state)throw Error('动画采样已关闭');

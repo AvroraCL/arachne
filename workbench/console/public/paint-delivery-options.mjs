@@ -303,20 +303,25 @@ export function liveMotion(clip,windowAt=motionWindow(clip)){
   let state,first,last,closed=false;
   const sliding=slidingWindows.get(windowAt);
   const span=Math.min(32,Math.ceil(4096/Math.max(1,clip.tracks.length,clip.bones?.length||0)));
+  function prepare(frame,count,windowSize=count){
+    if(closed)throw Error('动画采样已关闭');
+    if(!state||frame<first||frame+(count-1)>last){
+      const window=windowAt(frame,windowSize);
+      if(!state||sliding?.clip!==clip||!state.slide(window.tracks,sliding.indices)){
+        state?.close();state=null;
+        state=openMotionSampler(motionData(window));
+      }
+      first=window===clip?-Infinity:frame;
+      last=window===clip?Infinity:frame+windowSize-1;
+    }
+    return state;
+  }
   return {
     sample(frame,draft,playing=false){
-      if(closed)throw Error('动画采样已关闭');
-      if(!state||frame<first||frame>last){
-        const count=playing?span:1;
-        const window=windowAt(frame,count);
-        if(!state||sliding?.clip!==clip||!state.slide(window.tracks,sliding.indices)){
-          state?.close();state=null;
-          state=openMotionSampler(motionData(window));
-        }
-        first=window===clip?-Infinity:frame;
-        last=window===clip?Infinity:frame+count-1;
-      }
-      return state?.sample(frame,draft)??null;
+      return prepare(frame,1,playing?span:1)?.sample(frame,draft)??null;
+    },
+    bake(start,count){
+      return prepare(start,count)?.bake(start,count)??motionChannels(windowAt(start,count),start,count);
     },
     close(){state?.close();state=null;closed=true;}
   };

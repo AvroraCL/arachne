@@ -3,7 +3,7 @@ import {base64Blocks} from './base64-blocks.mjs';
 import {capacity} from './uv-selection-geometry.mjs';
 import * as T from 'three';
 import {prepareRig,applyRigOffsets,addGltfMeshes} from './animation-rig-data.mjs';
-import {motionChannels,motionWindow} from './paint-delivery-options.mjs';
+import {liveMotion} from './paint-delivery-options.mjs';
 
 const RAD=Math.PI/180;
 const zUp=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),Math.PI/2);
@@ -38,7 +38,7 @@ export async function writeMotion(clip,type,data){
   const shapes=new Map(clip.shapes?.map(s=>[s.id,[]]));
   const rows=new Map(),names=new Set();
   const bones=new Map(clip.bones?.map(b=>[b.id,b]));
-  const windowAt=motionWindow({...clip,markers:[]});
+  const sampler=liveMotion({...clip,markers:[]});
   const step=Math.max(1,Math.min(64,Math.floor(8192/Math.max(1,clip.tracks.length+bones.size))));
   let rig,lastYield=performance.now();
   async function bake({start:first,end}){
@@ -48,7 +48,7 @@ export async function writeMotion(clip,type,data){
     if(count*(rows.size-Number(rows.has('rest')))>500000)throw Error('烘焙帧数过多，请缩短帧范围');
     for(let start=first;start<=end;start+=step){
       const n=Math.min(step,end-start+1);
-      const channels=motionChannels(windowAt(start,n),start,n);
+      const channels=sampler.bake(start,n);
       // Muted shapes are still valid morph targets with zero influence.
       if(data)for(const values of shapes.values())for(let i=0;i<n;i++)values.push(0);
       for(const {kind,id:target,stride,values:v} of channels){
@@ -90,10 +90,12 @@ export async function writeMotion(clip,type,data){
     return Array.from({length:count},(_,i)=>i/clip.fps);
   }
   const ranges=type!=='fbx'&&clip.clips?.length?clip.clips:[{name:'Motion',start:clip.start,end:clip.end}];
-  const times=await bake(ranges[0]);
-  const nodes=[...rows.values()];
-  if(type==='fbx')return fbx(nodes,times,rig);
-  return gltf(nodes,rig,ranges,times,bake);
+  try{
+    const times=await bake(ranges[0]);
+    const nodes=[...rows.values()];
+    if(type==='fbx')return fbx(nodes,times,rig);
+    return await gltf(nodes,rig,ranges,times,bake);
+  }finally{sampler.close();}
 }
 
 async function gltf(rows,rig,ranges,firstTimes,bake){

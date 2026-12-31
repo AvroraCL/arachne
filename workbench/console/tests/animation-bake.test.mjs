@@ -36,3 +36,20 @@ test('batch motion channels equal individual solved frames for reordered, unkeye
     }
   }
 });
+
+test('baking uses camera cuts as driver inputs without adding camera or moving implicit joints',()=>{
+  const object={kind:'object',target:'body',keys:[key(1,1,0,0,0,0,0,1,1,1)]};
+  const camera=clip.tracks[1];
+  const source={...clip,markers:[{frame:3,name:'Cut',camera:[4,1,3,0,0,0,0,1,0,40,2,1]}],
+    drivers:[{kind:'object',target:'body',index:0,sourceKind:'camera',source:'view',sourceIndex:0,expression:'x * 2',muted:false}]};
+  for(const [tracks,expected] of [
+    [[object],[1,1,8,8]],
+    [[object,camera],[0,0,8,8]],
+    [[object,{...camera,muted:true}],[1,1,1,1]],
+    [[{...object,solo:true}],[1,1,1,1]]
+  ]){
+    const rows=motionChannels({...source,tracks},1,4);
+    assert.deepEqual(rows.map(r=>r.id),['body','arm','hand','tip']);
+    assert.deepEqual([0,10,20,30].map(i=>rows[0].values[i]),expected);
+  }
+});

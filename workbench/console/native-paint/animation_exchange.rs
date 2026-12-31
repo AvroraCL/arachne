@@ -125,39 +125,52 @@ fn append_object(out: &mut Vec<f64>, values: [f64; 9]) {
 }
 
 impl PackedPlayback {
-    fn bake(
-        &mut self,
-        clip: &Clip,
-        frames: std::ops::Range<u32>,
-        names: &[(String, String)],
-        channels: &mut [Vec<f64>],
-    ) -> Result<(), String> {
+    fn bake(&mut self, clip: &Clip, frames: std::ops::Range<u32>) -> Result<Vec<u8>, String> {
         enum Source {
             Bone(usize),
             Object(usize),
             Shape(usize),
         }
-        let mut offsets = HashMap::new();
+        let bad = "动画烘焙数据异常";
+        let bones: HashMap<_, _> = clip
+            .bones
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id.as_str(), i))
+            .collect();
+        let mut names = Vec::new();
+        let mut sources = Vec::new();
         for &(index, offset) in &self.tracks {
             let t = &clip.tracks[index];
-            if t.kind == "object" || t.kind == "shape" {
-                offsets.insert((t.kind.as_str(), t.target.as_str()), offset);
+            let source = match t.kind.as_str() {
+                "bone" => Source::Bone(*bones.get(t.target.as_str()).ok_or(bad)?),
+                "object" => Source::Object(offset),
+                "shape" => Source::Shape(offset),
+                _ => continue,
+            };
+            names.push((t.kind.as_str(), t.target.as_str()));
+            sources.push(source);
+        }
+        for (i, &(_, keyed)) in self.joints.iter().enumerate() {
+            if !keyed {
+                names.push(("bone", clip.bones[i].id.as_str()));
+                sources.push(Source::Bone(i));
             }
         }
-        for (i, bone) in clip.bones.iter().enumerate() {
-            offsets.insert(("bone", bone.id.as_str()), i);
+        if names.len() * frames.len() > 500000 {
+            return Err("烘焙帧数过多，请缩短帧范围".into());
         }
-        let mut sources = Vec::with_capacity(names.len());
-        for (kind, id) in names {
-            let &index = offsets
-                .get(&(kind.as_str(), id.as_str()))
-                .ok_or("动画烘焙数据异常")?;
-            sources.push(match kind.as_str() {
-                "bone" => Source::Bone(index),
-                "shape" => Source::Shape(index),
-                _ => Source::Object(index),
-            });
-        }
+        let mut channels: Vec<Vec<f64>> = sources
+            .iter()
+            .map(|s| {
+                let stride = match s {
+                    Source::Bone(_) => 7,
+                    Source::Shape(_) => 1,
+                    Source::Object(_) => 10,
+                };
+                Vec::with_capacity(frames.len() * stride)
+            })
+            .collect();
         for frame in frames {
             self.evaluate(clip, frame as f64);
             for (source, out) in sources.iter().zip(channels.iter_mut()) {
@@ -173,7 +186,18 @@ impl PackedPlayback {
                 }
             }
         }
-        Ok(())
+        let header = serde_json::to_vec(&names).map_err(|_| bad)?;
+        let mut bytes = b"TRS1".to_vec();
+        bytes.extend((header.len() as u32).to_le_bytes());
+        bytes.extend(header);
+        bytes.resize(bytes.len().next_multiple_of(8), 0);
+        for n in channels.into_iter().flatten() {
+            if !n.is_finite() {
+                return Err(bad.into());
+            }
+            bytes.extend(n.to_le_bytes());
+        }
+        Ok(bytes)
     }
 }
 
@@ -196,90 +220,19 @@ impl Clip {
                     "无效的烘焙批次"
                 }
             })?;
-        let clip = Self::prepare(clip)?;
-        if !(1..=128).contains(&count) || start < clip.start || start + count - 1 > clip.end {
+        Self::prepare(clip)?.bake_window(start, count)
+    }
+
+    pub(in crate::animation) fn bake_window(&self, start: u32, count: u32) -> Result<Vec<u8>, String> {
+        if !(1..=128).contains(&count)
+            || start < self.start
+            || start > self.end
+            || count - 1 > self.end - start
+        {
             return Err("烘焙帧范围无效".into());
         }
-        let bones: HashMap<_, _> = clip.bones.iter().map(|b| (b.id.as_str(), b)).collect();
-        let mut names = Vec::new();
-        let mut channels: Vec<Vec<f64>> = Vec::new();
-        let bad = "动画烘焙数据异常";
-        for frame in start..start + count {
-            let sample = clip.sample(frame as f64);
-            let pose = sample.as_array().ok_or(bad)?;
-            let mut matrices = HashMap::with_capacity(bones.len());
-            for p in pose.iter().filter(|v| v["kind"] == "bone") {
-                let m: Matrix = serde_json::from_value(p["matrix"].clone()).map_err(|_| bad)?;
-                matrices.insert(p["target"].as_str().ok_or(bad)?, m);
-            }
-            let mut index = 0;
-            for p in pose {
-                let kind = p["kind"].as_str().ok_or(bad)?;
-                if !matches!(kind, "bone" | "object" | "shape") {
-                    continue;
-                }
-                let id = p["target"].as_str().ok_or(bad)?;
-                if frame == start {
-                    if (index + 1) * count as usize > 500000 {
-                        return Err("烘焙帧数过多，请缩短帧范围".into());
-                    }
-                    names.push((kind.to_owned(), id.to_owned()));
-                    channels.push(Vec::with_capacity(
-                        count as usize
-                            * match kind {
-                                "bone" => 7,
-                                "shape" => 1,
-                                _ => 10,
-                            },
-                    ));
-                }
-                let name = names.get(index).ok_or(bad)?;
-                if name.0 != kind || name.1 != id {
-                    return Err(bad.into());
-                }
-                let out = &mut channels[index];
-                index += 1;
-                match kind {
-                    "shape" => out.push(p["values"][0].as_f64().ok_or(bad)?),
-                    "bone" => {
-                        let b = bones.get(id).ok_or(bad)?;
-                        let m = matrices[id];
-                        let parent = if b.parent.is_empty() {
-                            None
-                        } else {
-                            Some(*matrices.get(b.parent.as_str()).ok_or(bad)?)
-                        };
-                        append_joint(out, m, parent, b.head)?;
-                    }
-                    _ => append_object(
-                        out,
-                        serde_json::from_value(p["values"].clone()).map_err(|_| bad)?,
-                    ),
-                }
-            }
-            if index != channels.len() {
-                return Err(bad.into());
-            }
-            // Reuse the first frame's channel order through this immutable
-            // batch. Camera cuts stay on clip.sample.
-            if frame == start && count > 1 {
-                if let Some(mut plan) = PackedPlayback::prepare(&clip, &sample) {
-                    plan.bake(&clip, start + 1..start + count, &names, &mut channels)?;
-                    break;
-                }
-            }
-        }
-        let header = serde_json::to_vec(&names).map_err(|_| bad)?;
-        let mut bytes = b"TRS1".to_vec();
-        bytes.extend((header.len() as u32).to_le_bytes());
-        bytes.extend(header);
-        bytes.resize(bytes.len().next_multiple_of(8), 0);
-        for n in channels.into_iter().flatten() {
-            if !n.is_finite() {
-                return Err(bad.into());
-            }
-            bytes.extend(n.to_le_bytes());
-        }
-        Ok(bytes)
+        PackedPlayback::prepare(self)
+            .ok_or("动画烘焙数据异常")?
+            .bake(self, start..start + count)
     }
 }

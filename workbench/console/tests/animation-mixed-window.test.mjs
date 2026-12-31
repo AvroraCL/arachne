@@ -58,3 +58,27 @@ test('main interpolation and remapped strip curves retain independent key domain
     assert.deepEqual(animationFrames(part,first,10,step),animationFrames(mixed,first,10,step));
   }
 });
+
+test('one sampler bakes overlapping ranges in either order and can resume playback',()=>{
+  const live=liveMotion(clip);
+  try{
+    assert.deepEqual(live.sample(45.5,null,true),sampleAnimation(clip,45.5));
+    for(const [start,count] of [[46,64],[110,16],[49,5],[48,16],[16999,2],[1,32]]){
+      assert.deepEqual(live.bake(start,count),motionChannels(clip,start,count));
+    }
+    assert.throws(()=>live.bake(17000,2),/烘焙帧范围无效/);
+    assert.deepEqual(live.sample(30.5),sampleAnimation(clip,30.5));
+  }finally{live.close();}
+  assert.throws(()=>live.bake(10,1),/采样已关闭/);
+});
+
+test('a bad key in a later window reports the original error instead of coercing null to zero',()=>{
+  const keys=dense.keys.slice();
+  keys[100]=key(201,null);
+  const live=liveMotion({...clip,tracks:[{...dense,keys},target]});
+  try{
+    live.bake(1,8);
+    assert.throws(()=>live.bake(201,8),/动画数据格式无效/);
+    assert.equal(live.bake(1,8).length,2);
+  }finally{live.close();}
+});

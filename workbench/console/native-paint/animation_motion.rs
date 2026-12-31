@@ -647,11 +647,11 @@ impl Bone {
     }
 }
 
-// The first ordinary sample establishes the wire layout. Sliding a window
-// only changes key data, so later samples can reuse offsets and parent indices.
-// Camera cuts can add a new row or remove aim metadata, so stay on sample().
+// Wire order is active tracks, then unkeyed joints in rig order. Sliding
+// only replaces key data, so offsets and parent indices remain valid.
 #[cfg(target_arch = "wasm32")]
 pub(super) struct PackedPlayback {
+    solo: bool,
     tracks: Vec<(usize, usize)>,
     joints: Vec<(usize, bool)>,
     parents: Vec<Option<usize>>,
@@ -662,10 +662,7 @@ pub(super) struct PackedPlayback {
 
 #[cfg(target_arch = "wasm32")]
 impl PackedPlayback {
-    pub(super) fn prepare(clip: &Clip, layout: &Value) -> Option<Self> {
-        if clip.markers.iter().any(|m| m.camera.is_some()) {
-            return None;
-        }
+    pub(super) fn prepare(clip: &Clip) -> Option<Self> {
         let indices: HashMap<_, _> = clip
             .bones
             .iter()
@@ -676,45 +673,43 @@ impl PackedPlayback {
         let mut tracks = Vec::new();
         let mut goals = Vec::new();
         let solo = clip.tracks.iter().any(|t| t.solo);
-        let mut active = clip
+        let active = clip
             .tracks
             .iter()
             .enumerate()
             .filter(|(_, t)| !t.muted && (!solo || t.solo));
         let mut size = 0;
-        for row in layout.as_array()? {
-            let keyed = if let Some((index, track)) = active.next() {
-                if row["kind"] != track.kind || row["target"] != track.target {
-                    return None;
+        for (index, track) in active {
+            tracks.push((index, size));
+            if track.kind == "ik" {
+                let joint = *indices.get(track.target.as_str())?;
+                if clip.bones[joint].chain > 0 {
+                    goals.push((joint, size));
                 }
-                if track.kind == "ik" {
-                    let joint = *indices.get(track.target.as_str())?;
-                    if clip.bones[joint].chain > 0 {
-                        goals.push((joint, size));
-                    }
-                }
-                tracks.push((index, size));
-                true
-            } else {
-                false
-            };
-            if row.get("matrix").is_some() {
-                let index = *indices.get(row["target"].as_str()?)?;
-                offsets[index] = Some((size, keyed));
+            } else if track.kind == "bone" {
+                let joint = *indices.get(track.target.as_str())?;
+                offsets[joint] = Some(size);
                 size += 12;
             }
-            // The preview stores component counts in its layout. The bake
-            // path passes its first evaluated pose with the channels intact.
-            size += match &row["values"] {
-                Value::Array(values) => values.len(),
-                count => count.as_u64()? as usize,
-            };
+            size += track.keys.first()?.values.len();
         }
+        let joints = offsets
+            .into_iter()
+            .map(|slot| match slot {
+                Some(offset) => (offset, true),
+                None => {
+                    let offset = size;
+                    size += 6 + 12;
+                    (offset, false)
+                }
+            })
+            .collect();
         // Overlapping chains must solve in rig order, independent of track order.
         goals.sort_unstable_by_key(|&(joint, _)| joint);
         Some(Self {
+            solo,
             tracks,
-            joints: offsets.into_iter().collect::<Option<_>>()?,
+            joints,
             parents: clip
                 .bones
                 .iter()
@@ -728,9 +723,8 @@ impl PackedPlayback {
 
     fn evaluate(&mut self, clip: &Clip, frame: f64) {
         if clip.layered() {
-            let active = self.tracks.iter().map(|&(i, _)| &clip.tracks[i]);
-            let mut rows: Vec<_> = active.clone().map(|t| t.at(frame)).collect();
-            clip.compose(frame, &mut rows, active);
+            // A cut can supply a temporary camera source to drivers.
+            let (rows, _) = clip.sampled_rows(frame, self.solo);
             for (&(_, offset), row) in self.tracks.iter().zip(rows) {
                 self.values[offset..offset + row.len()].copy_from_slice(&row);
             }

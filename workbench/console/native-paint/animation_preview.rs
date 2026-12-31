@@ -101,6 +101,10 @@ impl Preview {
         }
         Some(())
     }
+    pub(crate) fn bake(&self, start: u32, count: u32) -> Result<Vec<u8>, String> {
+        self.clip.bake_window(start, count)
+    }
+
     pub(crate) fn sample(&mut self, frame: f64, draft: &[u8]) -> Option<Vec<u8>> {
         if !frame.is_finite() {
             return None;
@@ -180,7 +184,10 @@ impl PoseWriter {
             serde_json::to_writer(&mut bytes, &pose).ok()?;
             self.layout = pose;
         }
-        self.plan = PackedPlayback::prepare(c, &self.layout).map(|plan| (draft, plan));
+        // Cuts can add a row or remove aim metadata from the wire layout.
+        if !c.markers.iter().any(|m| m.camera.is_some()) {
+            self.plan = PackedPlayback::prepare(c).map(|plan| (draft, plan));
+        }
         Some(bytes)
     }
 }

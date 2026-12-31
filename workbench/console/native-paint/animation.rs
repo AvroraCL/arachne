@@ -490,8 +490,7 @@ impl Clip {
             .iter()
             .filter(move |t| !t.muted && (!solo || t.solo))
     }
-    pub fn sample(&self, frame: f64) -> Value {
-        let solo = self.tracks.iter().any(|t| t.solo);
+    fn sampled_rows(&self, frame: f64, solo: bool) -> (Vec<Vec<f64>>, bool) {
         let cut = self
             .markers
             .iter()
@@ -510,13 +509,19 @@ impl Clip {
         {
             rows.push(camera.clone());
         }
-        self.compose(frame, &mut rows, active.clone());
+        self.compose(frame, &mut rows, active);
+        (rows, cut.is_some())
+    }
+
+    pub fn sample(&self, frame: f64) -> Value {
+        let solo = self.tracks.iter().any(|t| t.solo);
+        let (rows, cut) = self.sampled_rows(frame, solo);
         let mut result = Vec::with_capacity(rows.len());
         let mut rows = rows.into_iter();
-        for (t, values) in active.zip(rows.by_ref()) {
+        for (t, values) in self.active_tracks(solo).zip(rows.by_ref()) {
             let mut v =
                 json!({"kind":t.kind,"target":t.target,"parent":t.parent,"values":values});
-            if t.kind == "camera" && cut.is_none() {
+            if t.kind == "camera" && !cut {
                 if let Some(aim) = &t.aim {
                     v["aim"] = json!(aim);
                 }

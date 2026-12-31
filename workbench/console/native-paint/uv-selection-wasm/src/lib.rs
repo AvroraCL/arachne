@@ -1256,6 +1256,14 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn bake_window(state: &Preview, start: u32, count: u32) -> u64 {
+        match state.bake(start, count) {
+            Ok(value) => reply_bytes(value),
+            Err(error) => reply(&serde_json::json!({"error": error})),
+        }
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn sample_motion(
         state: &mut Preview, frame: f64, pointer: *const u8, length: usize,
     ) -> u64 {
