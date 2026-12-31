@@ -161,6 +161,60 @@ pub(super) struct Stroke {
     shape: SelectionShape,
 }
 
+type BrushBand = ([usize; 4], std::ops::Range<usize>);
+
+// A thin diagonal path can span most of the atlas while touching few pixels.
+// Bound each row band by the dabs that reach it. Material dabs are authored
+// explicitly (no interpolated spacing or scatter), so disjoint bands can use
+// slices of the original sequence and emit directly in ascending pixel order.
+fn brush_bands(
+    side: usize,
+    bounds: [usize; 4],
+    points: &[[f64; 3]],
+    radius: f64,
+) -> Option<Vec<BrushBand>> {
+    const ROWS: usize = 64;
+    let [top, bottom, left, right] = bounds;
+    let grid = side as f64;
+    // Leave larger dabs on the original, potentially GPU-backed path.
+    if radius * grid >= 16. || points.len() < 2 || bottom.saturating_sub(top) <= ROWS || right <= left
+        || (bottom - top) * (right - left) < 128 * 1024
+    {
+        return None;
+    }
+    let mut bands = Vec::with_capacity((bottom - top).div_ceil(ROWS));
+    for y in (top..bottom).step_by(ROWS) {
+        bands.push(([y, (y + ROWS).min(bottom), right, left], 0..0));
+    }
+    for (i, &[u, v, pressure]) in points.iter().enumerate() {
+        if pressure == 0. { continue; }
+        let y0 = (((1. - v - radius) * grid).floor() as usize).max(top);
+        let y1 = (((1. - v + radius) * grid).ceil() as usize).min(bottom);
+        let x0 = (((u - radius) * grid).floor() as usize).max(left);
+        let x1 = (((u + radius) * grid).ceil() as usize).min(right);
+        if x0 >= x1 || y0 >= y1 { continue; }
+        let range = (y0 - top) / ROWS..(y1 - top).div_ceil(ROWS);
+        for (rect, indices) in &mut bands[range] {
+            rect[2] = rect[2].min(x0);
+            rect[3] = rect[3].max(x1);
+            if indices.end == 0 { indices.start = i; }
+            indices.end = i + 1;
+        }
+    }
+    bands.retain(|(_, points)| !points.is_empty());
+    if bands.len() < 2 { return None; }
+    let mut area = 0;
+    let (mut x0, mut x1) = (right, left);
+    for &([y0, y1, l, r], ref points) in &bands {
+        x0 = x0.min(l);
+        x1 = x1.max(r);
+        // Penalize repeated scans of paths that double back many times.
+        area += (r - l) * (y1 - y0) + points.len() * 16;
+    }
+    let height = bands.last()?.0[1] - bands.first()?.0[0];
+    (area * 2 < height * (x1 - x0)).then_some(bands)
+}
+
 impl Stroke {
     pub(super) fn samples(
         &self,
@@ -208,32 +262,45 @@ impl Stroke {
             if points.is_empty() || !(1.0 / 4096.0..=0.125).contains(&radius) {
                 return Err("UV 笔触尺寸无效".into());
             }
-            let Some((frame, tile)) = rasterize_material_uv_brush(
-                side,
-                selection.bounds,
-                &points,
-                radius,
-                hardness,
-                self.opacity,
-            ) else {
-                return Ok((Vec::new(), Vec::new()));
+            let samples = |bounds, points: &[[f64; 3]]| {
+                let Some((frame, tile)) = rasterize_material_uv_brush(
+                    side,
+                    bounds,
+                    points,
+                    radius,
+                    hardness,
+                    self.opacity,
+                ) else {
+                    return (Vec::new(), Vec::new());
+                };
+                // The emitter reads immutable coverage in both passes.
+                unsafe {
+                    collect_samples(|ids, weights, count| {
+                        arachne_emit_uv_brush_v1(
+                            &frame,
+                            tile.as_ptr(),
+                            allowed.as_ptr(),
+                            selection.pixels(),
+                            &selection.window(),
+                            selection.weighted(),
+                            1.0,
+                            ids,
+                            weights,
+                            count,
+                        )
+                    })
+                }
             };
-            // The emitter reads immutable coverage in both passes.
-            unsafe {
-                collect_samples(|ids, weights, count| {
-                    arachne_emit_uv_brush_v1(
-                        &frame,
-                        tile.as_ptr(),
-                        allowed.as_ptr(),
-                        selection.pixels(),
-                        &selection.window(),
-                        selection.weighted(),
-                        1.0,
-                        ids,
-                        weights,
-                        count,
-                    )
-                })
+            if let Some(bands) = brush_bands(side, selection.bounds, &points, radius) {
+                let (mut ids, mut weights) = (Vec::new(), Vec::new());
+                for (bounds, range) in bands {
+                    let (rows, alpha) = samples(bounds, &points[range]);
+                    ids.extend(rows);
+                    weights.extend(alpha);
+                }
+                (ids, weights)
+            } else {
+                samples(selection.bounds, &points)
             }
         };
         Ok(result)
@@ -311,6 +378,39 @@ pub(super) fn replay(
 #[cfg(test)]
 mod span_tests {
     use super::*;
+
+    #[test]
+    fn banded_brush_matches_full_tile_through_reversed_and_repeated_dabs() {
+        let side = 1024;
+        let bounds = [13, 917, 35, 997];
+        let mut points: Vec<_> = (0..113).map(|i| {
+            let t = i as f64 / 112.;
+            [t, t + (t * 20.).cos() / 35., (i % 10) as f64 * 0.1]
+        }).collect();
+        points.extend_from_within(40..90);
+        points.reverse();
+        points.push([0.95, 0.01, 0.]);
+        let radius = 7.5 / side as f64;
+        let bands = brush_bands(side, bounds, &points, radius).unwrap();
+        let render = |bounds, points: &[[f64; 3]]| {
+            rasterize_material_uv_brush(side, bounds, points, radius, 0.4, 0.72).unwrap()
+        };
+        let mut expected = vec![0.; side * side];
+        let mut actual = expected.clone();
+        let copy = |out: &mut [f32], ([_, _, x, y, w, _], tile): ([usize; 6], Vec<f32>)| {
+            for (i, row) in tile.chunks_exact(w).enumerate() {
+                let start = (y + i) * side + x;
+                out[start..start + w].copy_from_slice(row);
+            }
+        };
+        copy(&mut expected, render(bounds, &points));
+        for (rect, range) in bands {
+            copy(&mut actual, render(rect, &points[range]));
+        }
+        assert_eq!(actual, expected);
+        assert!(brush_bands(side, bounds, &points, 0.02).is_none());
+        assert!(brush_bands(side, bounds, &points[..1], radius).is_none());
+    }
 
     #[test]
     fn clipped_rectangle_matches_full_coverage_in_partial_rows() {
