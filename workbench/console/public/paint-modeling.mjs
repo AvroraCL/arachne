@@ -885,6 +885,7 @@ export function createPaintModeling(report, project = {}) {
   }
   function selectNeighborhood(action,expand=false){
     if(!canEditSelection()||!selected.size&&action!=='boundary')return false;
+    const hadVertices=kinds().has('vertex');
     const switching=['vertex','edge','face'].includes(action);
     // With a single surface owner the live handle already contains the
     // exact inputs for Rust. Conversion publishes only on a complete visit.
@@ -905,7 +906,9 @@ export function createPaintModeling(report, project = {}) {
     else{
       selected.clear();pendingElements={id:object.userData.modelingId,element,rows};recallElements();
     }
-    error='';selectionVersion++;updateSelection();
+    // Edge and face modes share the same cage. A mode change only
+    // changes the helpers when it adds or removes the vertex dots.
+    error='';selectionVersion++;updateSelection({elementsOnly:hadVertices===kinds().has('vertex')});
     return true;
   }
   // Each GLB primitive is a mesh in the editing view. Always use its
@@ -2739,12 +2742,14 @@ export function createPaintModeling(report, project = {}) {
     },
     setElement(next,toggle=false,expand=false){
       if(!active||gesture||saving||mode!=='edit')return;
+      const hadVertices=kinds().has('vertex');
+      const refresh=()=>updateSelection({elementsOnly:hadVertices===kinds().has('vertex')});
       if(toggle){
         const modes=kinds();
         if(!modes.has(next)){
           modes.add(next);mixed=modes;
           if(!selected.size)element=next;
-          updateSelection();return;
+          refresh();return;
         }
         if(modes.size===1)return;
         const remaining=[...modes].filter(k=>k!==next);
@@ -2753,24 +2758,22 @@ export function createPaintModeling(report, project = {}) {
           // Keep independent picks of the remaining modes when leaving a triple selection.
           // Shift toggles modes, even with Ctrl held. Expanding is only
           // meaningful when directly switching to another selection kind.
-          if(remaining.length===1){if(!selectNeighborhood(target))return;}
-          else{
-            const rows=selected.packed();let end=0;
-            for(let i=0;i<rows.length;i+=4){
-              const k=rows[i+1]===0?'vertex':rows[i+1]===1?'edge':'face';
-              if(k!==next){rows.copyWithin(end,i,i+4);end+=4;}
-            }
-            selected.clear();element=target;mixed=new Set(remaining);
-            pendingElements={id:object.userData.modelingId,element,rows:rows.subarray(0,end)};
-            recallElements();selectionVersion++;
+          if(remaining.length===1){selectNeighborhood(target);return;}
+          const rows=selected.packed();let end=0;
+          for(let i=0;i<rows.length;i+=4){
+            const k=rows[i+1]===0?'vertex':rows[i+1]===1?'edge':'face';
+            if(k!==next){rows.copyWithin(end,i,i+4);end+=4;}
           }
+          selected.clear();element=target;mixed=new Set(remaining);
+          pendingElements={id:object.userData.modelingId,element,rows:rows.subarray(0,end)};
+          recallElements();selectionVersion++;
         }
         element=target;mixed=remaining.length>1?new Set(remaining):null;
-        updateSelection();return;
+        refresh();return;
       }
       if(next===element&&!mixed)return;
       if(selected.size&&topologyState==='ready')return selectNeighborhood(next,expand);
-      mixed=null;element=next;selected.clear();updateSelection();
+      mixed=null;element=next;selected.clear();refresh();
     },
     setTool(next){
       if (!active || gesture || saving) return;
