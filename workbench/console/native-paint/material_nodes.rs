@@ -202,6 +202,23 @@ fn slope(i: usize, a: Option<usize>, b: Option<usize>, f: impl Fn(usize) -> f64)
     (f(b.unwrap_or(i)) - f(a.unwrap_or(i))) * if a.is_some() && b.is_some() { 0.5 } else { 1. }
 }
 
+// A textured mix factor cannot change identical, constant channel values.
+// Still run the operator once, including the normal decode/encode step.
+// Preserve per-row evaluation for NaN factors and signed zero arithmetic.
+fn constant_surface_channel(fields: &[Field], width: usize, count: usize) -> bool {
+    let [a, b, factor] = fields else { return false };
+    if !a.broadcast() || !b.broadcast() || count == 0 { return false; }
+    for c in 0..width {
+        let value = a.value(0, c);
+        if !value.is_finite() || value.to_bits() == (-0.0_f64).to_bits()
+            || value.to_bits() != b.value(0, c).to_bits()
+        {
+            return false;
+        }
+    }
+    (0..count).all(|i| !factor.value(i, 0).is_nan())
+}
+
 impl Tile<'_> {
     fn neighbour(&self, i: usize, dx: i64, dy: i64) -> Option<usize> {
         let n = self.indices[i];
@@ -242,8 +259,6 @@ impl Tile<'_> {
     pub(super) fn compute(&mut self, op: &Compute) {
         use Op::*;
         let args: Vec<Field> = op.args.iter().map(|&a| self.get(a)).collect();
-        let uniform = !matches!(op.op, Geometry | Position) && args.iter().all(|a| a.broadcast());
-        let count = if uniform { 1 } else { self.count };
         let width = match op.op {
             Range(_) | Clamp | Fresnel | Math(_) | Magnitude(_) | Brick(_) | Voronoi(_) | White
             | Checker | Gradient(_) => 1,
@@ -251,6 +266,13 @@ impl Tile<'_> {
             Project(_) => 2,
             _ => 3,
         };
+        let uniform = match op.op {
+            Geometry | Position => false,
+            _ if args.iter().all(|a| a.broadcast()) => true,
+            Surface(_, false) => constant_surface_channel(&args, width, self.count),
+            _ => false,
+        };
+        let count = if uniform { 1 } else { self.count };
         let dense = matches!(op.op, Geometry | Bump(_) | Scatter(_))
             && self.contiguous();
         let mut cell = VoronoiCell::new();
@@ -409,6 +431,52 @@ mod tests {
     use super::super::{BakeGraph, Plan};
     use super::*;
     use serde_json::{json, Value};
+    #[test]
+    fn constant_surface_channels_match_per_row_mixes_and_normal_encoding() {
+        use super::super::Kind;
+        let compare = |channel, a: V, b: V, factors: [f64; 5], uniform| {
+            let width = if channel == 1 { 1 } else { 3 };
+            let kind = if width == 1 { Kind::Scalar } else { Kind::Color };
+            let op = Compute {
+                op: Op::Surface(channel, false),
+                args: vec![Source::Slot(0, kind), Source::Slot(1, kind), Source::Slot(2, Kind::Scalar)],
+            };
+            let rows = [a; 5];
+            let evaluate = |stride| {
+                let mut tile = Tile {
+                    points: &[], count: 5, size: [5, 1], indices: &[0, 1, 2, 3, 4],
+                    uv: None, paint: Field::from_storage(&[0f32; 3], 0, 1, 0), width: 3,
+                    slots: vec![
+                        Field::from_storage(rows.as_flattened(), stride, 1, 1),
+                        Field::from_storage(&b, 0, 1, 1),
+                        Field::from_storage(&factors, 1, 1, 1),
+                    ],
+                    arena: Default::default(),
+                };
+                tile.compute(&op);
+                let result = tile.slots[3];
+                let mut bits = Vec::new();
+                for i in 0..5 {
+                    for c in 0..width {
+                        bits.push(result.value(i, c).to_bits());
+                    }
+                }
+                (result.broadcast(), bits)
+            };
+            let (actual, bits) = evaluate(0);
+            assert_eq!(actual, uniform);
+            assert_eq!(bits, evaluate(3).1);
+        };
+        let t = [-0.0, -1., 0.37, 1., f64::INFINITY];
+        let a = [0.51, 0.49, 0.97];
+        for channel in [0, 1, 3, 5] {
+            compare(channel, a, a, t, true);
+            compare(channel, a, [0.1; 3], t, false);
+            compare(channel, [-0.; 3], [-0.; 3], t, false);
+            compare(channel, a, a, [0., 1., f64::NAN, 0.2, 0.5], false);
+        }
+    }
+
     #[test]
     fn dense_neighbours_match_indexed_lookup_at_partial_rows_and_halos() {
         let check = |width: i64, indices: &[i64], dense: bool| {
