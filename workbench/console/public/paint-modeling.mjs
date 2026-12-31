@@ -47,7 +47,7 @@ export function createPaintModeling(report, project = {}) {
     return !!mixed&&selected.runs().some(run=>run.kind!==kind);
   }
   const selectedObjects = new Set(), objects = new Map(), meshes = [], wireObjects=new Set();
-  const privateMeshes = new Set();
+  const privateMeshes = new Map();
   let modelHistory=null;
   const resolveSelection=(index,kind,a,b)=>{
     const mesh=meshes[index];
@@ -1333,8 +1333,9 @@ export function createPaintModeling(report, project = {}) {
 
   function editMeshGeometry(mesh) {
     if(!privateMeshes.has(mesh)){
-      setMeshGeometry(mesh,mesh.geometry.clone());
-      privateMeshes.add(mesh);
+      const source=mesh.geometry;
+      setMeshGeometry(mesh,source.clone());
+      privateMeshes.set(mesh,source);
     }
     return mesh.geometry;
   }
@@ -1433,9 +1434,24 @@ export function createPaintModeling(report, project = {}) {
       node.matrixWorldNeedsUpdate = true;
     }
     for(const [row,matrix] of transforms)nodes[row].matrix.fromArray(matrix);
-    for(const mesh of privateMeshes)releaseMeshGeometry(mesh);
-    replayModelVertices(undo,vertices,index=>editMeshGeometry(meshes[index]).attributes.position);
-    for(const mesh of privateMeshes)rebuildModelGeometry(mesh.geometry,{normals:true});
+    // updateSelection rebuilds both overlays synchronously below. Detach
+    // them once instead of rebinding every overlay on each geometry swap.
+    clearHelpers();
+    const unused=new Set(privateMeshes.keys());
+    replayModelVertices(undo,vertices,index=>{
+      const mesh=meshes[index];
+      if(unused.delete(mesh)){
+        // A mesh can have several steps. Restore its original positions
+        // once, preserving the other attributes and the live GPU buffers.
+        const source=privateMeshes.get(mesh);
+        if(source===mesh.userData.original.geometry)
+          mesh.geometry.attributes.position.array.set(source.attributes.position.array);
+        else releaseMeshGeometry(mesh);
+      }
+      return editMeshGeometry(mesh).attributes.position;
+    });
+    for(const mesh of unused)releaseMeshGeometry(mesh);
+    for(const mesh of privateMeshes.keys())rebuildModelGeometry(mesh.geometry,{normals:true});
     context.updateModelBounds();
     updateSelection();
   }
@@ -2310,7 +2326,7 @@ export function createPaintModeling(report, project = {}) {
     context.canvas.removeEventListener('pointermove',trackGizmo,true);
     decorations.removeFromParent();
     context.showModelingPreview(null);
-    for (const mesh of privateMeshes) releaseMeshGeometry(mesh);
+    for (const mesh of privateMeshes.keys()) releaseMeshGeometry(mesh);
     modelHistory=null;
     meshes.length = 0;
     for(const graph of wireObjects)graph.geometry.dispose();
