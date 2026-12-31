@@ -13,6 +13,9 @@ function selectedFrames(selection){
     const [kind,target,frame,axis]=JSON.parse(id),name=trackId({kind,target});
     if(!selected.has(name))selected.set(name,new Map());
     const frames=selected.get(name);
+    // A whole-frame selection includes all component IDs at the same time.
+    if(axis==null){frames.set(frame,null);continue;}
+    if(frames.get(frame)===null)continue;
     if(!frames.has(frame))frames.set(frame,new Set());
     frames.get(frame).add(axis);
   }
@@ -184,6 +187,14 @@ function preserveEasing(keys,easing){
   }
 }
 
+// Plain authored keys own just one array. Preserve independent nested
+// handles, sparse channels and future extensions on the general path.
+function cloneKey(k){
+  if(typeof k.interpolation==='string'&&Number.isInteger(k.frame)&&Array.isArray(k.values)&&Object.keys(k).length===3)
+    return {...k,values:k.values.slice()};
+  return structuredClone(k);
+}
+
 // Index the selection once. Unselected tracks, skin and audio belong to
 // the previous revision and stay read-only, even during a failed paste.
 export function splitKeys(clip,selection,copy=false){
@@ -194,12 +205,12 @@ export function splitKeys(clip,selection,copy=false){
     const keep=[];
     for(const k of t.keys){
       const axes=frames.get(k.frame);
-      if(!axes){if(!copy)keep.push(k);continue;}
-      const all=axes.has(null),take=all?null:indices(k).filter(i=>axes.has(i));
+      if(axes===undefined){if(!copy)keep.push(k);continue;}
+      const all=axes===null,take=all?null:indices(k).filter(i=>axes.has(i));
       if(!all&&!take.length){if(!copy)keep.push(k);continue;}
       if(t.locked&&!copy)throw Error('轨道已锁定');
       const item=all?k:subset(k,take);
-      picked.push({kind:t.kind,target:t.target,key:copy?structuredClone(item):item});
+      picked.push({kind:t.kind,target:t.target,key:copy?cloneKey(item):item});
       if(!copy&&!all){
         const rest=indices(k).filter(i=>!axes.has(i));
         if(rest.length)keep.push(subset(k,rest));
@@ -219,7 +230,7 @@ export function arrangeKeys(clip,selection,{clipboard,offset=0,scale=1,pivot=0,r
       const t=tracks.get(trackId(p));
       if(!t||t.locked)throw Error('目标轨道已锁定或不存在');
       if(!changed.has(t))changed.set(t,{byFrame:new Map(t.keys.map(k=>[k.frame,k])),easing:new Map()});
-      const {byFrame,easing}=changed.get(t),k=structuredClone(p.key);
+      const {byFrame,easing}=changed.get(t),k=cloneKey(p.key);
       k.frame=Math.round(pivot+(k.frame-pivot)*scale+offset);
       if(!Number.isFinite(k.frame)||k.frame<0||k.frame>100000)throw Error('关键帧超出范围');
       if(value!=null||valueOffset!=null){
