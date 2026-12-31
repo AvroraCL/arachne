@@ -1227,6 +1227,8 @@ export function livePaintInput(doc,{revision,operation,operations,glassIndexPass
   if(isolatedLayer!==undefined&&(inspectMask||!next.paint.layers.some(l=>l.id===isolatedLayer)))throw Error('独显图层无效');
   if(glassIndexPass&&(rawLayer||pickUv||inspectMask||isolatedLayer||resolution>2048))throw Error('折射率贴图请求无效');
   const input=paintInput(next,undefined,glassIndexPass);
+  // Opacity samples are already applied to the layers. The material worker does not read the timeline.
+  delete input.paint.animation;
   if(rawLayer){
     input.paint.thumbnailBase={color:'#383838',metallic:0,roughness:.5};
     delete input.paint.materialGraph;
