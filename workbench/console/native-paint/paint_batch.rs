@@ -158,6 +158,21 @@ impl ChannelView<'_> {
         let alpha = &mut self.alpha[slot];
         let first = slot * self.components;
         let pixels = &mut self.values[first..first + self.components];
+        Self::blend32(alpha, pixels, weight, erase, preserve_alpha, ink);
+    }
+
+    fn apply_all<const C: usize>(&mut self, stroke: &PaintSamples, ink: Ink) {
+        let (pixels, tail) = self.values.as_chunks_mut::<C>();
+        debug_assert!(tail.is_empty());
+        for ((alpha, pixel), &weight) in self.alpha.iter_mut().zip(pixels).zip(&stroke.weights) {
+            Self::blend32(alpha, pixel, weight, stroke.erase, stroke.preserve_alpha, ink);
+        }
+    }
+
+    #[inline]
+    fn blend32(
+        alpha: &mut f32, pixels: &mut [f32], weight: f32, erase: bool, preserve_alpha: bool, ink: Ink,
+    ) {
         let remaining = 1.0 - weight;
         if preserve_alpha {
             let amount = *alpha * weight;
@@ -362,7 +377,19 @@ impl SparsePaint {
                     ))
                 })
                 .collect();
-            apply_weights(&stroke.ids, &self.ids, &stroke.weights, |slot, weight| {
+            // A stroke covering the entire sparse table needs no slot lookup.
+            // Replay each channel as one contiguous slice, in stroke order.
+            if stroke.ids == self.ids {
+                for (channel, ink) in &mut active {
+                    if channel.components == 3 {
+                        channel.apply_all::<3>(stroke, *ink);
+                    } else {
+                        channel.apply_all::<1>(stroke, *ink);
+                    }
+                }
+                continue;
+            }
+            apply_sparse_weights(&stroke.ids, &self.ids, &stroke.weights, |slot, weight| {
                 for (channel, ink) in &mut active {
                     channel.apply32(slot, weight, stroke.erase, stroke.preserve_alpha, *ink);
                 }
@@ -384,6 +411,12 @@ pub(crate) fn apply_weights<T: Copy>(
         }
         return;
     }
+    apply_sparse_weights(ids, table, weights, apply);
+}
+
+fn apply_sparse_weights<T: Copy>(
+    ids: &[i32], table: &[i32], weights: &[T], mut apply: impl FnMut(usize, T),
+) {
     let mut slot = 0;
     for (&id, &weight) in ids.iter().zip(weights) {
         slot = lower_bound(table, id, slot);
@@ -521,6 +554,37 @@ fn expanded_paint_preserves_gapped_rows_and_initializes_inserted_pixels() {
                     let value = from.map_or(0., |i| (n * i + c + 1) as f32 * 0.002);
                     assert_eq!(channel.values[to * n + c], value);
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn full_strokes_match_sparse_updates_for_every_channel() {
+    let ids: Vec<i32> = (0..257).map(|i| i * 3 + 1).collect();
+    let stroke = |erase, preserve_alpha| PaintSamples {
+        ids: ids.clone(),
+        weights: (0..ids.len()).map(|i| (i % 23) as f32 / 22.).collect(),
+        ink: std::array::from_fn(|i| Some(Ink {
+            values: [0.127 + i as f64 * 0.03, 0.041, 0.555],
+            wide: i == 0 || i == 5,
+        })),
+        erase,
+        preserve_alpha,
+    };
+    let mut full = SparsePaint::default();
+    // One additional untouched row forces the usual slot lookup.
+    let mut sparse = SparsePaint { ids: vec![999], ..Default::default() };
+    for edit in [stroke(false, false), stroke(false, true), stroke(true, false), stroke(false, false)] {
+        let edits = std::slice::from_ref(&edit);
+        full.replay(1024, edits).unwrap();
+        sparse.replay(1024, edits).unwrap();
+        assert_eq!(full.ids, sparse.ids[..ids.len()]);
+        for i in 0..CHANNELS {
+            let a = full.channels[i].as_ref().unwrap();
+            let b = sparse.channels[i].as_ref().unwrap();
+            for (x, y) in a.values.iter().zip(&b.values).chain(a.alpha.iter().zip(&b.alpha)) {
+                assert_eq!(x.to_bits(), y.to_bits());
             }
         }
     }
