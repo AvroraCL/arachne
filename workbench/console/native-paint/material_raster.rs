@@ -1,6 +1,6 @@
 //! Read registered PNG artwork in the channel layout consumed by a material.
 
-use crate::bicubic_resize::{bilinear_thumbnail, fit_square};
+use crate::bicubic_resize::{bilinear_thumbnail, can_half, fit_square, half_row, half_rows, premultiply};
 use crate::document_png::{luma_byte, open_png, read_png_pixels, read_png_rgba};
 use crate::icc::{png_cicp_space, profile_bytes};
 use crate::icc_pixels::convert_rgba_in_place;
@@ -111,25 +111,21 @@ fn read_open_material(
     let profile = source_profile(info, space)?
         .filter(|source| *source != srgb)
         .map(ToOwned::to_owned);
-    if channels == 1
-        && profile.is_none()
-        && !info.interlaced
-        && png.output_color_type() == (png::ColorType::Grayscale, png::BitDepth::Eight)
-    {
-        if size == target {
+    if profile.is_none() && !info.interlaced {
+        let format = png.output_color_type();
+        if channels == 1 && size == target && format == (png::ColorType::Grayscale, png::BitDepth::Eight) {
             let mut pixels = vec![0; size[0] * size[1]];
             png.next_frame(&mut pixels)?;
             png.finish()?;
             return Ok((target, pixels));
         }
-        // Match the generic resizer's horizontal-first pass order. Each
-        // intermediate value is rounded to a byte, so order matters.
-        if size == target.map(|n| n * 2)
-            && target[0] >= 2
-            && target[1] >= 2
-            && target[1] <= 2 * target[0]
-        {
-            return Ok((target, half_gray(&mut png, target)?));
+        if can_half(size, target) && format.1 == png::BitDepth::Eight {
+            match (channels, format.0) {
+                (1, png::ColorType::Grayscale) => return Ok((target, half_png::<1>(&mut png, target)?)),
+                (3, png::ColorType::Rgb) => return Ok((target, half_png::<3>(&mut png, target)?)),
+                (4, png::ColorType::Rgba) => return Ok((target, half_png::<4>(&mut png, target)?)),
+                _ => {}
+            }
         }
     }
     let pixels = match channels {
@@ -157,65 +153,74 @@ fn read_open_material(
     Ok((target, pixels))
 }
 
-// At exactly 2:1 the bilinear weights are [1, 3, 3, 1] / 8. At the two
-// boundaries the missing tap is removed and the other three sum to seven.
-#[inline]
-fn middle(a: u8, b: u8, c: u8, d: u8) -> u8 {
-    ((a as u16 + 3 * (b as u16 + c as u16) + d as u16 + 4) >> 3) as u8
-}
-
-#[inline]
-fn border(a: u8, b: u8, c: u8) -> u8 {
-    ((3 * (a as u16 + b as u16) + c as u16 + 3) / 7) as u8
-}
-
-fn half_gray(
+fn half_png<const N: usize>(
     png: &mut png::Reader<impl BufRead + Seek>,
-    [width, height]: [usize; 2],
+    target: [usize; 2],
 ) -> Result<Vec<u8>> {
-    let mut output = vec![0; width * height];
-    let mut rows = vec![vec![0; width]; 4];
-    let mut read = 0;
-    for (y, dst) in output.chunks_exact_mut(width).enumerate() {
-        while read < (2 * y + 3).min(2 * height) {
-            let row = png.next_row()?.ok_or("PNG 像素行不完整")?;
-            let src = row.data();
-            if src.len() != 2 * width {
-                return Err("PNG 像素行宽度无效".into());
-            }
-            let line = &mut rows[read % 4];
-            let end = src.len();
-            line[0] = border(src[0], src[1], src[2]);
-            for (x, value) in line[1..width - 1].iter_mut().enumerate() {
-                let i = 2 * x + 1;
-                *value = middle(src[i], src[i + 1], src[i + 2], src[i + 3]);
-            }
-            line[width - 1] = border(src[end - 1], src[end - 2], src[end - 3]);
-            read += 1;
+    let mut scratch = if N == 4 { vec![[0; N]; target[0] * 2] } else { Vec::new() };
+    let pixels = half_rows(target, |_, dst: &mut [[u8; N]]| -> Result<()> {
+        let row = png.next_row()?.ok_or("PNG 像素行不完整")?;
+        if row.data().len() != 2 * target[0] * N {
+            return Err("PNG 像素行宽度无效".into());
         }
-        let [a, b, c, d] = [3, 0, 1, 2].map(|i| &rows[(2 * y + i) % 4]);
-        if y == 0 {
-            for x in 0..width {
-                dst[x] = border(b[x], c[x], d[x]);
+        let src = row.data().as_chunks::<N>().0;
+        if N == 4 {
+            for (out, &pixel) in scratch.iter_mut().zip(src) {
+                *out = premultiply(pixel);
             }
-        } else if y + 1 == height {
-            for x in 0..width {
-                dst[x] = border(c[x], b[x], a[x]);
-            }
+            half_row(&scratch, dst);
         } else {
-            for x in 0..width {
-                dst[x] = middle(a[x], b[x], c[x], d[x]);
-            }
+            half_row(src, dst);
         }
-    }
+        Ok(())
+    })?;
     png.finish()?;
-    Ok(output)
+    Ok(pixels.into_flattened())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    fn check_half<const N: usize>(color: png::ColorType, shape: [usize; 2]) {
+        use crate::bicubic_resize::{resize, unpremultiply, Kernel};
+        let [w, h] = shape;
+        let target = shape.map(|n| n / 2);
+        let source: Vec<[u8; N]> = (0..w*h).map(|i| {
+            std::array::from_fn(|k| (i * 73 + k * 59 + (i / w) * 17) as u8)
+        }).collect();
+        let mut encoded = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut encoded, w as u32, h as u32);
+            encoder.set_color(color);
+            encoder.write_header().unwrap().write_image_data(source.as_flattened()).unwrap();
+        }
+        // Use the general fixed-point filter independently of the fast path.
+        let mut expected = vec![[0; N]; target[0] * target[1]];
+        resize(|y, row| {
+            for (dst, &pixel) in row.iter_mut().zip(&source[y*w..]) {
+                *dst = premultiply(pixel);
+            }
+        }, shape, target, [0., 0., w as f32, h as f32], Kernel::Bilinear,
+            |index, pixel| expected[index] = unpremultiply(pixel));
+        assert_eq!(bilinear_thumbnail(source, shape, target), expected);
+        let edge = target[0].max(target[1]);
+        let (size, actual) = read_material(Cursor::new(&encoded), N as u8, edge, "").unwrap();
+        assert_eq!(size, target);
+        assert_eq!(actual, expected.as_flattened());
+        encoded.truncate(encoded.len() - 10);
+        assert!(read_material(Cursor::new(&encoded), N as u8, edge, "").is_err());
+    }
+
+    #[test]
+    fn half_size_rows_match_both_filter_orders_and_check_png_end() {
+        for shape in [[4, 4], [258, 126], [128, 256], [128, 384]] {
+            check_half::<1>(png::ColorType::Grayscale, shape);
+            check_half::<3>(png::ColorType::Rgb, shape);
+            check_half::<4>(png::ColorType::Rgba, shape);
+        }
+    }
 
     #[test]
     fn gray_mask_samples_match_general_filter_and_require_an_intact_png() {

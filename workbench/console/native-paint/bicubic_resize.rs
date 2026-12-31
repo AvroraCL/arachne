@@ -366,6 +366,100 @@ pub(crate) fn bicubic_gray<'pixels>(
     output
 }
 
+// Rounding each pass to bytes makes the pass order observable.
+pub(crate) fn can_half(shape: [usize; 2], target: [usize; 2]) -> bool {
+    target[0] >= 2 && target[1] >= 2 && shape == target.map(|n| n * 2)
+        && !vertical_first(shape, target)
+}
+
+// Exact 2:1 bilinear weights. Round to bytes after each axis. The missing
+// outside sample at either border leaves three weights summing to seven.
+#[inline]
+fn middle(a: u8, b: u8, c: u8, d: u8) -> u8 {
+    ((a as u16 + 3 * (b as u16 + c as u16) + d as u16 + 4) >> 3) as u8
+}
+
+#[inline]
+fn border(a: u8, b: u8, c: u8) -> u8 {
+    ((3 * (a as u16 + b as u16) + c as u16 + 3) / 7) as u8
+}
+
+pub(crate) fn half_row<const N: usize>(src: &[Pixel<N>], dst: &mut [Pixel<N>]) {
+    let width = dst.len();
+    dst[0] = std::array::from_fn(|k| border(src[0][k], src[1][k], src[2][k]));
+    for (x, pixel) in dst[1..width - 1].iter_mut().enumerate() {
+        let [a, b, c, d] = src[2 * x + 1..].first_chunk::<4>().unwrap();
+        *pixel = std::array::from_fn(|k| middle(a[k], b[k], c[k], d[k]));
+    }
+    let [a, b, c] = src.last_chunk::<3>().unwrap();
+    dst[width - 1] = std::array::from_fn(|k| border(c[k], b[k], a[k]));
+}
+
+// Read horizontally reduced, premultiplied rows in order. Keep only the
+// four needed by the current output row, even for a streaming PNG source.
+pub(crate) fn half_rows<const N: usize, E>(
+    [width, height]: [usize; 2],
+    mut read_row: impl FnMut(usize, &mut [Pixel<N>]) -> Result<(), E>,
+) -> Result<Vec<Pixel<N>>, E> {
+    let mut output = vec![[0; N]; width * height];
+    let mut rows = vec![vec![[0; N]; width]; 4];
+    let mut read = 0;
+    for (y, dst) in output.chunks_exact_mut(width).enumerate() {
+        while read < (2 * y + 3).min(2 * height) {
+            read_row(read, &mut rows[read % 4])?;
+            read += 1;
+        }
+        let [a, b, c, d] = [3, 0, 1, 2].map(|i| rows[(2 * y + i) % 4].as_flattened());
+        let dst = dst.as_flattened_mut();
+        if y == 0 {
+            for x in 0..dst.len() {
+                dst[x] = border(b[x], c[x], d[x]);
+            }
+        } else if y + 1 == height {
+            for x in 0..dst.len() {
+                dst[x] = border(c[x], b[x], a[x]);
+            }
+        } else {
+            for x in 0..dst.len() {
+                dst[x] = middle(a[x], b[x], c[x], d[x]);
+            }
+        }
+    }
+    if N == 4 {
+        for pixel in &mut output {
+            *pixel = unpremultiply(*pixel);
+        }
+    }
+    Ok(output)
+}
+
+// Full 2×2 and 4×4 blocks have exact 24-bit reciprocals. Their rounded
+// byte sums fit in u16, so accumulate whole scanlines in source order.
+fn square_blocks<const N: usize, const F: usize>(
+    pixels: &[Pixel<N>], width: usize, [w, h]: [usize; 2],
+) -> Vec<Pixel<N>> {
+    const { assert!(F == 2 || F == 4); }
+    let count = (F * F) as u16;
+    let mut out = vec![[0; N]; w * h];
+    let mut sums = vec![[0u16; N]; w];
+    for (dst, block) in out.chunks_exact_mut(w).zip(pixels.chunks_exact(width * F)) {
+        sums.fill([count / 2; N]);
+        for row in block.chunks_exact(width) {
+            for (sum, chunk) in sums.iter_mut().zip(row.as_chunks::<F>().0) {
+                for &pixel in chunk {
+                    for (s, v) in sum.iter_mut().zip(pixel) {
+                        *s += u16::from(v);
+                    }
+                }
+            }
+        }
+        for (pixel, &sum) in dst.iter_mut().zip(&sums) {
+            *pixel = sum.map(|v| (v / count) as u8);
+        }
+    }
+    out
+}
+
 /// Reduce a material preview with the same aspect and straight-alpha
 /// conventions used when opening that artwork in the workbench.
 pub(crate) fn bilinear_thumbnail<const N: usize>(
@@ -386,7 +480,13 @@ pub(crate) fn bilinear_thumbnail<const N: usize>(
     let fx = (width / target[0] / 2).max(1);
     let fy = (height / target[1] / 2).max(1);
     let reduced = [width.div_ceil(fx), height.div_ceil(fy)];
-    if shape != reduced {
+    if fx == fy && matches!(fx, 2 | 4) && width % fx == 0 && height % fy == 0 {
+        pixels = if fx == 2 {
+            square_blocks::<N, 2>(&pixels, width, reduced)
+        } else {
+            square_blocks::<N, 4>(&pixels, width, reduced)
+        };
+    } else if shape != reduced {
         let mut blocks = Vec::with_capacity(reduced[0] * reduced[1]);
         for y in (0..height).step_by(fy) {
             let end_y = (y + fy).min(height);
@@ -406,6 +506,13 @@ pub(crate) fn bilinear_thumbnail<const N: usize>(
             }
         }
         pixels = blocks;
+    }
+    // Partial blocks still require the exact fractional extent below.
+    if can_half(reduced, target) && width % fx == 0 && height % fy == 0 {
+        return half_rows(target, |y, row| {
+            half_row(&pixels[y * reduced[0]..(y + 1) * reduced[0]], row);
+            Ok::<_, std::convert::Infallible>(())
+        }).unwrap();
     }
     let mut output = vec![[0; N]; target[0] * target[1]];
     resize(|y, row| row.copy_from_slice(&pixels[y * reduced[0]..(y + 1) * reduced[0]]),
@@ -448,5 +555,43 @@ pub unsafe extern "C" fn arachne_bicubic_resize_v1(
         unsafe { resize_document::<1>(input, pitch, *shape, *target, *region, output) };
     } else {
         unsafe { resize_document::<4>(input, pitch, *shape, *target, *region, output) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn material_reduction_preserves_block_and_filter_rounding() {
+        let (w, h) = (288, 136);
+        let pixels = (0..w * h).map(|i| {
+            [i as u8, (i * 41) as u8, (i / 3) as u8, (i * 17) as u8]
+        }).collect::<Vec<_>>();
+        for factor in [2, 4] {
+            let reduced = [w / factor, h / factor];
+            let mut reference = Vec::new();
+            for y in (0..h).step_by(factor) {
+                for x in (0..w).step_by(factor) {
+                    let count = (factor * factor) as u32;
+                    let mut sum = [count / 2; 4];
+                    for j in y..y + factor {
+                        for &p in &pixels[j * w + x..][..factor] {
+                            for (value, channel) in sum.iter_mut().zip(premultiply(p)) {
+                                *value += u32::from(channel);
+                            }
+                        }
+                    }
+                    let reciprocal = (16_777_216.0_f32 / count as f32) as u32;
+                    reference.push(sum.map(|v| ((u64::from(v) * u64::from(reciprocal)) >> 24) as u8));
+                }
+            }
+            let target = reduced.map(|n| n / 2);
+            let mut expected = vec![[0; 4]; target[0] * target[1]];
+            resize(|y, row| row.copy_from_slice(&reference[y * reduced[0]..][..reduced[0]]),
+                reduced, target, [0., 0., reduced[0] as f32, reduced[1] as f32], Kernel::Bilinear,
+                |index, pixel| expected[index] = unpremultiply(pixel));
+            assert_eq!(bilinear_thumbnail(pixels.clone(), [w, h], target), expected);
+        }
     }
 }
