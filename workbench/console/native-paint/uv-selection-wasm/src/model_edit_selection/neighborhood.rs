@@ -87,6 +87,7 @@ fn convert(
     from: u32,
     to: u32,
     expand: bool,
+    capacity: usize,
 ) -> Option<()> {
     let same_kind = |k: &Key| {
         matches!(
@@ -148,6 +149,11 @@ fn convert(
         _ => true,
     };
     let mut next = IndexMap::new();
+    // A full selection can size its destination from the authored topology.
+    // Omitted hints are zero and never affect which rows are emitted.
+    if capacity > 0 && capacity <= data.len() {
+        let _ = next.try_reserve_exact(capacity);
+    }
     visit(data, owner, |face, row, edges| {
         if edges.is_empty() {
             return;
@@ -382,7 +388,7 @@ fn pick_path(
     follow(&mut path, data, owner, ring || kind == 2, Some(edge))?;
     let remove = match kind {
         0 => {
-            convert(&mut path, data, owner, 1, 0, false)?;
+            convert(&mut path, data, owner, 1, 0, false, 0)?;
             edge.iter()
                 .all(|&v| state.items.contains_key(&Key::Vertex(v)))
         }
@@ -472,14 +478,15 @@ pub unsafe extern "C" fn change_model_edit_selection(
     action: u32,
     words: *const u32,
     word_count: usize,
+    capacity: usize,
 ) -> bool {
     if kind > 2 || word_count == 0 {
         return false;
     }
     let data = unsafe { from_raw_parts(words, word_count) };
     match action {
-        0..=2 => convert(state, data, owner, kind, action, false),
-        8..=10 => convert(state, data, owner, kind, action - 8, true),
+        0..=2 => convert(state, data, owner, kind, action, false, capacity),
+        8..=10 => convert(state, data, owner, kind, action - 8, true, 0),
         3 | 4 => adjacent(state, data, owner, kind, action == 3),
         5 | 6 if kind == 1 => follow(state, data, owner, action == 6, None),
         7 if kind == 1 => boundary(state, data, owner),
@@ -497,7 +504,7 @@ fn conversion_keeps_implied_picks_and_excludes_shared_frontiers() {
     let first_face = Key::Face(0, 10);
     state.items.insert(first_face, [0, 2, 10, 0]);
     // Lowering with Ctrl removes the endpoints shared with face 11.
-    convert(&mut state, &data, 7, 2, 0, true).unwrap();
+    convert(&mut state, &data, 7, 2, 0, true, 0).unwrap();
     assert_eq!(
         state.items.values().copied().collect::<Vec<_>>(),
         [[0, 0, 0, 0]]
@@ -509,11 +516,25 @@ fn conversion_keeps_implied_picks_and_excludes_shared_frontiers() {
     state
         .items
         .insert(Key::Vertex(VertexKey::new(0, 7, 3, 0)), [0, 0, 3, 0]);
-    convert(&mut state, &data, 7, 0, 2, false).unwrap();
+    convert(&mut state, &data, 7, 0, 2, false, 0).unwrap();
     assert_eq!(
         state.items.values().copied().collect::<Vec<_>>(),
         [[0, 2, 10, 0], [0, 2, 11, 0]]
     );
+}
+
+#[test]
+fn conversion_capacity_is_only_a_hint() {
+    let data = [3, 3, 1, 4, 5, 6, 12, 3, 0, 1, 1, 2, 2, 0];
+    for capacity in [0, 1, 3, 8, usize::MAX] {
+        let mut state = EditSelection::default();
+        state.items.insert(Key::Face(3, 12), [3, 2, 12, 0]);
+        convert(&mut state, &data, 7, 2, 0, false, capacity).unwrap();
+        assert_eq!(
+            state.items.values().copied().collect::<Vec<_>>(),
+            [[3, 0, 0, 0], [3, 0, 1, 0], [3, 0, 2, 0]]
+        );
+    }
 }
 
 #[test]
@@ -526,12 +547,12 @@ fn authored_vertices_ignore_wrong_scope_and_local_welds_and_keep_sparse_ids() {
             [11, 0, 0, 0],
         );
     }
-    convert(&mut state, &data, 7, 0, 1, false).unwrap();
+    convert(&mut state, &data, 7, 0, 1, false, 0).unwrap();
     assert_eq!(
         state.items.values().copied().collect::<Vec<_>>(),
         [[11, 1, 1, 2]]
     );
-    convert(&mut state, &data, 7, 1, 0, false).unwrap();
+    convert(&mut state, &data, 7, 1, 0, false, 0).unwrap();
     assert_eq!(
         state.items.values().copied().collect::<Vec<_>>(),
         [[11, 0, 1, 0], [11, 0, 2, 0]]

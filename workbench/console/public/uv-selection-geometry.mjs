@@ -1263,7 +1263,7 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind,me
     clear(count=0){reset(0,Number.isSafeInteger(count)&&count>0&&count<=0xffffffff?count:0);},
     invert(){reset(1);},
     finishInvert(){reset(2);},
-    neighborhood(primitives,owner,kind,action,expand=false,seed){
+    neighborhood(primitives,owner,kind,action,expand=false,seed,capacity=0){
       const modes={vertex:0,edge:1,face:2,grow:3,shrink:4,loop:5,ring:6,boundary:7};
       if(!seed&&!this.size&&action!=='boundary'||!primitives.length||!Object.hasOwn(modes,action))return false;
       allocate();
@@ -1282,7 +1282,7 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind,me
       }
       const ok=seed
         ?kernel.pick_model_loop(handle,owner,modes[kind],action==='ring',seed.toggle,seed.a,seed.b,coordinatePointer,length)
-        :kernel.change_model_edit_selection(handle,owner,modes[kind],modes[action]+(expand?8:0),coordinatePointer,length);
+        :kernel.change_model_edit_selection(handle,owner,modes[kind],modes[action]+(expand?8:0),coordinatePointer,length,capacity);
       if(!ok)return false;
       snapshot=null;
       return true;

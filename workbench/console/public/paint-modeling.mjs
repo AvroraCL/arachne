@@ -891,9 +891,12 @@ export function createPaintModeling(report, project = {}) {
     const direct=switching&&selectedObjects.size===1&&selectedObjects.has(object)&&topologyState==='ready'&&
       !Array.from(wireObjects).some(mesh=>ownerOf(mesh)===object);
     const rows=direct?null:convertedSelection(action,expand);
-    const ok=direct?selected.neighborhood(editMeshes().map(m=>({
+    const parts=direct?editMeshes():null;
+    const capacity=direct&&!mixed&&!expand&&selected.size===fullSelectionSize(parts,new Set([element]))
+      ?fullSelectionSize(parts,new Set([action])):0;
+    const ok=direct?selected.neighborhood(parts.map(m=>({
       mesh:m.userData.modelingMesh,topology:meshTopology(m)
-    })),object.id,element,action,expand):!!rows;
+    })),object.id,element,action,expand,null,capacity):!!rows;
     if(!ok){
       error='需要完整的网格拓扑才能调整选区';notify();return false;
     }
