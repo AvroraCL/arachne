@@ -47,9 +47,11 @@ fn mark_empty<T: PartialOrd + Default + Copy>(
     let pitch = width + 2;
     for (y, faces) in owner.chunks_exact(width).enumerate() {
         let row = (y + 1) * pitch + 1;
-        for (x, (cell, &face)) in available[row..row + width].iter_mut().zip(faces).enumerate() {
-            let i = y * width + x;
-            *cell = (face < T::default() && protected[i] == 0 && conflict[i] == 0) as u8;
+        let protected = &protected[y * width..][..width];
+        let conflict = &conflict[y * width..][..width];
+        let cells = &mut available[row..row + width];
+        for x in 0..width {
+            cells[x] = u8::from((faces[x] < T::default()) & ((protected[x] | conflict[x]) == 0));
         }
     }
 }
@@ -95,14 +97,25 @@ pub unsafe extern "C" fn arachne_extend_uv_gutter_v2(
         mark_empty(owner, protected, conflict, width, &mut available);
     }
     let mut frontier = Vec::new();
-    for y in 0..height {
+    // Form one 0/1 flag per texel so empty groups can be skipped in bulk.
+    // The unused bytes in the last group stay zero across all rows.
+    let mut donors = vec![0u8; width.next_multiple_of(8)];
+    for (y, eligibility) in allowed.chunks_exact(width).enumerate() {
         let row = (y + 1) * pitch + 1;
-        for (x, &eligible) in allowed[y * width..(y + 1) * width].iter().enumerate() {
-            let padded = row + x;
-            if eligible != 0 && (available[padded - 1] | available[padded + 1]
-                | available[padded - pitch] | available[padded + pitch]) != 0
-            {
-                frontier.push(Texel { index: y * width + x, padded });
+        let left = &available[row - 1..][..width];
+        let right = &available[row + 1..][..width];
+        let up = &available[row - pitch..][..width];
+        let down = &available[row + pitch..][..width];
+        for x in 0..width {
+            donors[x] = (left[x] | right[x] | up[x] | down[x]) & u8::from(eligibility[x] != 0);
+        }
+        for (group, &values) in donors.as_chunks::<8>().0.iter().enumerate() {
+            // Little endian keeps ascending x order on every platform.
+            let mut bits = u64::from_le_bytes(values);
+            while bits != 0 {
+                let x = 8 * group + (bits.trailing_zeros() as usize / 8);
+                frontier.push(Texel { index: y * width + x, padded: row + x });
+                bits &= bits - 1;
             }
         }
     }
@@ -140,4 +153,32 @@ pub unsafe extern "C" fn arachne_extend_uv_gutter_v2(
         std::mem::swap(&mut frontier, &mut outer);
         outer.clear();
     }
+}
+
+#[test]
+fn gutter_keeps_direction_priority_and_protection_across_byte_groups() {
+    let mut owner = [-1i32; 17];
+    let mut allowed = [0u8; 17];
+    let mut pixels = [0u8; 17];
+    for x in [6, 8, 16] {
+        owner[x] = x as i32;
+        allowed[x] = 255;
+        pixels[x] = x as u8;
+    }
+    let mut protected = [0u8; 17];
+    let mut conflict = [0u8; 17];
+    protected[4] = 1;
+    conflict[10] = 255;
+    let atlas = Atlas { pixels: pixels.as_mut_ptr(), channels: 1 };
+    // The single-row atlas and every mask have 17 entries. Donors own
+    // their texels; the atlas is disjoint from the masks and owner.
+    unsafe {
+        arachne_extend_uv_gutter_v2(
+            owner.as_ptr().cast(), false, allowed.as_ptr(), protected.as_ptr(),
+            conflict.as_ptr(), 17, 1, 2, &atlas, 1,
+        );
+    }
+    // The +x direction wins the tie at 7. The partial last group starts
+    // with 16, which can fill 15 then 14 but cannot wrap around to 0.
+    assert_eq!(pixels, [0, 0, 0, 0, 0, 6, 6, 6, 8, 8, 0, 0, 0, 0, 16, 16, 16]);
 }
