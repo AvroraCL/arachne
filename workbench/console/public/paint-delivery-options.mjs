@@ -1,5 +1,5 @@
 import {checkedLighting,lightingFields,retainedSky,sameLighting,worldDefaults,oceanDefault} from './lighting-state.mjs';
-import {timingFields} from './animation-receipt.mjs';
+import {timingFields,brushChannel} from './animation-receipt.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {checkRenderOptics,renderOpticsDefaults} from './render-optics.mjs';
 import {renderOptionsCatalog} from './render-limits.mjs';
@@ -198,6 +198,19 @@ export function applyCheckedTrackPatch(paint,command){
   const {op,patch}=command,clip=paint.animation;
   if(op!=='animationPatch'||!clip||Object.keys(command).length!==2)return false;
   if(!Array.isArray(patch)){
+    const channel=brushChannel(patch);
+    if(channel){
+      // Rust checks both deformation budgets using the entire rig. Stable
+      // IDs and unchanged metadata preserve the validated track references.
+      const [field,list]=channel;
+      const {armatures,bones,shapes,start,end,fps}=clip;
+      const rig={animation:{armatures,bones,shapes,start,end,fps,tracks:[]}};
+      applyProjectRender(rig,command);
+      const rows=clip[list].slice();
+      for(const {index} of patch[field])rows[index]=rig.animation[list][index];
+      paint.animation={...clip,[list]:rows};
+      return true;
+    }
     if(!patch?.timing)return false;
     // The envelope and the allowed fields are checked again by Rust. Apply
     // to a detached header so failure cannot change the cached project.

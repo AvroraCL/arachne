@@ -12,12 +12,27 @@ export function timingDelta(before,after){
   if(Object.keys(timing).length)return timing;
 }
 
+export const brushChannels=[['weights','bones'],['deltas','shapes']];
+export const brushChannel=patch=>brushChannels.find(([field])=>Array.isArray(patch?.[field]));
+
 // Only a previously validated patch shares track references with the
 // borrowed snapshot. Structural changes always need the full reply.
 export function trackReceipt(before,after,patch,verify){
   const a=before.paint.animation,b=after.paint.animation;
   if(!a||!b||a.tracks.length!==b.tracks.length||after.revision!==before.revision+1)return;
   const reply={id:after.id,updated:after.updated,revision:after.revision};
+  const channel=brushChannel(patch);
+  if(channel){
+    if(!verify)return;
+    // Read the committed maps, never echo the request. A cold validation
+    // may have normalized other fields, requiring a complete response.
+    try{
+      const [field,list]=channel;
+      reply.animationBrush={[field]:patch[field].map(({index,id})=>({index,id,values:b[list][index][field]}))};
+      if(verify(mergeTrackReceipt(before,reply),after))return reply;
+    }catch{/* A complete document is always a valid response. */}
+    return;
+  }
   const timing=timingDelta(a,b);
   if(timing)return {...reply,animationTiming:timing};
   const tracks=[];
@@ -50,6 +65,19 @@ export function trackReceipt(before,after,patch,verify){
 }
 export function mergeTrackReceipt(doc,reply){
   const old=doc.paint.animation;
+  if(reply.animationBrush){
+    const [field,list]=brushChannel(reply.animationBrush)??[];
+    const rows=old[list]?.slice(),edits=reply.animationBrush[field],seen=new Set();
+    const conflict=()=>Object.assign(Error('动画绑定已变化，请重新读取工程'),{status:409});
+    if(!rows||!edits?.length||Object.keys(reply.animationBrush).length!==1)throw conflict();
+    for(const {index,id,values} of edits){
+      if(!Number.isInteger(index)||!rows[index]||rows[index].id!==id||seen.has(index)||
+          !values||typeof values!=='object'||Array.isArray(values))throw conflict();
+      seen.add(index);
+      rows[index]={...rows[index],[field]:values};
+    }
+    return {...doc,revision:reply.revision,updated:reply.updated,paint:{...doc.paint,animation:{...old,[list]:rows}}};
+  }
   if(reply.animationTiming){
     const animation={...old};
     for(const [name,value] of Object.entries(reply.animationTiming)){

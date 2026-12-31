@@ -365,3 +365,63 @@ test('cold animation receipts must reproduce every field of the committed projec
     assert.equal(trackReceipt(before,after,patch,isDeepStrictEqual),undefined);
   assert.equal(trackReceipt(before,after,keyPatch,()=>{throw Error('unavailable');}),undefined);
 });
+
+test('brush edits replace only existing sparse maps on the validated rig',async t=>{
+  const {isDeepStrictEqual}=await import('node:util');
+  const {trackReceipt,mergeTrackReceipt}=await import('../public/animation-receipt.mjs');
+  const {animationCommand}=await import('../public/animation-keys.mjs');
+  const {applyCheckedTrackPatch}=await import('../public/paint-delivery-options.mjs');
+  const {applyCapacity,capacity}=await import('../public/uv-selection-geometry.mjs');
+  const previous=capacity.weights;
+  t.after(()=>applyCapacity({limitWeights:previous}));
+  const bone={id:'root',name:'Root',object:'body',head:[0,0,0],tail:[0,1,0],weight:0,
+    weights:{0:.5},bindings:{arm:{weight:0,weights:{1:.25}}}};
+  const locked={...bone,id:'other',weightLocked:true};
+  const shape={id:'blink',name:'Blink',object:'body',deltas:{2:[1,0,0]}};
+  const paint={};
+  applyProjectRender(paint,{op:'animation',clip:{start:1,end:24,fps:24,bones:[bone,locked],shapes:[shape],
+    tracks:[{kind:'camera',target:'view',keys:[key(1)]}]}});
+  const clip=paint.animation,before={id:'x',revision:2,paint};
+  const replace=(list,field,values)=>({...clip,[list]:clip[list].map((b,i)=>i?b:{...b,[field]:values})});
+  const original=structuredClone(before);
+  applyCapacity({limitWeights:2}); // An existing rig may exceed the current budget.
+  for(const [list,field,values] of [['bones','weights',{7:.8}],['shapes','deltas',{}]]){
+    const next=replace(list,field,values),command=animationCommand(clip,next);
+    assert.deepEqual(command.patch,{[field]:[{index:0,id:clip[list][0].id,values}]});
+    for(const warm of [true,false]){
+      const after={...before,revision:3,updated:'now',paint:{animation:clip}};
+      if(warm){
+        assert.equal(applyCheckedTrackPatch(after.paint,command),true);
+        assert.equal(after.paint.animation.tracks,clip.tracks);
+      }else applyProjectRender(after.paint,command);
+      assert.deepEqual(after.paint.animation,next);
+      const receipt=trackReceipt(before,after,command.patch,isDeepStrictEqual);
+      assert.deepEqual(receipt.animationBrush,command.patch);
+      assert.deepEqual(mergeTrackReceipt(before,receipt),after);
+      const mismatch=structuredClone(after);
+      mismatch.paint.animation.end++;
+      assert.equal(trackReceipt(before,mismatch,command.patch,isDeepStrictEqual),undefined);
+      assert.equal(trackReceipt(before,after),undefined);
+      receipt.animationBrush[field][0].id='stale';
+      assert.throws(()=>mergeTrackReceipt(before,receipt),{status:409});
+    }
+    assert.equal(animationCommand(clip,{...next,fps:30}).op,'animation');
+    assert.equal(animationCommand(clip,{...next,tracks:[{...clip.tracks[0],muted:true}]}).op,'animation');
+  }
+  for(const patch of [{name:'New'},{object:'arm'},{bindings:{}},{weightLocked:true}]){
+    assert.equal(animationCommand(clip,{...clip,bones:[{...bone,...patch,weights:{}},locked]}).op,'animation');
+  }
+  const row={index:0,id:'root',values:{}};
+  const weights=[row];
+  for(const patch of [{weights:[]},{weights:[[0,'root',{}]]},{weights,timing:{end:2}},{weights,deltas:[]},{weights:[row,row]},
+    {weights:[row,{index:1,id:'other',values:{}}]},{deltas:[{index:0,id:'blink',values:{1:[1,2]}}]},
+    ...[{index:4},{id:'bad'},{values:[]},{values:{1:2}},{values:{1:.3,2:.4}},{weightLocked:false}]
+      .map(change=>({weights:[{...row,...change}]}))]){
+    for(const apply of [applyCheckedTrackPatch,applyProjectRender]){
+      const state={animation:clip};
+      assert.throws(()=>apply(state,{op:'animationPatch',patch}));
+      assert.equal(state.animation,clip);
+    }
+  }
+  assert.deepEqual(before,original);
+});

@@ -183,6 +183,15 @@ fn deformation_count(clip: &Value) -> usize {
     count
 }
 
+fn check_deformation_count(clip: &Value, previous: usize) -> Result<()> {
+    let n = deformation_count(clip);
+    let limit = crate::capacity::workbench_limit(11, 0);
+    if n > limit && n > previous {
+        return Err(format!("骨骼权重和形态位移合计 {n} 条，超过本机预算 {limit}"));
+    }
+    Ok(())
+}
+
 // Move the normalized field into its envelope. json! serializes even
 // existing Values again, duplicating all the keyframes in a baked clip.
 pub(super) fn field_value(field: &str, value: Value) -> Value {
@@ -202,7 +211,9 @@ fn edit(
         let mut state=state;
         if command["op"] == "animationPatch" {
             let clip = state.shift_remove("animation").ok_or("请先创建动画")?;
+            let previous = deformation_count(&clip);
             let clip = scene_patch::animation(clip, patch)?;
+            check_deformation_count(&clip, previous)?;
             return Ok(field_value("animation", normalize("animation", clip, catalog)?));
         }
         let mut lighting = state.shift_remove("renderLighting").ok_or("缺少环境设置")?;
@@ -242,11 +253,7 @@ fn edit(
     }
     let value = value.unwrap_or_default();
     if field == "animation" {
-        let n = deformation_count(&value);
-        let limit = crate::capacity::workbench_limit(11, 0);
-        if n > limit && n > deformation_count(state.get(field).unwrap_or(&Value::Null)) {
-            return Err(format!("骨骼权重和形态位移合计 {n} 条，超过本机预算 {limit}"));
-        }
+        check_deformation_count(&value, state.get(field).map_or(0, deformation_count))?;
     }
     Ok(field_value(field, normalize(field, value, catalog)?))
 }

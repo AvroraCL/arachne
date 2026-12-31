@@ -1,5 +1,5 @@
 import {sampleAnimation} from './paint-delivery-options.mjs';
-import {timingDelta} from './animation-receipt.mjs';
+import {timingDelta,brushChannels} from './animation-receipt.mjs';
 // A time can hold several independent components. Full keys stay compatible
 // with the original project format. Always edit a copy before one history write.
 export const blankClip=()=>({start:1,end:120,fps:24,tracks:[]});
@@ -312,6 +312,22 @@ export function animationCommand(clip,next){
   const full={op:'animation',clip:next};
   const timing=clip&&timingDelta(clip,next);
   if(timing)return {op:'animationPatch',patch:{timing}};
+  // Only sparse maps may change. Rebinding, secondary meshes, locks,
+  // additions or any other simultaneous edit require the full clip.
+  if(clip&&clip.tracks===next.tracks)for(const [field,list] of brushChannels){
+    const before=clip[list],after=next[list];
+    if(!before||before===after||before.length!==after?.length||!sameExcept(clip,next,list))continue;
+    const rows=[];
+    for(const [index,item] of after.entries()){
+      const old=before[index];
+      if(item===old)continue;
+      if(!sameExcept(item,old,field))return full;
+      if(item[field]===old[field])continue;
+      if(old.weightLocked||!item[field])return full;
+      rows.push({index,id:item.id,values:item[field]});
+    }
+    if(rows.length)return {op:'animationPatch',patch:{[field]:rows}};
+  }
   if(!clip||clip.tracks.length!==next.tracks.length||!sameExcept(clip,next,'tracks'))return full;
   const patch=[];
   for(const [i,t] of next.tracks.entries()){

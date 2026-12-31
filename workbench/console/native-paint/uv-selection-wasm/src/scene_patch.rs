@@ -23,6 +23,14 @@ struct TrackFlag {
     value: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BrushEdit {
+    index: usize,
+    id: String,
+    values: Value,
+}
+
 fn frame(key: &Value) -> Result<u32, &'static str> {
     key["frame"]
         .as_u64()
@@ -31,10 +39,39 @@ fn frame(key: &Value) -> Result<u32, &'static str> {
 }
 
 pub fn animation(mut clip: Value, mut patch: Value) -> Result<Value, &'static str> {
-    // These fields depend only on each other. A validated snapshot can
-    // therefore run the same Clip::read check without copying the rig,
-    // textures or baked tracks into WASM. Keep in sync with timingFields.
     if let Value::Object(mut fields) = patch {
+        // Replace entire sparse maps, including erased vertices. A brush may
+        // never move, unlock or create a binding alongside the vertex edits.
+        for (field, list) in [("weights", "bones"), ("deltas", "shapes")] {
+            let Some(rows) = fields.shift_remove(field) else {
+                continue;
+            };
+            let items = clip[list].as_array_mut().ok_or("找不到绑定数据")?;
+            let Value::Array(edits) = rows else {
+                return Err("笔触格式无效");
+            };
+            let mut seen = HashSet::new();
+            if !fields.is_empty() || edits.is_empty() || edits.len() > items.len() {
+                return Err("笔触补丁为空或包含其他动画属性");
+            }
+            for row in edits {
+                // Serde also accepts tuples, but the editor addresses rows by name.
+                if !row.is_object() {
+                    return Err("笔触格式无效");
+                }
+                let edit: BrushEdit = serde_json::from_value(row).map_err(|_| "笔触格式无效")?;
+                let item = items.get_mut(edit.index).ok_or("找不到绑定数据")?;
+                if item["id"] != edit.id || !seen.insert(edit.index) || !edit.values.is_object() {
+                    return Err("笔触目标或数据无效");
+                }
+                if item["weightLocked"] == true {
+                    return Err("骨骼权重已锁定");
+                }
+                item[field] = edit.values;
+            }
+            return Ok(clip);
+        }
+        // Timing fields depend only on each other. Keep in sync with timingFields.
         let Some(Value::Object(changes)) = fields.shift_remove("timing") else {
             return Err("需要时间轴参数或轨道数组");
         };
