@@ -1171,6 +1171,28 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind,me
   return {
     get size(){return handle&&kernel.model_edit_selection_size(handle);},
     packed(){return currentRows()?.slice()??null;},
+    packedByOwner(owners){
+      // Count directly in the borrowed buffer. Each saved owner gets its
+      // own array so that a small selection cannot pin a whole mesh batch.
+      const rows=currentRows(),groups=new Map();
+      if(!rows)return groups;
+      const parts=owners.map(owner=>{
+        let group=groups.get(owner);
+        if(!group)groups.set(owner,group={length:0});
+        return group;
+      });
+      for(let i=0;i<rows.length;i+=4)parts[rows[i]].length+=4;
+      for(const [owner,group] of groups){
+        if(group.length)groups.set(owner,group.rows=new Uint32Array(group.length));
+        else groups.delete(owner);
+      }
+      for(let i=rows.length-4;i>=0;i-=4){
+        const group=parts[rows[i]];
+        group.length-=4;
+        for(let k=0;k<4;k++)group.rows[group.length+k]=rows[i+k];
+      }
+      return groups;
+    },
     key(){
       if(!this.size)return '0';
       // Pointer updates report the same selection throughout a transform.
@@ -1249,19 +1271,28 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind,me
     },
     // Reuse the same identity rules as box selection. Several UV seams may
     // refer to one source element, so add the batch instead of toggling rows.
-    addRows(mesh,owner,element,rows,topology,welds){
+    addRows(mesh,owner,element,rows,topology,welds,{restore=false}={}){
       const face=element==='face',sources=face?topology?.polygonIds:topology?.vertices;
+      if(restore&&(face||rows.length%4))throw Error('选区记录无效');
       const mode=face?(sources?3:4):element==='edge'?1:0;
       const records=mode===4?rows.flatMap(index=>[index,0,0,0]):rows;
       const n=sources?.length??0,m=welds?.length??0;
-      const state=allocate(),length=records.length+n+m;
+      // Restore packed vertex and edge records with the same single-pick
+      // toggles used for sparse rows, including repeated UV aliases.
+      const count=restore?rows.length/4*(1+mode):records.length;
+      const state=allocate(),length=count+n+m;
       const buffer=coordinates(Math.ceil(length/2));
       const words=new Uint32Array(buffer.buffer,coordinatePointer,length);
-      words.set(records);
-      if(n)words.set(sources,records.length);
-      if(m)words.set(welds,records.length+n);
-      const start=coordinatePointer+4*records.length;
-      kernel.select_model_edit_items(state,editActions.add,mode,mesh,owner,coordinatePointer,records.length,start,n,start+n*4,m);
+      if(restore){
+        for(let i=0,j=0;i<rows.length;i+=4){
+          words[j++]=rows[i+2];
+          if(mode)words[j++]=rows[i+3];
+        }
+      }else words.set(records);
+      if(n)words.set(sources,count);
+      if(m)words.set(welds,count+n);
+      const start=coordinatePointer+4*count;
+      kernel.select_model_edit_items(state,restore?4:editActions.add,mode,mesh,owner,coordinatePointer,count,start,n,start+n*4,m);
       snapshot=null;
     },
     apply(geometry,topology,kind,filter,action,mesh,owner,sources,welds){

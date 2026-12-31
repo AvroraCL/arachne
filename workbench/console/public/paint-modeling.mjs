@@ -77,21 +77,9 @@ export function createPaintModeling(report, project = {}) {
   // A multi-object edit can be reopened with a different active object, or
   // only a subset of its meshes. Empty owners must forget their old picks.
   function rememberEditRows(){
-    const rows=selected.packed();
-    if(selectedObjects.size===1){lastEdit.set(object,packSelection(rows,4));return;}
-    const groups=new Map();
-    for(let i=0;i<(rows?.length??0);i+=4){
-      const owner=ownerOf(meshes[rows[i]]);
-      if(!groups.has(owner))groups.set(owner,{length:0});
-      groups.get(owner).length+=4;
-    }
-    for(const group of groups.values())group.rows=new Uint32Array(group.length);
-    for(let i=(rows?.length??0)-4;i>=0;i-=4){
-      const group=groups.get(ownerOf(meshes[rows[i]]));
-      group.length-=4;
-      for(let k=0;k<4;k++)group.rows[group.length+k]=rows[i+k];
-    }
-    for(const node of selectedObjects)lastEdit.set(node,packSelection(groups.get(node)?.rows,4));
+    if(selectedObjects.size===1){lastEdit.set(object,packSelection(selected.packed(),4));return;}
+    const groups=selected.size?selected.packedByOwner(meshes.map(ownerOf)):null;
+    for(const node of selectedObjects)lastEdit.set(node,packSelection(groups?.get(node),4));
   }
   function rememberedEditRows(){
     const parts=[],modes=kinds();
@@ -167,19 +155,35 @@ export function createPaintModeling(report, project = {}) {
     restoreEditRows(saved.rows);
   }
   function restoreEditRows(rows){
-    for(let i=0;i<rows.length;i+=4){
-      const index=rows[i],mesh=meshes[index];
-      if(!mesh||!selectedObjects.has(ownerOf(mesh)))continue;
-      const kind=rows[i+1],a=rows[i+2],b=rows[i+3];
+    for(let i=0;i<rows.length;){
+      const start=i,index=rows[i],mesh=meshes[index],kind=rows[i+1];
+      do{i+=4;}while(i<rows.length&&rows[i]===index&&rows[i+1]===kind);
+      const owner=mesh&&ownerOf(mesh);
+      if(!owner||!selectedObjects.has(owner))continue;
       const restored=kind===0?'vertex':kind===1?'edge':'face';
       if(restored!==element){mixed??=new Set([element]);mixed.add(restored);}
-      const topology=meshTopology(mesh);
-      if(kind>=2){
-        if(kind===2&&!topology?.faces.has(a|0))continue;
-        selected.pick(index,ownerOf(mesh).id,kind,a,0,undefined,undefined,undefined,undefined,a);
-      }else{
-        const x=topology?.vertices[a],y=kind?topology?.vertices[b]:undefined;
-        selected.pick(index,ownerOf(mesh).id,kind,a,b,x,x>=0?undefined:welded(mesh)[a],y,!kind||y>=0?undefined:welded(mesh)[b]);
+      const topology=meshTopology(mesh),sources=topology?.vertices;
+      // Batch dense vertices and edges through the same kernel toggle.
+      // Sparse picks should not have to copy a whole mesh's ID table.
+      if(kind<2&&i-start>4&&sources&&i-start>=sources.length){
+        let dense=true;
+        for(let j=start;j<i;j+=4){
+          if(!(sources[rows[j+2]]>=0)||kind&&!(sources[rows[j+3]]>=0)){dense=false;break;}
+        }
+        if(dense){
+          selected.addRows(index,owner.id,restored,rows.subarray(start,i),topology,null,{restore:true});
+          continue;
+        }
+      }
+      for(let j=start;j<i;j+=4){
+        const a=rows[j+2],b=rows[j+3];
+        if(kind>=2){
+          if(kind===2&&!topology?.faces.has(a|0))continue;
+          selected.pick(index,owner.id,kind,a,0,undefined,undefined,undefined,undefined,a);
+        }else{
+          const x=sources?.[a],y=kind?sources?.[b]:undefined;
+          selected.pick(index,owner.id,kind,a,b,x,x>=0?undefined:welded(mesh)[a],y,!kind||y>=0?undefined:welded(mesh)[b]);
+        }
       }
     }
   }

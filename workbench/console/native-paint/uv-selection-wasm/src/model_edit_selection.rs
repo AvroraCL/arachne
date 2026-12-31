@@ -70,11 +70,14 @@ impl EditSelection {
             6 => {
                 self.excluded.insert(key);
             }
-            4 => {
-                if self.items.shift_remove(&key).is_none() {
-                    self.items.insert(key, item);
+            4 => match self.items.entry(key) {
+                Entry::Occupied(entry) => {
+                    entry.shift_remove();
                 }
-            }
+                Entry::Vacant(entry) => {
+                    entry.insert(item);
+                }
+            },
             _ => (),
         }
     }
@@ -281,6 +284,22 @@ pub unsafe extern "C" fn select_model_edit_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_toggles_keep_survivor_order_and_update_the_active_material() {
+        let mut state = EditSelection::default();
+        for (mesh, id) in [(0, 2), (0, 3), (0, 5), (1, 3), (1, 6), (1, 3)] {
+            toggle_model_edit_item(&mut state, mesh, 7, 0, id, 0, id as i32, -1, 0, 0, 0);
+        }
+        assert_eq!(
+            state
+                .items
+                .values()
+                .map(|row| (row[0], row[2]))
+                .collect::<Vec<_>>(),
+            [(0, 2), (0, 5), (1, 6), (1, 3)]
+        );
+    }
 
     #[test]
     fn batch_toggle_keeps_survivor_order_and_first_representatives_across_materials() {

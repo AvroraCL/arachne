@@ -156,6 +156,29 @@ test('edit keys follow owner changes without resolving vertex arrays',()=>{
   }finally{selection.dispose();}
 });
 
+test('owner snapshots retain order and restore sequential toggles across material aliases',()=>{
+  const selection=createModelEditSelection((...item)=>item);
+  const owners=[7,9,7,12];
+  const topology={vertices:[20,21,22,23]};
+  try{
+    selection.addRows(0,7,'edge',[3,1,2,1],topology);
+    selection.addRows(1,9,'vertex',[1,0],topology);
+    selection.addRows(2,7,'edge',[1,0],topology);
+    const groups=selection.packedByOwner(owners);
+    assert.equal(groups.has(12),false);
+    assert.deepEqual([...groups.get(7)],[0,1,3,1,0,1,2,1,2,1,1,0]);
+    assert.deepEqual([...groups.get(9)],[1,0,1,0,1,0,0,0]);
+    assert.notEqual(groups.get(7).buffer,groups.get(9).buffer);
+    selection.clear();
+    selection.addRows(1,9,'vertex',groups.get(9),topology,null,{restore:true});
+    selection.addRows(0,7,'edge',groups.get(7).subarray(0,8),topology,null,{restore:true});
+    selection.addRows(2,7,'edge',[2,1,1,3,2,1,0,3,2,1,3,1],topology,null,{restore:true});
+    assert.deepEqual([...selection.values()],[[1,0,1,0],[1,0,0,0],[0,1,2,1],[2,1,0,3],[2,1,3,1]]);
+    assert.throws(()=>selection.addRows(0,7,'edge',[1,0],topology,null,{restore:true}));
+    assert.deepEqual(selection.last(),[2,1,3,1]);
+  }finally{selection.dispose();}
+});
+
 test('active picks stay lazy across mixed face, edge and vertex runs',()=>{
   const meshes=[{},{}],calls=[];
   const selection=createModelEditSelection((mesh,kind,a,b)=>{
