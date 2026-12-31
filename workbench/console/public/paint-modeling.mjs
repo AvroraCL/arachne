@@ -594,7 +594,7 @@ export function createPaintModeling(report, project = {}) {
     }),kind==='bounds'));
   }
 
-  function updateSelection() {
+  function updateSelection({elementsOnly=false}={}) {
     if (!active) return;
     // Toggling off the last edge, for example, can leave only vertices.
     // Keep all enabled modes, but target the remaining kind for tools and menus.
@@ -603,7 +603,10 @@ export function createPaintModeling(report, project = {}) {
       if(kind!==element&&!heterogeneous(kind))element=kind;
     }
     root.updateMatrixWorld(true);
-    makeHelpers();
+    // Changing picked elements leaves the edit owners, cage and visible
+    // element modes intact. Refresh the highlight without rebuilding edges.
+    if(elementsOnly&&mode==='edit'&&helper)updateHelpers();
+    else makeHelpers();
     makeSelectionOverlay();
     gizmo.detach();
     if (object && (mode === 'object' || selected.size)) {
@@ -910,7 +913,7 @@ export function createPaintModeling(report, project = {}) {
       if(!targets.has(object))return false;
       assignObjectSelection('assign',[...targets],object);
     }
-    error='';selectionVersion++;updateSelection();return true;
+    error='';selectionVersion++;updateSelection({elementsOnly:true});return true;
   }
   function selectLinked(event,subtract=false){
     if(!canEditSelection())return false;
@@ -939,7 +942,7 @@ export function createPaintModeling(report, project = {}) {
         for(const mesh of meshes)for(const kind of kinds())applyElements(mesh,{connectivity},action,kind);
       }
     });
-    error='';selectionVersion++;updateSelection();return true;
+    error='';selectionVersion++;updateSelection({elementsOnly:true});return true;
   }
 
   function invertSelection(){
@@ -952,7 +955,7 @@ export function createPaintModeling(report, project = {}) {
     }else{
       assignObjectSelection('invert');
     }
-    error='';selectionVersion++;updateSelection();return true;
+    error='';selectionVersion++;updateSelection({elementsOnly:true});return true;
   }
 
   function assignObjectSelection(action,targets=[],preferred=object){
@@ -991,7 +994,7 @@ export function createPaintModeling(report, project = {}) {
     if(mode==='object'){collect();assignObjectSelection(action,hits);}
     else selected.batchBox(action,collect);
     error='';selectionVersion++;
-    updateSelection();
+    updateSelection({elementsOnly:true});
     return true;
   }
 
@@ -1005,7 +1008,7 @@ export function createPaintModeling(report, project = {}) {
       assignObjectSelection(include?'all':'assign');
     }
     error='';selectionVersion++;
-    updateSelection();
+    updateSelection({elementsOnly:true});
     return true;
   }
 
