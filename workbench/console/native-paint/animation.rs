@@ -568,6 +568,31 @@ impl Clip {
         rows
     }
 
+    /// Count the pose rows before starting a bounded CLI stream. Each bone
+    /// contributes one row even when its FK track is muted. A camera cut
+    /// can add one implicit row. Strips only modify existing channels.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn pose_rows(&self, frames: impl Iterator<Item = u32>) -> u64 {
+        let solo = self.tracks.iter().any(|t| t.solo);
+        let rows = self.bones.len()
+            + self
+                .active_tracks(solo)
+                .filter(|t| t.kind != "bone")
+                .count();
+        let cut = if self.implicit_camera(solo) {
+            self.markers
+                .iter()
+                .filter(|m| m.camera.is_some())
+                .map(|m| m.frame)
+                .min()
+        } else {
+            None
+        };
+        frames
+            .map(|frame| rows as u64 + u64::from(cut.is_some_and(|n| frame >= n)))
+            .sum()
+    }
+
     pub fn sample(&self, frame: f64) -> Value {
         let solo = self.tracks.iter().any(|t| t.solo);
         let cut = self.camera_at(frame);

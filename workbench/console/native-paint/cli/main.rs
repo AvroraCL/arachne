@@ -1176,7 +1176,7 @@ fn main() -> ExitCode {
         }
     };
     let root = cli.data_dir.clone().or_else(|| env::var_os("ARACHNE_DATA_DIR").map(PathBuf::from));
-    if let Ok((data, _)) = location(cli.project.as_deref(), root, true) {
+    if let Ok((data, _)) = location(cli.project.as_deref(), root.clone(), true) {
         limits::configure(&data);
     }
     let schema = matches!(&cli.command, Command::Studio(studio::Studio::Schema { .. }) | Command::Limits(_));
@@ -1191,8 +1191,15 @@ fn main() -> ExitCode {
     let preference = if fixed_json { None } else { output_preference(&cli) };
     let short = !fixed_json && (cli.brief || preference.as_deref() == Some("brief"));
     let json_output = fixed_json || json_output || short || preference.as_deref() == Some("json");
-    match run(cli) {
-        Ok(mut value) => {
+    // Long pose ranges stream only after the complete request passes its budget.
+    let reply = match &cli.command {
+        Command::Animation(c) if c.frames.is_some() => c.output_frames(cli.project.as_deref(), root, json_output)
+            .map(|()| None).map_err(scene_error),
+        _ => run(cli).map(Some),
+    };
+    match reply {
+        Ok(None) => ExitCode::SUCCESS,
+        Ok(Some(mut value)) => {
             if !fixed_json && value["follow"].is_object() {
                 let follow = &mut value["follow"];
                 follow["cliVersion"] = json!(local_workbench::app_version());

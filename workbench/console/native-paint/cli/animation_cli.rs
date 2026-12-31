@@ -40,7 +40,7 @@ pub struct Animation {
         conflicts_with = "from",
         value_name = "START:END[:STEP]"
     )]
-    frames: Option<FrameRange>,
+    pub(super) frames: Option<FrameRange>,
     /// 按名称采样动画片段，--frame 和 --frames 均从片段首帧 0 开始
     #[arg(long, requires = "sampling")]
     clip: Option<String>,
@@ -102,29 +102,90 @@ impl FrameRange {
     }
 }
 
-impl FrameRange {
-    fn sample(&self, clip: &Clip, name: Option<&str>) -> Result<Value, String> {
+struct SampledFrames<'a> {
+    clip: &'a Clip,
+    range: &'a FrameRange,
+    offset: u32,
+}
+
+impl<'a> SampledFrames<'a> {
+    fn new(clip: &'a Clip, range: &'a FrameRange, name: Option<&str>) -> Result<Self, String> {
         // Validate the requested end even when the stride skips it.
         let offset = match name {
-            Some(name) => clip.clip_frame(name, self.end)? - self.end,
+            Some(name) => clip.clip_frame(name, range.end)? - range.end,
             None => 0,
         };
-        // The number of active tracks can vary with markers and strips.
-        const MAX_POSES: usize = 131_072;
-        let mut poses = 0;
-        let mut frames = Vec::new();
-        for frame in (self.start..=self.end).step_by(self.step as usize) {
-            let source = offset + frame;
-            let pose = clip.sample(f64::from(source));
-            poses += pose.as_array().map_or(0, Vec::len);
-            if poses > MAX_POSES {
-                return Err("采样结果超过 131072 条轨道姿态，请分块采样".into());
-            }
-            let mut row = json!({"frame":frame,"sourceFrame":source});
-            row["pose"] = pose;
-            frames.push(row);
+        let frames = Self {
+            clip,
+            range,
+            offset,
+        };
+        if clip.pose_rows(frames.indices().map(|i| i + offset)) > 131_072 {
+            return Err("采样结果超过 131072 条轨道姿态，请分块采样".into());
         }
-        Ok(Value::Array(frames))
+        Ok(frames)
+    }
+
+    fn indices(&self) -> impl Iterator<Item = u32> {
+        (self.range.start..=self.range.end).step_by(self.range.step as usize)
+    }
+}
+
+impl serde::Serialize for SampledFrames<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.indices().map(|frame| {
+            let source = self.offset + frame;
+            let mut row = json!({"frame":frame,"sourceFrame":source});
+            row["pose"] = self.clip.sample(f64::from(source));
+            row
+        }))
+    }
+}
+
+impl Animation {
+    pub(super) fn output_frames(
+        &self,
+        project: Option<&str>,
+        configured: Option<PathBuf>,
+        json_output: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use std::io::{BufWriter, Write};
+        let (workbench, id, _) = registered_scene::desktop_workbench(project, configured)?;
+        let (clip, revision) = Clip::read_project(workbench.project_json(&id)?.as_ref())?;
+        let revision = revision.ok_or("缺少工程修订号")?;
+        let frames = SampledFrames::new(
+            &clip,
+            self.frames.as_ref().ok_or("缺少采样范围")?,
+            self.clip.as_deref(),
+        )?;
+        if !json_output {
+            super::output(&json!({"revision": revision}), false);
+            return Ok(());
+        }
+        // Match the original serde_json::Value field order.
+        #[derive(serde::Serialize)]
+        struct Reply<'a> {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            clip: Option<&'a str>,
+            fps: u32,
+            frames: SampledFrames<'a>,
+            project: &'a str,
+            revision: u64,
+        }
+        let mut out = BufWriter::with_capacity(65536, std::io::stdout().lock());
+        serde_json::to_writer(
+            &mut out,
+            &Reply {
+                project: &id,
+                revision,
+                fps: clip.fps,
+                clip: self.clip.as_deref(),
+                frames,
+            },
+        )?;
+        out.write_all(b"\n")?;
+        out.flush()?;
+        Ok(())
     }
 }
 
@@ -163,7 +224,7 @@ pub fn run(
             json!({"project":id,"revision":result["revision"],"animation":result["paint"]["animation"]}),
         );
     }
-    if args.frame.is_none() && args.frames.is_none() {
+    let Some(frame) = args.frame else {
         let mut doc = workbench.request(&root, None)?;
         let value = doc["paint"]["animation"].take();
         return Ok(if value.is_null() {
@@ -171,28 +232,65 @@ pub fn run(
         } else {
             value
         });
-    }
-    let (clip, revision) = Clip::read_project(workbench.project_json(&id)?.as_ref())?;
-    if let Some(frame) = args.frame {
-        let frame = match args.clip {
-            Some(name) => clip.clip_frame(&name, frame)?,
-            None => frame,
-        };
-        return Ok(clip.sample(frame as f64));
-    }
-    let range = args.frames.ok_or("缺少采样范围")?;
-    let revision = revision.ok_or("缺少工程修订号")?;
-    let mut result = json!({"project":id,"revision":revision,"fps":clip.fps});
-    if let Some(name) = &args.clip {
-        result["clip"] = json!(name);
-    }
-    result["frames"] = range.sample(&clip, args.clip.as_deref())?;
-    Ok(result)
+    };
+    let (clip, _) = Clip::read_project(workbench.project_json(&id)?.as_ref())?;
+    let frame = match args.clip {
+        Some(name) => clip.clip_frame(&name, frame)?,
+        None => frame,
+    };
+    Ok(clip.sample(frame as f64))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn range_budget_counts_the_last_cut_before_writing() {
+        let range = "0:4095".parse::<FrameRange>().unwrap();
+        let tracks: Vec<_> = (0..32)
+            .map(|i| {
+                json!({"kind":"opacity","target":format!("slot{i}"),
+                "keys":[{"frame":0,"values":[1],"interpolation":"linear"}]})
+            })
+            .collect();
+        let mut raw = json!({"start":0,"end":4095,"fps":24,"tracks":tracks});
+        let exact = Clip::read(raw.clone()).unwrap();
+        assert!(SampledFrames::new(&exact, &range, None).is_ok());
+        raw["markers"] = json!([{"name":"cut","frame":4095,"camera":[1,2,3,0,0,0,0,1,0,38,1,0]}]);
+        let over = Clip::read(raw).unwrap();
+        assert!(SampledFrames::new(&over, &range, None).is_err());
+        let stride = "0:4095:2".parse::<FrameRange>().unwrap();
+        assert!(SampledFrames::new(&over, &stride, None).is_ok());
+    }
+
+    #[test]
+    fn streamed_named_frames_match_single_samples_through_mutes_solos_and_cuts() {
+        let mut raw = json!({"start":1,"end":10,"fps":24,"clips":[{"name":"转身","start":3,"end":9}],
+            "bones":[{"id":"A","name":"upper","object":"link","head":[0,0,0],"tail":[1,0,0],"weight":1}],
+            "tracks":[{"kind":"bone","target":"A","keys":[{"frame":1,"values":[0,0,0,0,0,30],"interpolation":"linear"}]}],
+            "markers":[{"name":"cut","frame":5,"camera":[1,2,3,0,0,0,0,1,0,38,1,0]}]});
+        let range = "0:6:2".parse::<FrameRange>().unwrap();
+        for (muted, solo) in [(false, false), (true, false), (false, true)] {
+            raw["tracks"][0]["muted"] = json!(muted);
+            raw["tracks"][0]["solo"] = json!(solo);
+            let clip = Clip::read(raw.clone()).unwrap();
+            let frames = SampledFrames::new(&clip, &range, Some("转身")).unwrap();
+            let expected: Vec<_> = (3..=9)
+                .step_by(2)
+                .map(|n| json!({"frame":n-3,"sourceFrame":n,"pose":clip.sample(n as f64)}))
+                .collect();
+            assert_eq!(
+                serde_json::to_vec(&frames).unwrap(),
+                serde_json::to_vec(&expected).unwrap()
+            );
+            let total: usize = expected
+                .iter()
+                .map(|v| v["pose"].as_array().unwrap().len())
+                .sum();
+            assert_eq!(clip.pose_rows((3..=9).step_by(2)), total as u64);
+        }
+    }
 
     #[test]
     fn frame_range_limits_count_samples_not_span() {
