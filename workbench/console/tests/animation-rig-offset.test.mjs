@@ -227,3 +227,34 @@ test('inserting a key does not bake strip, driver or noise results into the base
     }finally{detach();}
   }
 });
+
+test('motion trails keep camera cuts, object ancestors and cross-track effects',t=>{
+  const {scene,tools,root,bounds}=sceneControls(t);
+  let line,reads=0;
+  scene.traverse(node=>{if(node.isLine&&node.renderOrder===999)line=node;});
+  const motion=(kind,target,x)=>({kind,target,keys:[1,3].map((frame,i)=>({
+    frame,interpolation:'linear',values:kind==='camera'?[x+i,1,2,0,0,0,0,1,0,40,2,0]:[x+i,0,0,0,0,0,1,1,1]
+  }))});
+  const camera=motion('camera','view',4),base=motion('object','base',2);
+  const arm={...motion('object','arm',3),parent:'base'};
+  const clip={start:1,end:3,fps:24,tracks:[camera,base,arm],
+    markers:[{frame:2,name:'Cut',camera:[9,1,2,0,0,0,0,1,0,40,2,0]}]};
+  const trail=({kind,target},source)=>{
+    tools.sync({current:{kind,target},clip:source,trail:true},root,bounds);
+    const p=line.geometry.attributes.position;
+    return Array.from({length:p.count},(_,i)=>p.getX(i));
+  };
+  const value=arm.keys[0].values;
+  Object.defineProperty(arm.keys[0],'values',{get(){reads++;return value;}});
+  assert.deepEqual(trail(camera,clip),[4,9,9]);
+  assert.equal(reads,0);
+  assert.deepEqual(trail(arm,clip),[6,7,8]);
+  assert.ok(reads>0);
+  const cached=line.geometry;
+  tools.sync(null);
+  assert.deepEqual(trail(arm,clip),[6,7,8]);
+  assert.equal(line.geometry,cached);
+  assert.deepEqual(trail(camera,{...clip,tracks:[camera,{...base,solo:true}]}),[]);
+  const driver={kind:'object',target:'arm',index:0,sourceKind:'camera',source:'view',sourceIndex:0,expression:'x*2',muted:false};
+  assert.deepEqual(trail(arm,{...clip,drivers:[driver]}),[11,21.5,22]);
+});

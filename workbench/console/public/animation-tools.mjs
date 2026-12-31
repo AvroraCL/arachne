@@ -126,7 +126,7 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
   const line=new T.Line(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xffb653,depthTest:false}));
   const rig=rigGuide();
   line.renderOrder=999;overlays.add(line,rig.lines);
-  let basis,spec,center,prior,rotation,object,oldClip,oldRoot,oldTarget;
+  let basis,spec,center,prior,rotation,trailCache;
   // Pick on the stage before the viewport's capture-phase box selection.
   const stage=canvas.closest('.editor-viewport-stage')||canvas;
   let drag,showOverlays=true;
@@ -230,7 +230,7 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
       attachment.matrixWorldNeedsUpdate=true;
       if(isJoint){
         spec={...next,offsetFor:rigOffsets(root,bounds,next.pose)};
-        line.visible=false;oldClip=null;rig.draw(spec);
+        line.visible=false;trailCache=null;rig.draw(spec);
         const bone=clip.bones?.find(b=>b.id===current.target);
         if(bone)attachment.matrix.copy(spec.offsetFor(bone.object));
         if(current.kind==='bone'&&!spec.editRest&&bone&&!hiddenBone(clip,bone)&&['translate','rotate'].includes(tool)){
@@ -250,8 +250,8 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
         return;
       }
       const id=current.kind+'|'+current.target;
-      const refresh=oldTarget!==id||oldRoot!==root||oldClip!==clip;
-      if(refresh)object=isObject?target(root,current.target):null;
+      const cached=trailCache?.get(clip),reuse=cached&&cached.root===root&&cached.id===id;
+      const object=isObject?(reuse?cached.object:target(root,current.target)):null;
       if(object&&tool){
         controls.camera=getCamera();controls.setMode(tool);controls.setSpace(tool==='translate'?'world':'local');
         center=origin(object,root,bounds);
@@ -269,11 +269,16 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
         controls.enabled=true;controls.getHelper().visible=true;
       }
       line.visible=trail;
-      if(!trail){oldClip=null;return;}
-      if(!refresh)return;
-      oldTarget=id;oldRoot=root;oldClip=clip;
+      if(!trail){trailCache=null;return;}
+      if(reuse)return;
       const count=Math.min(96,clip.end-clip.start+1),points=[];
-      const frames=animationFrames(clip,clip.start,count,(clip.end-clip.start)/Math.max(1,count-1));
+      // Object trails need all animated ancestors. Camera trails also need
+      // marker cuts. Strips, drivers and solo can depend on other tracks.
+      const {start,end,fps,tracks,markers}=clip;
+      const motion=clip.strips?.length||clip.drivers?.length||tracks.some(t=>t.solo)?clip:{
+        start,end,fps,tracks:tracks.filter(t=>t.kind===current.kind),markers:isObject?undefined:markers
+      };
+      const frames=animationFrames(motion,start,count,(end-start)/Math.max(1,count-1));
       for(const pose of frames){
         const t=pose.find(o=>o.kind===current.kind&&o.target===current.target);
         if(!t)continue;
@@ -286,6 +291,8 @@ export function motionTools({scene,canvas,getCamera,navigate,request}){
       }
       line.geometry.dispose();line.geometry=new T.BufferGeometry().setFromPoints(points);
       line.visible=points.length>1;
+      // Keep a hidden trail reusable without pinning a superseded project.
+      trailCache=new WeakMap([[clip,{id,root,object}]]);
     },
     dispose(){
       life.abort();endDrag(false);stage.removeEventListener('pointerdown',pick,true);
