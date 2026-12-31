@@ -77,18 +77,65 @@ fn hash(x: f64, y: f64, seed: u32) -> f64 {
     v = (v ^ (v >> 15)).wrapping_mul(0x846ca68b);
     f64::from(v ^ (v >> 16)) / 4294967296.
 }
-fn voronoi(x: f64, y: f64, jitter: f64) -> f64 {
-    let mut dist = 4f64;
-    for dy in -1..=1 {
-        for dx in -1..=1 {
-            let u = x.floor() + f64::from(dx);
-            let v = y.floor() + f64::from(dy);
-            let px = u + mix(0.5, hash(u, v, 83), jitter) - x;
-            let py = v + mix(0.5, hash(u, v, 313), jitter) - y;
+// The nine sites depend on the integer cell and the node's fixed jitter.
+// Adjacent samples frequently share the entire neighborhood.
+struct VoronoiCell {
+    key: [f64; 3],
+    sites: [[f64; 2]; 9],
+}
+
+impl VoronoiCell {
+    fn new() -> Self {
+        Self { key: [f64::NAN; 3], sites: [[0.; 2]; 9] }
+    }
+
+    fn distance(&mut self, x: f64, y: f64, jitter: f64) -> f64 {
+        let key = [x.floor(), y.floor(), jitter];
+        if self.key != key {
+            self.key = key;
+            for (index, site) in self.sites.iter_mut().enumerate() {
+                let u = key[0] + ((index % 3) as i32 - 1) as f64;
+                let v = key[1] + ((index / 3) as i32 - 1) as f64;
+                *site = [u + mix(0.5, hash(u, v, 83), jitter), v + mix(0.5, hash(u, v, 313), jitter)];
+            }
+        }
+        let mut dist = 4f64;
+        for &[u, v] in &self.sites {
+            let (px, py) = (u - x, v - y);
             dist = dist.min(px * px + py * py);
         }
+        dist.sqrt()
     }
-    dist.sqrt()
+}
+
+#[test]
+fn voronoi_sites_preserve_direct_hashes_at_cell_and_jitter_changes() {
+    fn direct(x: f64, y: f64, jitter: f64) -> f64 {
+        let mut dist = 4f64;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let u = x.floor() + f64::from(dx);
+                let v = y.floor() + f64::from(dy);
+                let px = u + mix(0.5, hash(u, v, 83), jitter) - x;
+                let py = v + mix(0.5, hash(u, v, 313), jitter) - y;
+                dist = dist.min(px * px + py * py);
+            }
+        }
+        dist.sqrt()
+    }
+
+    let mut cell = VoronoiCell::new();
+    for start in [-1e18, -512.0, -1.0, 0.0, 1.0, 4096.0, 1e18] {
+        for jitter in [0., 0.5, 1., 0.73] {
+            for i in -80..=80 {
+                let x = start + f64::from(i) / 32.;
+                let y = start - f64::from(i) / 64.;
+                assert_eq!(cell.distance(x, y, jitter).to_bits(), direct(x, y, jitter).to_bits());
+            }
+            assert_eq!(cell.distance(1.5, 0., jitter), direct(1.5, 0., jitter));
+            assert_eq!(cell.distance(1.5, 0., 1. - jitter), direct(1.5, 0., 1. - jitter));
+        }
+    }
 }
 fn blend(mode: u8, a: f64, b: f64) -> f64 {
     match mode {
@@ -183,6 +230,7 @@ impl Tile<'_> {
             Project(_) => 2,
             _ => 3,
         };
+        let mut cell = VoronoiCell::new();
         let mut data = Vec::with_capacity(count * width);
         for i in 0..count {
             let s = |k: usize| args[k].value(i, 0);
@@ -278,7 +326,7 @@ impl Tile<'_> {
                             let v = (y * 2.).rem_euclid(1.);
                             f64::from(u.min(1. - u).min(v.min(1. - v) * 0.5) > w * 0.5)
                         }
-                        Voronoi(j) => voronoi(x, y, j),
+                        Voronoi(j) => cell.distance(x, y, j),
                         White => hash(x.floor(), y.floor(), 991),
                         Checker => (x.floor() + y.floor()).rem_euclid(2.),
                         Gradient(mode) => match mode {
