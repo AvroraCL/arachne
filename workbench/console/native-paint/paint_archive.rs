@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, BufWriter, Cursor, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -141,8 +141,8 @@ fn valid_member(name: &str) -> bool {
         && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
-fn write_member(
-    archive: &mut ZipWriter<BufWriter<File>>, name: &str, file: &mut File,
+fn write_member<W: Write + Seek>(
+    archive: &mut ZipWriter<W>, name: &str, file: &mut File,
     length: u64, options: SimpleFileOptions, buf: &mut [u8],
 ) -> Result<String> {
     archive.start_file(name, options)?;
@@ -379,6 +379,54 @@ fn pack_project_from(
     Ok(ArchiveSummary { portable })
 }
 
+// DEFLATE streams are independent across ZIP entries. Keep the first large
+// entry on the caller, compress later ones in bounded scratch buffers, and
+// merge them in the original order using zip's own header/offset handling.
+type Compressed = (zip::ZipArchive<Cursor<Vec<u8>>>, String);
+type Task<'s> = std::thread::ScopedJoinHandle<'s, std::result::Result<Compressed, String>>;
+type Pending<'s> = BTreeMap<&'static str, Task<'s>>;
+
+fn precompress<'s, 'env: 's>(
+    scope: &'s std::thread::Scope<'s, 'env>, files: &BTreeMap<String, PathBuf>,
+    options: SimpleFileOptions, workers: usize, mut budget: u64,
+) -> Pending<'s> {
+    let mut tasks = Pending::new();
+    let mut first = true;
+    for name in [crate::archive_panorama::MEMBER, editable_manifest::MANIFEST, "registration/model.glb"] {
+        if tasks.len() + 1 >= workers || budget < 4 * MIB {
+            break;
+        }
+        let Some(path) = files.get(name) else { continue };
+        let Ok(size) = fs::metadata(path).map(|m| m.len()) else { continue };
+        if size < 4 * MIB { continue; }
+        if first {
+            first = false;
+            continue;
+        }
+        if size > budget { continue; }
+        let Ok(mut file) = File::open(path) else { continue };
+        // Leave room for DEFLATE overhead and the single-member ZIP records.
+        // Allocation or thread creation failure falls back to direct streaming.
+        let mut scratch = Vec::new();
+        if scratch.try_reserve_exact((size + MIB) as usize).is_err() {
+            continue;
+        }
+        let task = std::thread::Builder::new().spawn_scoped(scope, move || {
+            let mut archive = ZipWriter::new(Cursor::new(scratch));
+            let mut buf = vec![0; MIB as usize];
+            let hash = write_member(&mut archive, name, &mut file, size, options, &mut buf)
+                .map_err(|e| e.to_string())?;
+            let member = archive.finish_into_readable().map_err(|e| e.to_string())?;
+            Ok((member, hash))
+        });
+        if let Ok(task) = task {
+            budget -= size;
+            tasks.insert(name, task);
+        }
+    }
+    tasks
+}
+
 fn pack(mut config: PackConfig) -> Result<()> {
     let expected = expected_hashes(&config)?;
     let output = config.out.join("project.zip");
@@ -387,12 +435,45 @@ fn pack(mut config: PackConfig) -> Result<()> {
     let deflate = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated)
         .compression_level(Some(3));
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let hashes = std::thread::scope(|scope| {
+        let workers = crate::pixel_bands::worker_count(3);
+        let budget = (crate::capacity::memory_mib() / 64).min(128) as u64 * MIB;
+        let tasks = precompress(scope, &config.files, deflate, workers, budget);
+        write_files(&mut archive, &config.files, &expected, tasks, deflate, stored)
+    })?;
+    config.report["fileSha256"] = serde_json::to_value(hashes)?;
+    let report = serde_json::to_vec_pretty(&config.report)?;
+    archive.start_file(REPORT, deflate)?;
+    archive.write_all(&report)?;
+    archive.finish()?.flush()?;
+    if fs::metadata(output)?.len() > ARCHIVE_LIMIT {
+        return Err("涂装 ZIP 超过 3 GiB，无法恢复".into());
+    }
+    if config.write_report {
+        fs::write(config.out.join(REPORT), report)?;
+    }
+    Ok(())
+}
+
+fn write_files(
+    archive: &mut ZipWriter<BufWriter<File>>, files: &BTreeMap<String, PathBuf>,
+    expected: &Hashes, mut tasks: Pending<'_>, deflate: SimpleFileOptions, stored: SimpleFileOptions,
+) -> Result<Hashes> {
     let (mut asset_bytes, mut history_bytes, mut media_bytes) = (0, 0, 0);
     let mut hashes = Hashes::new();
     let mut buf = vec![0; MIB as usize];
-    for (name, source) in &config.files {
+    for (name, source) in files {
         if !valid_member(name) || name == REPORT {
             return Err("交付包的文件名无效".into());
+        }
+        if let Some(task) = tasks.remove(name.as_str()) {
+            let (member, hash) = task.join().map_err(|_| "工程压缩任务中断")??;
+            if expected.get(name).is_some_and(|digest| digest != &hash) {
+                return Err("打包时交付文件指纹变化".into());
+            }
+            archive.merge_archive(member)?;
+            hashes.insert(name.clone(), hash);
+            continue;
         }
         let mut file = File::open(source).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -425,7 +506,7 @@ fn pack(mut config: PackConfig) -> Result<()> {
                 return Err("工程副本的可编辑素材总计不能超过 2 GiB".into());
             }
         }
-        let digest = write_member(&mut archive, name, &mut file, length, if asset || media.is_some() { stored } else { deflate }, &mut buf)?;
+        let digest = write_member(archive, name, &mut file, length, if asset || media.is_some() { stored } else { deflate }, &mut buf)?;
         if media.is_some_and(|id| id != digest) || expected.get(name).is_some_and(|hash| hash != &digest) {
             return Err("打包时交付文件指纹变化".into());
         }
@@ -434,18 +515,7 @@ fn pack(mut config: PackConfig) -> Result<()> {
         }
         hashes.insert(name.clone(), digest);
     }
-    config.report["fileSha256"] = serde_json::to_value(hashes)?;
-    let report = serde_json::to_vec_pretty(&config.report)?;
-    archive.start_file(REPORT, deflate)?;
-    archive.write_all(&report)?;
-    archive.finish()?.flush()?;
-    if fs::metadata(output)?.len() > ARCHIVE_LIMIT {
-        return Err("涂装 ZIP 超过 3 GiB，无法恢复".into());
-    }
-    if config.write_report {
-        fs::write(config.out.join(REPORT), report)?;
-    }
-    Ok(())
+    Ok(hashes)
 }
 
 #[cfg(test)]
@@ -453,6 +523,39 @@ mod tests {
     use super::*;
     use serde_json::json;
     use zip::ZipArchive;
+
+    #[test]
+    fn parallel_members_keep_stream_order_digests_and_sizes() {
+        let root = std::env::temp_dir().join(format!("arachne-pack-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let a = root.join("a");
+        let b = root.join("b");
+        fs::write(&a, vec![35u8; 4 * MIB as usize]).unwrap();
+        fs::write(&b, vec![101u8; 4 * MIB as usize]).unwrap();
+        let files = BTreeMap::from([
+            (editable_manifest::MANIFEST.to_owned(), a),
+            ("registration/model.glb".to_owned(), b),
+        ]);
+        let encode = |budget: u64, expected: &Hashes| -> Result<_> {
+            let target = root.join(format!("{budget}.zip"));
+            let mut zip = ZipWriter::new(BufWriter::new(File::create(&target)?));
+            let deflate = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            let hashes = std::thread::scope(|scope| {
+                let tasks = precompress(scope, &files, deflate, 2, budget);
+                assert_eq!(tasks.len(), usize::from(budget >= 4 * MIB));
+                write_files(&mut zip, &files, expected, tasks, deflate, SimpleFileOptions::default())
+            })?;
+            zip.finish()?.flush()?;
+            Ok((hashes, fs::read(target)?))
+        };
+        let serial = encode(0, &Hashes::new()).unwrap();
+        let parallel = encode(4 * MIB, &serial.0).unwrap();
+        assert_eq!(parallel.0, serial.0);
+        assert!(parallel.1 == serial.1);
+        let bad = BTreeMap::from([("registration/model.glb".to_owned(), "0".repeat(64))]);
+        assert!(encode(4 * MIB, &bad).unwrap_err().to_string().contains("指纹变化"));
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn registered_snapshot_checks_identity_before_resolving_assets() {
