@@ -21,8 +21,8 @@ if(initialBudget.threads){
   if(!(external>0&&external<=initialBudget.threads))process.env.ARACHNE_BAKE_THREADS=String(initialBudget.threads);
 }
 const disk=textureDisk(managedDirectory(DATA,policy.cache,'preview'),(policy.diskMiB??1024)*1024**2,DATA);
-// Both caches share the user's memory budget. Leave the entire allowance
-// for materials until there is an actual request for a drawing tile.
+// Both caches share the user's memory budget. Reserve drawing memory
+// only when a preview can reuse tiles or decoded source images.
 let drawingActive=false,drawingLimit=0,drawingBytes=0;
 async function readDrawingCache(limit){
   const {bytes}=await drawingPreviewQueue.submit({command:'image-cache',tileCacheBytes:limit});
@@ -167,7 +167,9 @@ export function livePaint(config,options={}){
   const command=route==='tiles'||route==='layout-tiles'?'image-move-tiles':'image-preview';
   const queue=route==='layout'||route==='layout-tiles'?layoutQueue:drawingPreviewQueue;
   if(queue===drawingPreviewQueue&&!drawingActive&&
-    (config.imageWindow||config.imageNativeRegion||config.imageBrushTile)){
+    (config.imageWindow||config.imageNativeRegion||config.imageBrushTile||
+      config.paint?.imageDocuments?.[config.imageDocumentId]?.layers?.some(
+        layer=>layer.kind==='image'&&layer.visible!==false&&layer.asset&&!layer.warp))){
     drawingActive=true;
     updateMemoryLimit();
   }

@@ -1512,9 +1512,12 @@ impl Canvas<'_> {
                             return Ok(());
                         }
                     }
-                    let (reader, stamp) = crate::document_png::tile_cache::open(
-                        path, self.tile_cache.is_some(),
-                    )?;
+                    // Full-frame edits can reuse a small placed image under the
+                    // worker's existing tile budget. Recompute placement, masks
+                    // and all compositing for every request.
+                    let reuse = self.tile_cache.is_some() || (sample.is_none() && warp.is_none()
+                        && self.grid[0] == self.grid[1]);
+                    let (reader, stamp) = crate::document_png::tile_cache::open(path, reuse)?;
                     let size = [reader.info().width as usize, reader.info().height as usize];
                     // Judge the whole padded tile, including the filter halo.
                     // At 8K this limits warped windows to 4096 and drafts to 2048.

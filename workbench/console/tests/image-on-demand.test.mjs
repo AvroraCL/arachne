@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import sharp from 'sharp';
+import {createHash} from 'node:crypto';
 import {paintToolsExecutable} from '../paint-tools.mjs';
 
 const base={kind:'image',visible:true,maskEnabled:false,opacity:1,x:.5,y:.5,scale:1,rotation:0,stretch:[1,1]};
@@ -112,6 +113,68 @@ test('pixel-aligned placed rows clip at every edge and reuse only identical loca
     .map((layer,i)=>({...layer,id:'layer'+i,opacity:.34+i*.1}));
   const independent=stack.map((layer,i)=>({...layer,asset:String(i)}));
   assert.deepEqual(read(stack),read(independent));
+});
+
+test('full previews reuse checked placed images within the drawing budget',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'arachne-placed-'));
+  const previous={data:process.env.ARACHNE_DATA_DIR,external:process.env.ARACHNE_ALLOW_EXTERNAL_DATA};
+  process.env.ARACHNE_DATA_DIR=dir;
+  process.env.ARACHNE_ALLOW_EXTERNAL_DATA='1';
+  t.after(async()=>{
+    for(const [name,value] of [['ARACHNE_DATA_DIR',previous.data],['ARACHNE_ALLOW_EXTERNAL_DATA',previous.external]]){
+      if(value===undefined)delete process.env[name];else process.env[name]=value;
+    }
+    await rm(dir,{recursive:true,force:true});
+  });
+  // Keep this independent of the machine's current free memory.
+  const budget=ramMiB=>writeFile(join(dir,'workbench-settings.json'),
+    JSON.stringify({revision:1,settings:{version:2,preferences:{studio:{budgetMode:'fixed',ramMiB}}}}));
+  await budget(128);
+  const {livePaint,stopLivePaint,textureCacheStats,applyPreviewBudget}=await import('../paint-live.mjs');
+  t.after(stopLivePaint);
+  const file=join(dir,'placed.png');
+  const replace=async background=>{
+    const bytes=await sharp({create:{width:128,height:96,channels:4,background}}).png().toBuffer();
+    await writeFile(file+'.tmp',bytes);
+    await rename(file+'.tmp',file);
+    return createHash('sha256').update(bytes).digest('hex');
+  };
+  const asset=await replace('#26a47c');
+  const layer={...base,id:'placed',asset};
+  const doc=documentWith([layer]);
+  const input={assets:{[asset]:file},imageDocumentId:'main',liveResolution:256,liveFormat:'rgba',
+    paint:{imageDocuments:{main:doc}}};
+  const render=async()=>{
+    const result=await livePaint(input);
+    assert.deepEqual(result,preview(input));
+    return result;
+  };
+  const original=await render();
+  const used=(await textureCacheStats()).ram;
+  assert.equal(used,128*96*16);
+  layer.rotation=37;
+  layer.opacity=.54;
+  const moved=await render();
+  assert.notDeepEqual(moved,original);
+  assert.equal((await textureCacheStats()).ram,used);
+  doc.colorSpace='linear';
+  await render();
+  assert.equal((await textureCacheStats()).ram,2*used);
+  doc.colorSpace='srgb';
+  layer.asset=await replace('#da3761');
+  await assert.rejects(livePaint(input),/指纹变化/);
+  input.assets={[layer.asset]:file};
+  const changed=await render();
+  assert.notDeepEqual(changed,moved);
+  assert.equal((await textureCacheStats()).ram,3*used);
+  assert.equal((await textureCacheStats(true)).ram,0);
+  assert.deepEqual(await render(),changed);
+  assert.equal((await textureCacheStats()).ram,used);
+  await budget(0);
+  await applyPreviewBudget();
+  assert.equal((await textureCacheStats()).ram,0);
+  assert.deepEqual(await render(),changed);
+  assert.equal((await textureCacheStats()).ram,0);
 });
 
 test('panning reuses decoded source windows, respects the memory budget and frees it on demand',async t=>{
