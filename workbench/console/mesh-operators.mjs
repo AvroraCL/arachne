@@ -648,8 +648,10 @@ function bevel(mesh,op,origins){
   const [a,b]=edges,selected=new Map(),incident=new Map(edges.map(id=>[id,0]));
   let clearance=Infinity;
   for(let i=0;i<edges.length;i+=2)selected.set(edgeKey(edges[i],edges[i+1]),[]);
-  for(const [id,face] of mesh.faces)for(const [i,c] of face.entries()){
-    if(incident.has(c.id))incident.set(c.id,incident.get(c.id)+1);
+  for(const [id,face] of mesh.faces)for(let i=0;i<face.length;i++){
+    const c=face[i],count=incident.get(c.id);
+    if(count===undefined)continue;
+    incident.set(c.id,count+1);
     const next=face[(i+1)%face.length],rows=selected.get(edgeKey(c.id,next.id));
     if(!rows)continue;
     const f=[...face.slice(i),...face.slice(0,i)];
