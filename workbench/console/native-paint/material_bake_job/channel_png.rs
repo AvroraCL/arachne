@@ -1,5 +1,6 @@
 //! One channel extraction path for preview crops and paged 8K exports.
 use super::{Result, PREVIEW_SIDES};
+use crate::bicubic_resize::Window;
 use crate::document_png::{document_png_info, encode_scanlines};
 use crate::material_channels::{channel, Channel, LIVE_STRIDE};
 use png::ColorType;
@@ -89,6 +90,58 @@ pub fn preview_region_png(
     Ok(png)
 }
 
+/// Keep the PNG stream on the calling thread. Each worker owns at most
+/// one band and hands it over before it starts computing its next band.
+fn write_preview_rows(
+    stream: &mut dyn std::io::Write,
+    ys: &[Window<f32>],
+    row_bytes: usize,
+    workers: usize,
+    render: impl Fn(&[Window<f32>], &mut [u8]) + Sync,
+) -> std::io::Result<()> {
+    let mut write = |bytes: &[u8]| -> std::io::Result<()> {
+        for row in bytes.chunks_exact(row_bytes) {
+            stream.write_all(row)?;
+        }
+        Ok(())
+    };
+    let rows_per_band = (128 * 1024 / row_bytes).max(1).min(ys.len());
+    if workers <= 1 {
+        let mut bytes = vec![0; rows_per_band * row_bytes];
+        for windows in ys.chunks(rows_per_band) {
+            let part = &mut bytes[..windows.len() * row_bytes];
+            render(windows, part);
+            write(part)?;
+        }
+        return Ok(());
+    }
+    let batch = rows_per_band.min(ys.len().div_ceil(workers));
+    let render = &render;
+    std::thread::scope(|scope| {
+        let mut readers = Vec::with_capacity(workers);
+        for index in 0..workers {
+            // With a rendezvous channel there is no queue of completed rows.
+            // A failed stream write drops the receivers and wakes all senders.
+            let (send, recv) = std::sync::mpsc::sync_channel(0);
+            readers.push(recv);
+            scope.spawn(move || {
+                for windows in ys.chunks(batch).skip(index).step_by(workers) {
+                    let mut bytes = vec![0; windows.len() * row_bytes];
+                    render(windows, &mut bytes);
+                    if send.send(bytes).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        for recv in readers.iter().cycle().take(ys.len().div_ceil(batch)) {
+            let bytes = recv.recv().map_err(std::io::Error::other)?;
+            write(&bytes)?;
+        }
+        Ok(())
+    })
+}
+
 // Keep premultiplication in linear floats until the final PNG quantization.
 // A byte-sized intermediate can turn a faint, uniform swatch into a primary color.
 fn resized_color_png(
@@ -115,12 +168,21 @@ fn resized_color_png(
     // as the fourth byte of the color export, including fractional reductions.
     let alpha_only = map.source.name == "alpha";
     let stride = map.format.samples();
-    let mut png = Vec::new();
-    encode_scanlines(map.info(right - left, bottom - top), &mut png, |stream| {
+    let ys: Vec<_> = weights(h, top, bottom).collect();
+    let row_bytes = xs.len() * stride;
+    // A small crop may still cover millions of source taps when scaled down.
+    let work_x: usize = xs.iter().map(|x| x.weights.len()).sum();
+    let work_y: usize = ys.iter().map(|y| y.weights.len()).sum();
+    // Reserve one core for PNG compression and limit the number of buffers.
+    let tasks = (work_x.saturating_mul(work_y) / (256 * 1024)).min(6).min(ys.len());
+    let workers = if tasks > 1 && !cfg!(target_arch = "wasm32") {
+        std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1).clamp(1, tasks))
+    } else {
+        1
+    };
+    let render = |windows: &[Window<f32>], bytes: &mut [u8]| {
         let mut row = vec![[0.; 4]; xs.len()];
-        let mut output = vec![[0; 4]; xs.len()];
-        let mut bytes = Vec::with_capacity(xs.len() * stride);
-        for y in weights(h, top, bottom) {
+        for (y, dst) in windows.iter().zip(bytes.chunks_exact_mut(row_bytes)) {
             row.fill([0.; 4]);
             for (sy, wy) in (y.start..).zip(&y.weights) {
                 let source = &pixels[sy * side..];
@@ -140,25 +202,45 @@ fn resized_color_png(
                     }
                 }
             }
-            bytes.clear();
             if alpha_only {
-                bytes.extend(row.iter().map(|p| unit_byte(p[3])));
-            } else {
-                encode.write(&row, &mut output, |dst, rgba| *dst = rgba);
-                if stride == 4 {
-                    bytes.extend_from_slice(output.as_flattened());
-                } else {
-                    bytes.resize(output.len() * 3, 0);
-                    for (dst, &[r, g, b, _]) in bytes.as_chunks_mut::<3>().0.iter_mut().zip(&output) {
-                        *dst = [r, g, b];
-                    }
+                for (byte, rgba) in dst.iter_mut().zip(&row) {
+                    *byte = unit_byte(rgba[3]);
                 }
+            } else if stride == 4 {
+                encode.write(&row, dst.as_chunks_mut::<4>().0, |dst, rgba| *dst = rgba);
+            } else {
+                encode.write(&row, dst.as_chunks_mut::<3>().0, |dst, [r, g, b, _]| *dst = [r, g, b]);
             }
-            stream.write_all(&bytes)?;
         }
-        Ok(())
+    };
+    let mut png = Vec::new();
+    encode_scanlines(map.info(right - left, bottom - top), &mut png, |stream| {
+        write_preview_rows(stream, &ys, row_bytes, workers, render)
     })?;
     Ok(png)
+}
+
+#[test]
+fn preview_bands_preserve_scanline_order_and_stop_on_write_failure() {
+    const ROW: usize = 4096;
+    let ys: Vec<_> = (0..205)
+        .map(|start| Window { start, weights: vec![1.] })
+        .collect();
+    let render = |windows: &[Window<f32>], bytes: &mut [u8]| {
+        for (window, row) in windows.iter().zip(bytes.chunks_exact_mut(ROW)) {
+            row.fill(window.start as u8);
+        }
+    };
+    let expected: Vec<_> = (0..ys.len() * ROW).map(|i| (i / ROW) as u8).collect();
+    for workers in [1, 3] {
+        let mut actual = Vec::new();
+        write_preview_rows(&mut actual, &ys, ROW, workers, render).unwrap();
+        assert!(actual == expected);
+        let mut short = [0; ROW + 7];
+        let error = write_preview_rows(&mut short.as_mut_slice(), &ys, ROW, workers, render)
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::WriteZero);
+    }
 }
 
 fn data_crop<const N: usize>(
