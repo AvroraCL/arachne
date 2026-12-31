@@ -36,7 +36,7 @@ fn render(
     params: [u32; 4],
     studio: &studio::Studio,
     atlas: &atlas::Atlas,
-) -> Result<Vec<u8>> {
+) -> Result<Vec<[u8; 4]>> {
     let [width, height, samples, _] = params;
     let device = &gpu.device;
     let limit = device.limits().max_compute_workgroups_per_dimension;
@@ -144,14 +144,7 @@ fn render(
         return Err("GPU preview failed".into());
     }
     let mapped = slice.get_mapped_range();
-    let mut rgb = Vec::with_capacity(size as usize / 16 * 4);
-    for px in bytemuck::cast_slice::<_, [f32; 4]>(&mapped) {
-        if px[3] != samples as f32 || !px.iter().all(|v| v.is_finite()) {
-            return Err("incomplete sample pass".into());
-        }
-        rgb.extend(studio.display(px));
-    }
-    Ok(rgb)
+    studio.display_frame(bytemuck::cast_slice(&mapped), samples)
 }
 
 pub fn native_preview(
@@ -266,7 +259,9 @@ fn trace(
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, width, height);
     encoder.set_color(png::ColorType::Rgba);
-    encoder.write_header()?.write_image_data(&rgb)?;
+    encoder
+        .write_header()?
+        .write_image_data(bytemuck::cast_slice(&rgb))?;
     std::fs::File::create_new(output)?.write_all(&bytes)?;
     Ok(
         json!({"textureMs":texture_ms,"canvasMaps":atlas.canvas_maps,"maps":atlas.count(),"atlasBytes":atlas.byte_len(),"camera":studio.view,"backend":backend,"traversal":used,"triangles":triangles.len(),"samples":samples,"setupMs":ready,"renderMs":rendered-ready,"totalMs":start.elapsed().as_millis(),"preview":output,"scope":if files.is_null(){"registration-only"}else{"project"}}),

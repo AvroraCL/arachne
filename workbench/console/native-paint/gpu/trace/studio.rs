@@ -182,7 +182,25 @@ impl Studio {
             agx,
         })
     }
-    pub fn display(&self, px: &[f32; 4]) -> [u8; 4] {
+    pub(super) fn display_frame(&self, pixels: &[[f32; 4]], samples: u32) -> Result<Vec<[u8; 4]>> {
+        let mut rgba = vec![[0; 4]; pixels.len()];
+        let incomplete = std::sync::atomic::AtomicBool::new(false);
+        crate::pixel_bands::for_each_band(&mut rgba, 32768, |start, band| {
+            for (dst, px) in band.iter_mut().zip(&pixels[start..]) {
+                if px[3] != samples as f32 || !px.iter().all(|v| v.is_finite()) {
+                    incomplete.store(true, Ordering::Relaxed);
+                    return;
+                }
+                *dst = self.display(px);
+            }
+        });
+        if incomplete.load(Ordering::Relaxed) {
+            return Err("incomplete sample pass".into());
+        }
+        Ok(rgba)
+    }
+
+    fn display(&self, px: &[f32; 4]) -> [u8; 4] {
         let [exposure, gamma, contrast] = self.display;
         let mut c = std::array::from_fn(|i| px[i] * exposure / px[3]);
         if self.agx {
@@ -198,6 +216,33 @@ impl Studio {
             ((0.5 + (y.powf(gamma) - 0.5) * contrast) * 255.).round() as u8
         });
         [r, g, b, 255]
+    }
+}
+
+#[test]
+fn bands_preserve_exact_display_values_and_reject_partial_frames() {
+    let mut pixels: Vec<_> = (0..100_003)
+        .map(|i| [i as f32 * 0.001, (i % 157) as f32 * 0.03, -0.001, 4.])
+        .collect();
+    for agx in [false, true] {
+        let studio = Studio {
+            view: Value::Null,
+            uniforms: Vec::new(),
+            display: [1.25, 0.85, 1.12],
+            agx,
+        };
+        let rgba = studio.display_frame(&pixels, 4).unwrap();
+        assert!(rgba
+            .into_iter()
+            .eq(pixels.iter().map(|px| studio.display(px))));
+        for index in [0, 49_999, pixels.len() - 1] {
+            let saved = pixels[index];
+            pixels[index][3] = 3.;
+            assert!(studio.display_frame(&pixels, 4).is_err());
+            pixels[index] = [f32::NAN, 0., 0., 4.];
+            assert!(studio.display_frame(&pixels, 4).is_err());
+            pixels[index] = saved;
+        }
     }
 }
 
