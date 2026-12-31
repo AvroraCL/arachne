@@ -284,6 +284,41 @@ test('reused bake is published only after every staged file passes verification'
   }
 });
 
+test('secondary cache batches keep slot order and isolate stale, missing and corrupt maps',async t=>{
+  if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
+  const root=await mkdtemp(path.join(os.tmpdir(),'arachne-reuse-slots-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const jobsRoot=path.join(root,'jobs'),staging=path.join(root,'pending');
+  const map=Buffer.from('89504e470d0a1a0a0000000d4948445200001000000010000806','hex');
+  const digest=value=>createHash('sha256').update(value).digest('hex');
+  const maps=['f_16xl_BaseColor.png','f_16xl_metallic.png','f_16xl_roughness.png'];
+  const report={revision:4,resolution:[4096,4096],uv_unchanged:true,protectedTexelsWritten:0,
+    conflictTexelsWritten:0,assetFingerprints:[],bindingFingerprint:'frozen',bakeFingerprint:'shared',
+    files:Object.fromEntries(maps.map(name=>[name,digest(map)]))};
+  const slots=['失效','甲','损坏','空','乙'];
+  const job={id:'source',revision:4,type:'paint-preview',status:'completed',textureSetBakes:{}};
+  for(const name of slots.filter(name=>name!=='空')){
+    const folder=path.join(jobsRoot,job.id,'paint','sets',digest(name));
+    await mkdir(folder,{recursive:true});
+    for(const file of [...maps,'base-metallic.png','base-roughness.png','base.png','coverage.png'])
+      await writeFile(path.join(folder,file),file===maps[2]&&name==='损坏'?Buffer.concat([map,map]):map);
+    const saved={...report,bakeFingerprint:name==='失效'?'old':'shared'};
+    await writeFile(path.join(folder,'report.json'),JSON.stringify(saved));
+    job.textureSetBakes[name]={report:saved};
+  }
+  await writeFile(path.join(jobsRoot,job.id,'job.json'),JSON.stringify(job));
+  const sets=slots.map(name=>({name,graph:false,draft:false,revision:5,assetFingerprints:[],
+    bindingFingerprint:'frozen',bakeFingerprint:'shared',allowLegacyFiles:true}));
+  const result=await paintBakeFiles({action:'reuseSets',jobsRoot,jobIds:[job.id],sets,staging});
+  assert.deepEqual(result.map(slot=>slot?.report.revision??null),[null,5,null,null,5]);
+  for(const [i,name] of slots.entries()){
+    assert.equal(existsSync(path.join(staging,'.pending-'+i)),false);
+    const target=path.join(staging,digest(name));
+    if(!result[i])assert.equal(existsSync(target),false);
+    else assert.deepEqual(await readFile(path.join(target,maps[0])),map);
+  }
+});
+
 test('render publication verifies staged output as well as the model and texture files',async t=>{
   if(!existsSync(paintToolsPath()))return t.skip('请先构建 Rust 工作台工具');
   const root=await mkdtemp(path.join(os.tmpdir(),'arachne-render-publish-'));

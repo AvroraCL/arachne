@@ -50,7 +50,8 @@ export async function verifyFileBatch(checks,{signal}={}){
 }
 
 export async function paintBakeFiles(request,{signal}={}){
-  const {failure,result}=await fileBatch('paint-bake-files',request,signal,'预览核验');
+  const maxBuffer=request.action==='reuseSets'?8*64*1024:undefined;
+  const {failure,result}=await fileBatch('paint-bake-files',request,signal,'预览核验',{maxBuffer});
   if(failure)throw Object.assign(Error(failure.message),failure.code?{code:failure.code}:{});
   return result;
 }

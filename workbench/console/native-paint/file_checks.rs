@@ -118,6 +118,12 @@ enum BakeRequest {
         folder: PathBuf,
         report: Value,
     },
+    ReuseSets {
+        jobs_root: PathBuf,
+        job_ids: Vec<String>,
+        staging: PathBuf,
+        sets: Vec<ReuseSet>,
+    },
     Reuse {
         jobs_root: PathBuf,
         job_ids: Vec<String>,
@@ -127,6 +133,14 @@ enum BakeRequest {
         #[serde(flatten)]
         expected: BakeExpectation,
     },
+}
+
+#[derive(Deserialize)]
+struct ReuseSet {
+    name: String,
+    graph: bool,
+    #[serde(flatten)]
+    expected: BakeExpectation,
 }
 
 #[derive(Deserialize)]
@@ -427,6 +441,40 @@ pub(crate) fn reusable_bake(
     None
 }
 
+// Secondary sets have independent files, but all belong to one job. Stage
+// them below a private root and let the host publish only a complete reply.
+// A miss belongs to one set and must not invalidate its verified neighbours.
+fn reuse_sets(
+    jobs_root: &Path,
+    job_ids: &[String],
+    staging: &Path,
+    sets: &[ReuseSet],
+) -> io::Result<Vec<Option<Value>>> {
+    use crate::pixel_bands::{bake_limit, for_each_task};
+    let mut names = std::collections::HashSet::new();
+    if sets.is_empty() || sets.len() > 8 || sets.iter().any(|s| !names.insert(&s.name)) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut replies = vec![None; sets.len()];
+    for_each_task(&mut replies, bake_limit().min(4), |index, reply| {
+        let set = &sets[index];
+        let publication = BakePublication {
+            staging: staging.join(format!(".pending-{index}")),
+            destination: staging.join(digest_hex(Sha256::digest(set.name.as_bytes()))),
+        };
+        *reply = reusable_bake(
+            jobs_root,
+            job_ids,
+            Some(&set.name),
+            set.graph,
+            Some(&publication),
+            &set.expected,
+            &mut vec![0; 512 * 1024],
+        );
+    });
+    Ok(replies)
+}
+
 pub fn paint_bake_files(
     input: impl Read,
     output: impl Write,
@@ -443,6 +491,8 @@ pub fn paint_bake_files(
         BakeRequest::Verify { folder, report, expected } =>
             check_bake(&folder, &report, &expected, expected.revision, &mut buffer).map(|()| Value::Null),
         BakeRequest::Graph { folder, report } => check_graph(&folder, &report, &mut buffer),
+        BakeRequest::ReuseSets { jobs_root, job_ids, staging, sets } =>
+            Ok(serde_json::to_value(reuse_sets(&jobs_root, &job_ids, &staging, &sets)?)?),
         BakeRequest::Reuse { jobs_root, job_ids, texture_set, graph, publication, expected } =>
             Ok(json!(reusable_bake(&jobs_root, &job_ids, texture_set.as_deref(), graph, publication.as_ref(), &expected, &mut buffer))),
     };
@@ -498,6 +548,27 @@ pub(crate) fn copy_files(source: &Path, destination: &Path, files: &[CopyFile]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_reuse_rejects_overlapping_sets_before_copying() {
+        let set = json!({
+            "name":"paint", "graph":false, "revision":2, "draft":false, "assetFingerprints":[],
+            "bindingFingerprint":"binding", "bakeFingerprint":"bake", "allowLegacyFiles":false
+        });
+        let check = |sets: Vec<Value>| {
+            let request = json!({
+                "action":"reuseSets", "jobsRoot":".", "jobIds":[], "staging":".", "sets":sets
+            });
+            let mut out = Vec::new();
+            paint_bake_files(&serde_json::to_vec(&request).unwrap()[..], &mut out)?;
+            Ok::<_, Box<dyn std::error::Error>>(serde_json::from_slice::<Value>(&out)?)
+        };
+        assert!(check(vec![]).is_err());
+        assert!(check(vec![set.clone(), set.clone()]).is_err());
+        let mut second = set.clone();
+        second["name"] = json!("other");
+        assert_eq!(check(vec![set, second]).unwrap(), json!({"result":[null,null]}));
+    }
 
     #[test]
     fn checks_header_and_every_byte_with_a_small_buffer() {

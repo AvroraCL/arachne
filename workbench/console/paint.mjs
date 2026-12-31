@@ -2678,6 +2678,49 @@ async function copyReusablePaintBake(doc,jobIds,fingerprint,destination,{binding
   }
 }
 
+// Probe independent secondary stacks together. Never expose partial results
+// to a legacy retry if a worker is missing, interrupted or returns bad data.
+async function copyReusablePaintSets(doc,names,jobIds,out,signal){
+  if(names.length<2||!jobIds.length)return;
+  let staging,published=false;
+  try{
+    const prepared=new Map();
+    staging=await fsp.mkdtemp(path.join(path.dirname(out),'paint-reuse-'));
+    for(let first=0;first<names.length;first+=8){
+      signal?.throwIfAborted();
+      const sets=names.slice(first,first+8).map(name=>{
+        const scoped=textureSetDocument(doc,name);
+        const binding=paintBinding(scoped),fingerprint=paintBakeFingerprint(scoped,binding);
+        prepared.set(name,{binding,fingerprint});
+        return {name,graph:Boolean(scoped.paint.materialGraph),...bakeExpectation(scoped,false,binding,fingerprint)};
+      });
+      const results=await paintBakeFiles({
+        action:'reuseSets',jobsRoot:path.join(projectDir(doc.id),'jobs'),jobIds,staging,sets
+      },{signal});
+      if(!Array.isArray(results)||results.length!==sets.length)return;
+      for(const [i,result] of results.entries()){
+        if(result!==null&&!result?.report)return;
+        prepared.get(sets[i].name).cached=result;
+      }
+    }
+    signal?.throwIfAborted();
+    const ready=new Set([...prepared].filter(([,slot])=>slot.cached).map(([name])=>path.basename(setBakeDirectory(name))));
+    if(ready.size){
+      const files=await fsp.readdir(staging);
+      if(files.length!==ready.size||files.some(name=>!ready.has(name)))return;
+      await fsp.mkdir(out,{recursive:true});
+      await fsp.rename(staging,path.join(out,'sets'));
+      published=true;
+    }
+    return prepared;
+  }catch{
+    signal?.throwIfAborted();
+    // An older worker can still check each set independently.
+  }finally{
+    if(staging&&!published)await fsp.rm(staging,{recursive:true,force:true});
+  }
+}
+
 function glbModelOptions(doc,model,out){
   return {model:{file:model.file,sha256:model.sha256,uvSha256:model.uvSha256},out,revision:doc.revision,
     modeling:doc.modeling,sourceMaterials:doc.paint.sourceMaterials,
@@ -2940,10 +2983,11 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
     const projectionBatch=total>1?new Map():undefined;
     let completed=0;
     const bakeProgress=()=>({phase:'bake',completed,total});
-    async function bakeStack(scoped,output,key){
+    async function bakeStack(scoped,output,key,probe){
       signal?.throwIfAborted();
-      const name=scoped.source.material,scopeBinding=paintBinding(scoped),fingerprint=paintBakeFingerprint(scoped,scopeBinding);
-      const cached=await copyReusablePaintBake(scoped,previous,fingerprint,output,{binding:scopeBinding,signal});
+      const name=scoped.source.material,scopeBinding=probe?.binding??paintBinding(scoped);
+      const fingerprint=probe?.fingerprint??paintBakeFingerprint(scoped,scopeBinding);
+      const cached=probe?probe.cached:await copyReusablePaintBake(scoped,previous,fingerprint,output,{binding:scopeBinding,signal});
       if(cached){
         completed++;
         stage(j,'复用已验证的涂装贴图 '+name,bakeProgress());
@@ -2966,9 +3010,10 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
     }
     const report=hidden.has(doc.source.material)?undefined:await bakeStack(doc,out,'paint-input'),textureSetBakes={};
     if(!draft){
+      const prepared=await copyReusablePaintSets(doc,sets,previous,out,signal);
       for(const name of sets){
         const directory=setBakeDirectory(name);
-        const secondary=await bakeStack(textureSetDocument(doc,name),path.join(out,directory),'paint-set-'+path.basename(directory));
+        const secondary=await bakeStack(textureSetDocument(doc,name),path.join(out,directory),'paint-set-'+path.basename(directory),prepared?.get(name));
         textureSetBakes[name]={directory,report:secondary};
       }
     }
