@@ -321,7 +321,7 @@ export function motionWindow(clip){
     t.keys.every(k=>!k.channels&&k.interpolation==='linear')));
   if(!dense.size)return ()=>clip;
   // Auto tangents need the key before and after the sampled segment.
-  const padded=new Set([...dense].filter(t=>t.path||t.keys.some(k=>k.curves)));
+  const custom=new Set([...dense].filter(t=>t.keys.some(k=>k.curves)));
   function upper(keys,frame){
     let lo=0,hi=keys.length;
     while(lo<hi){
@@ -335,13 +335,14 @@ export function motionWindow(clip){
     const low=Math.min(first,last),high=Math.max(first,last);
     return {...clip,tracks:clip.tracks.map(t=>{
       if(!dense.has(t))return t;
-      const keys=t.keys,pad=padded.has(t)?1:0;
+      const keys=t.keys,pad=t.path||custom.has(t)?1:0;
       return {...t,keys:keys.slice(Math.max(0,upper(keys,low)-1-pad),upper(keys,high)+1+pad)};
     })};
   };
   // Only our own immutable windows can reuse the same prepared Rust rig.
-  // Custom curves, paths and alternate window providers keep the ordinary loader.
-  if(!padded.size&&[...dense].every(t=>!t.limits&&t.keys.every(k=>!k.ease))){
+  // Paths keep their padded keys and limits stay on the prepared track.
+  // Custom curves and alternate window providers use the ordinary loader.
+  if(!custom.size&&[...dense].every(t=>t.keys.every(k=>!k.ease))){
     const indices=[];
     clip.tracks.forEach((t,i)=>{if(dense.has(t))indices.push(i);});
     slidingWindows.set(windowAt,{clip,indices});

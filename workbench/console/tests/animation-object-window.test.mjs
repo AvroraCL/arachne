@@ -44,3 +44,32 @@ test('cyclic and sparse object tracks retain the complete authored domain',()=>{
     assert.equal(motionWindow(source)(51,3),source);
   }
 });
+
+test('a padded path and rotation limits retain their component lanes across slides',()=>{
+  const limits=[[-20,20],[-10,10],[-5,5]];
+  const constrained={...clip,tracks:[{...track,path:true,limits}]};
+  const at=motionWindow(constrained),sampler=openMotionSampler(at(0,1));
+  try{
+    for(const [first,count] of [[66,9],[16386,7],[241.75,3],[2,1],[500.5,5]]){
+      const part=at(first,count);
+      assert.equal(sampler.slide(part.tracks,[0]),true);
+      for(const f of [first,first+count-1]){
+        const pose=sampler.sample(f);
+        assert.deepEqual(pose,sampleAnimation(constrained,f));
+        assert.ok(Math.abs(pose[0].values[3])<=20);
+      }
+    }
+  }finally{sampler.close();}
+});
+
+test('sparse and per-component path keys cannot be overwritten by numeric rows',()=>{
+  for(const patch of [{channels:[0]},{curves:{0:{mode:'auto'}}}]){
+    const source={...track,path:true,keys:keys.slice(0,4).map(k=>({...k,...patch}))};
+    const sampler=openMotionSampler({...clip,tracks:[source]});
+    try{
+      const before=sampler.sample(7);
+      assert.equal(sampler.slide([{...track,keys:keys.slice(12,16)}],[0]),false);
+      assert.deepEqual(sampler.sample(7),before);
+    }finally{sampler.close();}
+  }
+});

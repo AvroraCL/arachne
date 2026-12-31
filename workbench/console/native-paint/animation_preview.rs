@@ -46,11 +46,16 @@ impl Preview {
                 || n == 0
                 || count != n as f64
                 || !matches!(t.kind.as_str(), "bone" | "shape" | "camera" | "object")
-                || !t.packed_only
+                // A spline path or rotation limit needs lane indices but
+                // doesn't change the representation of complete linear keys.
+                || t.route.is_some()
                 || !t.modifiers.is_empty()
-                || t.keys
-                    .iter()
-                    .any(|k| k.interpolation != "linear" || k.ease.is_some())
+                || t.keys.iter().any(|k| {
+                    k.interpolation != "linear"
+                        || k.ease.is_some()
+                        || k.channels.is_some()
+                        || !k.curves.is_empty()
+                })
             {
                 return None;
             }
