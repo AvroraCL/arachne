@@ -109,7 +109,8 @@ impl Worker {
         }))
         .ok()?;
         let info = adapter.get_info();
-        if info.device_type == wgpu::DeviceType::Cpu {
+        eprintln!("M-01 diagnostic: {info:?}");
+        if info.device_type == wgpu::DeviceType::Cpu && std::env::var("M01_TEST_CPU_VK").as_deref()!=Ok("1") {
             return None;
         }
         let mut descriptor = wgpu::DeviceDescriptor {
