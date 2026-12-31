@@ -393,3 +393,28 @@ test('indexed brush normalization preserves locked, default and new mirrored inf
   assert.deepEqual(bones[0].weights,{2:.2});
   assert.equal(skinBrushInfluences(bones,500000,'L'),null);
 });
+
+test('graph drags match authored curves for dense rows, constrained tracks and fractional windows',async()=>{
+  const {animationCurves,graphTrackCurves}=await import('../public/paint-delivery-options.mjs');
+  const rig={...clip,end:600,armatures:[{id:'rig',name:'Rig'}],bones:clip.bones.map(b=>({...b,armature:'rig'}))};
+  const track={kind:'bone',target:'R',keys:Array.from({length:512},(_,i)=>key(i,-0,i/3,0,0,0,0))};
+  const view=[-1.25,512.25];
+  const compare=(t,axes=[1])=>{
+    const full={...rig,tracks:[t]};
+    assert.deepEqual(graphTrackCurves(rig,t,axes,851,view),animationCurves(full,axes,851,view));
+  };
+  compare(track);
+  compare(track,[0]);
+  compare(track,[0,1,2]);
+  compare({...track,limits:[[-1,1],[-5,5],[-1,1]]});
+  const replace=fields=>({...track,keys:track.keys.with(35,{...track.keys[35],...fields})});
+  compare(replace({interpolation:'step',channels:[1]}));
+  compare(replace({curves:{1:{mode:'bezier',right:[.25,8]}}}));
+  compare({kind:'camera',target:'view',keys:track.keys.map(({frame:i})=>key(i,1,i/2,3,0,0,0,0,1,0,40,4,0))});
+  for(const fields of [{frame:34},{values:[1,2]},{values:[1e7,0,0,0,0,0]},{extra:1}]){
+    assert.throws(()=>graphTrackCurves(rig,replace(fields),[0],851,view),/动画/);
+  }
+  assert.throws(()=>graphTrackCurves(rig,track,[6],851,view),/曲线参数/);
+  assert.throws(()=>graphTrackCurves(rig,track,[0],851,[2,1]),/曲线显示范围/);
+  compare(track);
+});

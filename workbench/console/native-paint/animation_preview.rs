@@ -101,6 +101,13 @@ impl Preview {
         }
         Some(())
     }
+    // Sample raw track values directly, without computing a full rig pose.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn curve(&self, axis: usize, count: u32, first: f64, last: f64) -> Option<Vec<u8>> {
+        let result = self.clip.curves(&[axis], count, Some([first, last])).ok()?;
+        serde_json::to_vec(&result).ok()
+    }
+
     pub(crate) fn bake(&self, start: u32, count: u32) -> Result<Vec<u8>, String> {
         self.clip.bake_window(start, count)
     }

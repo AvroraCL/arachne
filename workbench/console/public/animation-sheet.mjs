@@ -7,7 +7,7 @@ import {fitWindow,frameWindow,moveWindow,centerFrame,keyWindow,curveTicks} from 
 import {curveMove,valueMove,moveOptions,typedDelta,partialDelta,moveStatus} from './animation-key-transform.mjs';
 export {fitWindow,frameWindow,moveWindow};
 import {hasChannel,keyId,markKey,visibleKeyIds,invertKeys,selectColumns,visibleClipboard,editSelectedKeys,withCurveHandle,channelMode,segmentHandles} from './animation-keys.mjs';
-import {animationCurves} from './paint-delivery-options.mjs';
+import {graphTrackCurves} from './paint-delivery-options.mjs';
 import {same,labels} from './animation-session.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
 
@@ -303,7 +303,7 @@ export function mountSheet(ctx,s,groups,showView){
     g.restore();
   }
   function graphSamples(t,axes,count){
-    return animationCurves({...s.clip,tracks:[t],preview:undefined,markers:[]},axes,count,[range.start,range.end]);
+    return graphTrackCurves(s.clip,t,axes,count,[range.start,range.end]);
   }
   function curvePreview(t,count){
     if(!drag)return;

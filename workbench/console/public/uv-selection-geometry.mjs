@@ -3662,11 +3662,17 @@ export function openMotionSampler(clip){
           rows[at++]=key.frame;
           for(const value of key.values){
             if(!Number.isFinite(value))return false;
-            rows[at++]=value;
+            rows[at++]=value||0; // Match JSON encoding of negative zero.
           }
         }
       }
       return !!kernel.slide_motion(state,rows.byteOffset,at);
+    },
+    curve(axis,count,view){
+      if(!state||!kernel.curve_window||!Number.isInteger(axis)||axis<0||axis>=12||
+        !Number.isInteger(count)||count<2||count>4096||!Array.isArray(view)||view.length!==2||!view.every(Number.isFinite))return null;
+      const result=kernel.curve_window(state,axis,count,view[0],view[1]);
+      return result?kernelReply(result,readProjectJSON):null;
     },
     bake(start,count){
       if(!state)throw Error('动画采样已关闭');

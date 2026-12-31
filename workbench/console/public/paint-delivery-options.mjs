@@ -105,6 +105,40 @@ function motionData(clip){
 }
 export const animationCurve=(clip,index,count,view)=>projectRender({action:'curve',clip:motionData(clip),index,count,view});
 export const animationCurves=(clip,indices,count,view)=>projectRender({action:'curves',clip:motionData(clip),indices,count,view});
+// The graph edits one authored track of a validated project, before layers,
+// drivers or IK. Preserve its real binding and ancestors for Clip::read.
+export function graphTrackCurves(source,track,indices,count,view){
+  const {start,end,fps,bones,shapes,armatures}=source;
+  const clip={start,end,fps,tracks:[track]};
+  if(track.kind==='shape')clip.shapes=shapes?.filter(b=>b.id===track.target);
+  if(track.kind==='bone'||track.kind==='ik'){
+    const chain=[];
+    let id=track.target;
+    // Validated bones are ordered with parents before their children.
+    for(let i=(bones?.length??0)-1;i>=0&&id;i--)if(bones[i].id===id){
+      chain.push(bones[i]);id=bones[i].parent;
+    }
+    clip.bones=chain.reverse();clip.armatures=armatures;
+  }
+  // A drag previews just one channel. For dense linear tracks, reuse the
+  // playback row validator instead of encoding every key as JSON per move.
+  const {keys}=track;
+  if(indices.length===1&&keys.length>=512&&keys.length<=100001&&
+    ['bone','shape','camera','object'].includes(track.kind)&&
+    !track.path&&!track.route&&!track.limits&&!Object.keys(track.modifiers??{}).length&&
+    // Only frame, values and interpolation are representable by these rows.
+    keys.every(k=>k.interpolation==='linear'&&Object.keys(k).length===3)){
+    const sampler=openMotionSampler(motionData({...clip,tracks:[{...track,keys:[keys[0]]}]}));
+    try{
+      if(sampler?.slide(clip.tracks,[0])){
+        const result=sampler.curve(indices[0],count,view);
+        if(result)return result;
+      }
+    }finally{sampler?.close();}
+  }
+  return animationCurves(clip,indices,count,view);
+}
+
 export const motionChannels=(clip,start,count)=>bakeMotionBatch(motionData(clip),start,count);
 export function animationFrames(clip,frame,count,step=1){
   const data=motionData(clip);

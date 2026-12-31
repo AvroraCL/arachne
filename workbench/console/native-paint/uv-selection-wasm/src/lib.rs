@@ -1256,6 +1256,13 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub extern "C" fn curve_window(
+        state: &Preview, axis: usize, count: u32, first: f64, last: f64,
+    ) -> u64 {
+        state.curve(axis, count, first, last).map_or(0, reply_bytes)
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn bake_window(state: &Preview, start: u32, count: u32) -> u64 {
         match state.bake(start, count) {
             Ok(value) => reply_bytes(value),
