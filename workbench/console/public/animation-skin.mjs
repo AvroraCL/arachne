@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {markSkinned,poseShading} from './mesh-shading.mjs';
-import {applySkinPose,skinBrushLinks} from './uv-selection-geometry.mjs';
+import {applySkinPose,skinBrushLinks,skinBrushInfluences} from './uv-selection-geometry.mjs';
 import {rebuildModelGeometry} from './model-edit-steps.mjs';
 import {editSkin,skinOf} from './skin-weights.mjs';
 import {brushRing} from './character-sculpt.mjs';
@@ -192,7 +192,7 @@ export function withSkin(root,pose,draw,shading,gpu){
 }
 
 // Distribute the remaining influence without writing into locked groups.
-export function weightStroke(bones,active,edits,normalize,mirrored){
+export function weightStroke(bones,active,edits,normalize,mirrored,influences){
   // Copy only maps actually changed by the stroke. The preview runs on every drag.
   const next=bones.map(b=>({...b,weights:b.weights??{}})),changed=new Set();
   function set(b,i,value){
@@ -206,7 +206,7 @@ export function weightStroke(bones,active,edits,normalize,mirrored){
     const target=next.find(b=>b.id===bone?.id);
     if(!target||target.weightLocked)throw Error('骨骼权重已锁定');
     const siblings=next.filter(b=>b.object===target.object&&b.id!==target.id);
-    const peers=siblings.filter(b=>!b.weightLocked),locked=siblings.filter(b=>b.weightLocked);
+    const peers=influences?[]:siblings.filter(b=>!b.weightLocked),locked=siblings.filter(b=>b.weightLocked);
     for(const [i,w] of Object.entries(changes)){
       const weight=b=>b.weights[i]??b.weight??0;
       if(!normalize||!siblings.length){set(target,i,w);continue;}
@@ -214,6 +214,13 @@ export function weightStroke(bones,active,edits,normalize,mirrored){
       if(available< -1e-7)throw Error('锁定的权重总和超过 1');
       const value=Math.max(0,Math.min(w,available));
       set(target,i,value);
+      if(influences){
+        peers.length=0;
+        for(const id of influences(i)){
+          const b=next[id];
+          if(b!==target&&!b.weightLocked&&b.object===target.object)peers.push(b);
+        }
+      }
       const total=peers.reduce((sum,b)=>sum+weight(b),0);
       // With no other influence the remainder stays in bind pose (apply_skin_pose).
       if(total>0)for(const b of peers)if(weight(b)>0)set(b,i,Math.max(0,available-value)*(weight(b)/total));
@@ -267,7 +274,7 @@ export function vertexBrush({root,canvas,getCamera,overlay,posed,update},item,sh
   const ring=brushRing(canvas),ray=new T.Raycaster(),v=new T.Vector3(),color=new T.Color();
   const stage=canvas.closest('.editor-viewport-stage')||canvas.parentElement;
   const events=new AbortController();
-  let pointer=null,mirrorMap,mirrorKey;
+  let pointer=null,mirrorMap,mirrorKey,indexedBones,influences;
   function weights(bones,other){
     const changes={},mirror={};
     if(other&&!skinOf(other,item.object))other=null;
@@ -280,7 +287,13 @@ export function vertexBrush({root,canvas,getCamera,overlay,posed,update},item,sh
       if(other)for(const j of mirrorMap[i]||[])mirror[j]=edits[i];
     }
     if(other&&touched.size&&!Object.keys(mirror).length)throw Error('找不到对称顶点，请检查镜像轴或关闭镜像');
-    return editSkin(bones,item.object,subset=>weightStroke(subset,item,changes,settings.normalize,other&&{bone:other,edits:mirror}));
+    return editSkin(bones,item.object,subset=>{
+      if(indexedBones!==bones){indexedBones=bones;influences=undefined;}
+      // Avoid transposing a large rig for a single click on a few vertices.
+      if(influences===undefined&&settings.normalize&&subset.length*touched.size>=350000)
+        influences=skinBrushInfluences(subset,count,item.id);
+      return weightStroke(subset,item,changes,settings.normalize,other&&{bone:other,edits:mirror},influences);
+    });
   }
   function redraw(){
     const result=shape?null:settings.preview(weights);

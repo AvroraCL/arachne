@@ -122,6 +122,32 @@ fn brush_links(mut data: &[f64], n: usize) -> Result<Vec<u8>> {
     pack_links(0..n, links)
 }
 
+// Transpose a brush's active bindings once in bone order. Dense rows cover
+// nonzero defaults and the painting bone, which can gain new influences
+// before a mirrored stroke is normalized.
+fn brush_influences(mut data: &[f64], n: usize, bones: usize) -> Result<Vec<u8>> {
+    let mut links = vec![Vec::new(); n];
+    for bone in 0..bones {
+        let count = take(&mut data, 1)?[0];
+        if count == -1. {
+            for row in &mut links {
+                row.push(bone as u32);
+            }
+        } else {
+            for &vertex in take(&mut data, count as usize)? {
+                // A saved binding can outlive a topology change.
+                if let Some(row) = links.get_mut(vertex as usize) {
+                    row.push(bone as u32);
+                }
+            }
+        }
+    }
+    if !data.is_empty() {
+        return Err(INVALID);
+    }
+    pack_links(0..n, links)
+}
+
 type Pair = (usize, f64);
 #[derive(Default)]
 struct Weights {
@@ -169,6 +195,9 @@ pub fn process(mut data: &[f64], action: u32, n: usize, bones: usize) -> Result<
     }
     if action == 6 {
         return brush_links(data, n);
+    }
+    if action == 7 {
+        return brush_influences(data, n, bones);
     }
     let header = take(&mut data, 4)?;
     let (threshold, limit, cap, offset) = (

@@ -3473,6 +3473,31 @@ export function skinBrushLinks(xyz,meshes){
   return skinReply(data,6,count,0,bytes=>new Uint32Array(bytes.slice().buffer));
 }
 
+// Bound the temporary transpose to this brush. A dense fallback still
+// evaluates every bone, even when the rig exceeds the index budget.
+export function skinBrushInfluences(bones,count,painting){
+  let entries=count*2,length=bones.length;
+  const keys=[];
+  for(const b of bones){
+    const row=b.id===painting||b.weight?null:Object.keys(b.weights??{});
+    entries+=row?.length??count;
+    if(entries>1024*1024)return null;
+    length+=row?.length??0;
+    keys.push(row);
+  }
+  const data=coordinates(length);
+  let cursor=0;
+  for(const row of keys){
+    data[cursor++]=row?.length??-1;
+    if(row)for(const key of row)data[cursor++]=Number(key);
+  }
+  const table=skinReply(data,7,count,bones.length,bytes=>new Uint32Array(bytes.slice().buffer));
+  return i=>{
+    const start=count+table[i];
+    return table.subarray(start+1,start+1+table[start]);
+  };
+}
+
 export function sparseWeights(records,count,{action,threshold=0,limit=0,offset=0,meshes,map},emit){
   const code={clean:1,limit:2,smooth:3,transfer:4,bind:5}[action];
   const links=code===3?meshes.map(m=>skinAdjacency(m.geometry)):[];

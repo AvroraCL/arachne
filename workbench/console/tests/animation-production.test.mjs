@@ -372,3 +372,24 @@ test('camera cuts retain pose layout, implicit joints and drivers across forward
     }
   }
 });
+
+test('indexed brush normalization preserves locked, default and new mirrored influences',async()=>{
+  const {skinBrushInfluences}=await import('../public/uv-selection-geometry.mjs');
+  const bones=[
+    {id:'L',object:'body',weight:0,weights:{2:.2}},
+    {id:'hold',object:'body',weightLocked:true,weight:.1,weights:{1:0}},
+    {id:'R',object:'body',weight:0,weights:{1:.5,9:.5}},
+    {id:'base',object:'body',weight:.3,weights:{0:0}},
+    {id:'eye',object:'body',weight:0,weights:{1:.2}}
+  ];
+  const index=skinBrushInfluences(bones,3,'L');
+  assert.deepEqual([...index(0)],[0,1,3]);
+  assert.deepEqual([...index(1)],[0,1,2,3,4]);
+  const mirror={bone:bones[2],edits:{0:.3,1:.7}};
+  for(const edits of [{0:.5,1:.4},{1:0,2:1}]){
+    const stroke=[bones,bones[0],edits,true,mirror];
+    assert.deepEqual(weightStroke(...stroke,index),weightStroke(...stroke));
+  }
+  assert.deepEqual(bones[0].weights,{2:.2});
+  assert.equal(skinBrushInfluences(bones,500000,'L'),null);
+});
