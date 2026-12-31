@@ -535,6 +535,7 @@ fn mul(a: Matrix, b: Matrix) -> Matrix {
         })
     })
 }
+#[inline]
 fn rotation(axis: V, angle: f64, pivot: V) -> Matrix {
     let norm = len(axis);
     if norm < 1e-12 {
@@ -617,26 +618,34 @@ fn two_link(
 }
 impl Bone {
     fn fk(&self, v: impl Fn(usize) -> f64) -> Matrix {
+        // Make the fixed axes explicit so the compiler can fold their
+        // normalization and zero terms. Keep the same X, Y, Z pivot order.
+        if !self.local {
+            let x = rotation([1., 0., 0.], v(3).to_radians(), self.head);
+            let y = rotation([0., 1., 0.], v(4).to_radians(), self.head);
+            let z = rotation([0., 0., 1.], v(5).to_radians(), self.head);
+            let mut m = mul(z, mul(y, x));
+            for (i, row) in m.iter_mut().enumerate() {
+                row[3] += v(i);
+            }
+            return m;
+        }
         let mut local = ID;
-        let axes = if self.local {
-            let unit = |p: V| p.map(|v| v / len(p));
-            let y = unit(sub(self.tail, self.head));
-            let x = unit(cross(
-                y,
-                if y[2].abs() > 0.999 {
-                    [0., 1., 0.]
-                } else {
-                    [0., 0., 1.]
-                },
-            ));
-            let x = point(
-                rotation(y, self.roll.unwrap_or(0.).to_radians(), [0.; 3]),
-                x,
-            );
-            [x, y, cross(x, y)]
-        } else {
-            [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
-        };
+        let unit = |p: V| p.map(|v| v / len(p));
+        let y = unit(sub(self.tail, self.head));
+        let x = unit(cross(
+            y,
+            if y[2].abs() > 0.999 {
+                [0., 1., 0.]
+            } else {
+                [0., 0., 1.]
+            },
+        ));
+        let x = point(
+            rotation(y, self.roll.unwrap_or(0.).to_radians(), [0.; 3]),
+            x,
+        );
+        let axes = [x, y, cross(x, y)];
         for (i, axis) in axes.into_iter().enumerate() {
             local = mul(rotation(axis, v(3 + i).to_radians(), self.head), local);
         }
@@ -962,6 +971,34 @@ mod tests {
         }
         raw["sounds"][0]["cut"] = json!({"head":0,"tail":4799,"fadeIn":0,"fadeOut":0});
         assert!(Clip::read(raw).is_ok());
+    }
+
+    #[test]
+    fn fixed_axes_preserve_the_three_pivot_rotations() {
+        let bone: Bone = serde_json::from_value(json!({
+            "id":"x","name":"Joint","object":"Box","weight":1,
+            "head":[-0.3,1.9,4.8],"tail":[1.1,1.7,2.9]
+        }))
+        .unwrap();
+        for angles in [[0., 0., 0.], [35., -97., 220.], [-3., 89.99, -360.]] {
+            let mut expected = ID;
+            for (i, degrees) in angles.into_iter().enumerate() {
+                let mut axis = [0.; 3];
+                axis[i] = 1.;
+                expected = mul(
+                    rotation(axis, f64::to_radians(degrees), bone.head),
+                    expected,
+                );
+            }
+            let shift = [1.2, -1.9, 3.1];
+            for i in 0..3 {
+                expected[i][3] += shift[i];
+            }
+            assert_eq!(
+                bone.fk(|i| if i < 3 { shift[i] } else { angles[i - 3] }),
+                expected
+            );
+        }
     }
 
     #[test]
