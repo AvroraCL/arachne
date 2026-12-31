@@ -1,5 +1,7 @@
 //! Material operations shared by the standalone CLI and the owning workbench.
-use arachne_project_transaction::{storage_reply, storage_value};
+use arachne_project_transaction::storage_value;
+mod document;
+use document::Mode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -272,25 +274,10 @@ pub fn execute(
     } else {
         id
     };
-    #[derive(Deserialize)]
-    struct Reply {
-        document: Option<Box<serde_json::value::RawValue>>,
-        error: Option<String>,
-    }
-    let read = || storage_reply::<Reply>(&projects, "read", (id, layout)).map_err(Error::io);
-    let reply = read()?;
-    let source_doc = reply.document.ok_or_else(|| {
-        let reason = reply.error.as_deref().unwrap_or("document");
-        Error::new(
-            if reason == "missing" {
-                "not_found"
-            } else {
-                "invalid_project"
-            },
-            format!("无法打开工程 {id}（{reason}）"),
-        )
-    })?;
-    let mut doc: Value = serde_json::from_str(source_doc.get()).map_err(Error::io)?;
+    let layout_json = serde_json::value::to_raw_value(layout).map_err(Error::io)?;
+    let mode = if matches!(request, Request::Set { .. }) { Mode::Edit } else { Mode::Inventory };
+    let document::MaterialDocument { value: mut doc, source: source_doc } =
+        document::read(&projects, id, &layout_json, mode)?;
     if doc["workflowType"] != "pbr_paint" || doc["source"]["format"] != "glb" {
         return Err(Error::new("unsupported_project", "请选择原生 GLB 涂装工程"));
     }
@@ -611,9 +598,11 @@ pub fn execute(
         path.extend(["textureSets", &slot]);
     }
     path.extend(["layers", &index_key, "values"]);
+    let source_doc = source_doc.ok_or_else(|| Error::new("invalid_project", "缺少待编辑工程"))?;
     let edited = crate::project_patch::assign(
         &source_doc, &path, patch.iter().map(|(&field, value)| (field, value)),
     ).map_err(Error::io)?;
+    drop(source_doc);
     let options = json!({"layout":layout,"limit":limit,"draft":draft});
     let result = storage_value(&folder, "history", (
         4, (options, revision, edited, updated, json!({"summary":summary})),
@@ -626,10 +615,8 @@ pub fn execute(
     })?;
     // Compare the whole persisted paint tree with the pre-edit tree after its
     // requested assignments. This covers mask strokes, source maps and every slot.
-    let persisted = read().and_then(|response| {
-        let saved: Value = serde_json::from_str(
-            response.document.ok_or_else(|| Error::new("verification_failed", "回读工程失败"))?.get(),
-        ).map_err(Error::io)?;
+    let persisted = document::read(&projects, id, &layout_json, Mode::Verify).and_then(|response| {
+        let saved = response.value;
         if saved["revision"] != next || saved["paint"] != doc["paint"] {
             return Err(Error::new(
                 "verification_failed",
