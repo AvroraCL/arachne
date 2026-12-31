@@ -3,7 +3,7 @@ import {useTraceHistory} from './trace-temporal.mjs';
 import {timingDelta} from './animation-receipt.mjs';
 import {studio} from './studio-runtime.mjs';
 import {sequenceResolution,animationPaintRequest,readAnimationPaint} from './sequence-paint.mjs';
-import {createExposure} from './uv-selection-geometry.mjs';
+import {capacity,createExposure} from './uv-selection-geometry.mjs';
 import {poseKeys,applyPose,framePlan,editFrame} from './animation-edit.mjs';
 import {animationCommand,editTrack,previewTrack,blankClip,channelKey,editSelectedKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
 import {animationFrames,sampleAnimation,motionWindow,liveMotion} from './paint-delivery-options.mjs';
@@ -165,7 +165,7 @@ export function createSession(project,getView,error,previewPending){
       const t={...current,keys,solo:active?.solo,limits:active?.limits};
       next=live.sample(frame,t)??previewTrack(windowAt,frame,t);
     }
-    if(posePreview)next=sampleAnimation(applyPose(resolved,frame,posePreview),frame);
+    if(posePreview)next=posePreview.pose;
     const token=++generation;
     controller?.abort();
     const operations=[];
@@ -630,15 +630,24 @@ export function createSession(project,getView,error,previewPending){
     audio,getView,error,preview,
     get soundIndex(){return Math.min(soundIndex,Math.max(0,audioTracks(clip).length-1));},
     focusSound(i){soundIndex=i;tell('sound');},
-    get posePreview(){return posePreview;},
+    get posePreview(){return posePreview?.asset??null;},
     previewPose(asset){
       if(exporting)return;
       stop();
       if(asset){
         if(draft)return error(Error('请先为当前修改插帧'));
-        try{applyPose(clip,frame,asset);}catch(e){return error(e);}
-      }
-      posePreview=asset;preview();tell('pose');
+        try{
+          // A pose inserts at most one FK and one IK key per joint. Near
+          // capacity let Rust check the complete edited timeline as usual.
+          const source=resolved??clip;
+          const budget=source.tracks.reduce((n,t)=>n+t.keys.length,0)+2*(source.bones?.length??0);
+          const part=windowAt&&budget<=capacity.keys?windowAt(frame):source;
+          const pose=sampleAnimation(applyPose(part,frame,asset),frame);
+          // A seek or project revision clears this one-frame preview.
+          posePreview={asset,pose};
+        }catch(e){return error(e);}
+      }else posePreview=null;
+      preview();tell('pose');
     },
     patchTrack,batchEdit,transform,
     get auto(){return auto;},get tool(){return tool;},get trail(){return trail;},

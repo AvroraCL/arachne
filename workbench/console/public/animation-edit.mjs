@@ -47,15 +47,26 @@ function mirrorFk(bone,dst,values,axis){
   return [...offset.toArray(),...nearbyRotation([e.x/d,e.y/d,e.z/d],reflected.slice(3))];
 }
 
+// Preserve the first match, including when a UI pose includes draft rows.
+function jointRows(rows){
+  const index=new Map();
+  for(let i=rows.length-1;i>=0;i--){
+    const t=rows[i];
+    if(t.kind==='bone'||t.kind==='ik')index.set(t.kind+'/'+t.target,i);
+  }
+  return index;
+}
 export function poseKeys(clip,frame,pose,ids,operation,axis=0){
   const tracks=clip.tracks.slice(),bones=clip.bones||[];
+  const samples=jointRows(pose),indices=jointRows(tracks);
   for(const bone of bones.filter(b=>ids.has(b.id))){
     const dst=operation==='mirror'?reflected(bone,bones):bone;
     if(!dst)throw Error('未找到唯一的左右配对骨骼 · '+bone.name);
     for(const kind of ['bone','ik']){
-      const p=pose.find(p=>p.kind===kind&&p.target===bone.id);
+      const p=pose[samples.get(kind+'/'+bone.id)];
       if(kind==='ik'&&(!dst.chain||!p))continue;
-      const index=tracks.findIndex(t=>t.kind===kind&&t.target===dst.id);
+      const id=kind+'/'+dst.id,index=indices.get(id)??tracks.length;
+      indices.set(id,index);
       const t=tracks[index]||{kind,target:dst.id,keys:[]};
       if(t.locked)throw Error('请先解锁 · '+dst.name);
       let v=p?.values.slice()||[0,0,0,0,0,0];
@@ -64,9 +75,17 @@ export function poseKeys(clip,frame,pose,ids,operation,axis=0){
         if(kind==='ik')v=v.map((x,i)=>dst.tail[i]+(x-bone.tail[i])*(i===axis?-1:1));
         else v=mirrorFk(bone,dst,v,axis);
       }
-      const prior=t.keys.find(k=>k.frame===frame);
+      // Rust validates that authored frames are strictly increasing.
+      const keys=t.keys.slice();
+      let lo=0,hi=keys.length;
+      while(lo<hi){
+        const mid=(lo+hi)>>>1;
+        if(keys[mid].frame<frame)lo=mid+1;else hi=mid;
+      }
+      const prior=keys[lo]?.frame===frame?keys[lo]:null;
       const key={interpolation:'smooth',...prior,frame,values:v};delete key.channels;
-      tracks[index<0?tracks.length:index]={...t,keys:t.keys.filter(k=>k!==prior).concat(key).sort((a,b)=>a.frame-b.frame)};
+      if(prior)keys[lo]=key;else keys.splice(lo,0,key);
+      tracks[index]={...t,keys};
     }
   }
   return {...clip,tracks};
@@ -129,7 +148,8 @@ export function blendAt(bone,frame){
   return mixes[a]+(mixes[b]-mixes[a])*u*u*(3-2*u);
 }
 export function capturePose(clip,frame,pose,name){
-  const values=(kind,id)=>pose.find(p=>p.kind===kind&&p.target===id)?.values.slice();
+  const samples=jointRows(pose);
+  const values=(kind,id)=>pose[samples.get(kind+'/'+id)]?.values.slice();
   return {name,joints:Object.fromEntries(clip.bones.map(b=>{
     const joint={fk:values('bone',b.id)||[0,0,0,0,0,0]};
     if(b.chain)Object.assign(joint,{ik:values('ik',b.id),blend:blendAt(b,frame)});
@@ -149,5 +169,8 @@ export function applyPose(clip,frame,asset){
     if(b.chain===2&&blend===1&&b.blend==null&&!b.pole&&!b.bend&&!Object.keys(b.mixes||{}).length)return b;
     return {...b,mixes:{...b.mixes,[frame]:blend}};
   });
-  return poseKeys({...clip,bones},frame,pose,ids,'key');
+  // Only a real mix edit changes the rig. Retain its identity otherwise
+  // so an existing-track edit can use the checked key patch.
+  const source=bones.some((b,i)=>b!==clip.bones[i])?{...clip,bones}:clip;
+  return poseKeys(source,frame,pose,ids,'key');
 }
