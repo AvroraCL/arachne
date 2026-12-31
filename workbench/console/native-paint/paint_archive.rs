@@ -382,7 +382,12 @@ fn pack_project_from(
 // DEFLATE streams are independent across ZIP entries. Keep the first large
 // entry on the caller, compress later ones in bounded scratch buffers, and
 // merge them in the original order using zip's own header/offset handling.
-type Compressed = (zip::ZipArchive<Cursor<Vec<u8>>>, String);
+mod model;
+enum Packed {
+    Member(zip::ZipArchive<Cursor<Vec<u8>>>),
+    Model(model::Model),
+}
+type Compressed = (Packed, String);
 type Task<'s> = std::thread::ScopedJoinHandle<'s, std::result::Result<Compressed, String>>;
 type Pending<'s> = BTreeMap<&'static str, Task<'s>>;
 
@@ -392,14 +397,18 @@ fn precompress<'s, 'env: 's>(
 ) -> Pending<'s> {
     let mut tasks = Pending::new();
     let mut first = true;
-    for name in [crate::archive_panorama::MEMBER, editable_manifest::MANIFEST, "registration/model.glb"] {
+    for name in [crate::archive_panorama::MEMBER, editable_manifest::MANIFEST, model::MODEL] {
         if tasks.len() + 1 >= workers || budget < 4 * MIB {
             break;
         }
         let Some(path) = files.get(name) else { continue };
         let Ok(size) = fs::metadata(path).map(|m| m.len()) else { continue };
         if size < 4 * MIB { continue; }
-        if first {
+        let pool = if name == model::MODEL {
+            let free = crate::pixel_bands::worker_count(6).saturating_sub(tasks.len() + 1);
+            model::Pool::reserve(size, budget, free)
+        } else { None };
+        if first && pool.is_none() {
             first = false;
             continue;
         }
@@ -412,12 +421,16 @@ fn precompress<'s, 'env: 's>(
             continue;
         }
         let task = std::thread::Builder::new().spawn_scoped(scope, move || {
+            if let Some(pool) = pool {
+                let (model, hash) = pool.compress(file, size, scratch).map_err(|e| e.to_string())?;
+                return Ok((Packed::Model(model), hash));
+            }
             let mut archive = ZipWriter::new(Cursor::new(scratch));
             let mut buf = vec![0; MIB as usize];
             let hash = write_member(&mut archive, name, &mut file, size, options, &mut buf)
                 .map_err(|e| e.to_string())?;
             let member = archive.finish_into_readable().map_err(|e| e.to_string())?;
-            Ok((member, hash))
+            Ok((Packed::Member(member), hash))
         });
         if let Ok(task) = task {
             budget -= size;
@@ -471,7 +484,10 @@ fn write_files(
             if expected.get(name).is_some_and(|digest| digest != &hash) {
                 return Err("打包时交付文件指纹变化".into());
             }
-            archive.merge_archive(member)?;
+            match member {
+                Packed::Member(zip) => archive.merge_archive(zip)?,
+                Packed::Model(model) => model.append(archive)?,
+            }
             hashes.insert(name.clone(), hash);
             continue;
         }
