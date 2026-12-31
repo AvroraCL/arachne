@@ -1,10 +1,16 @@
 //! Selection targets in authored topology, including split material primitives.
 
-use std::{
-    collections::{HashMap, HashSet},
-    ptr::null_mut,
-    slice::from_raw_parts,
-};
+use std::{collections::HashMap, ptr::null_mut, slice::from_raw_parts};
+
+// Both keys are offsets into validated arrays. Track each group and
+// each vertex separately, since authored and local groups can overlap.
+fn first_visit(seen: &mut [u32], offset: u32) -> bool {
+    let word = &mut seen[(offset / 32) as usize];
+    let mask = 1u32 << (offset % 32);
+    let first = (*word & mask) == 0;
+    *word |= mask;
+    first
+}
 
 struct Part {
     mesh: u32,
@@ -108,8 +114,8 @@ impl ModelAliases {
         self.output.clear();
         let mut by_part = vec![Vec::new(); self.parts.len()];
         let mut part_order = Vec::new();
-        let mut seen_groups = HashSet::new();
-        let mut seen_vertices = HashSet::new();
+        let mut seen_groups = vec![0; self.members.len().div_ceil(32)];
+        let mut seen_vertices = vec![0; self.spans.len().div_ceil(32)];
         while let Some(([mesh, count], tail)) = records.split_first_chunk::<2>() {
             let Some((picks, tail)) = tail.split_at_checked(*count as usize) else {
                 return;
@@ -118,18 +124,24 @@ impl ModelAliases {
             let Some(&part) = self.part_by_mesh.get(mesh) else {
                 continue;
             };
-            let Part { start, count, .. } = self.parts[part];
+            let Part {
+                start: base, count, ..
+            } = self.parts[part];
             for &pick in picks.iter().filter(|&&pick| pick < count) {
-                let seed = start + pick;
+                let seed = base + pick;
                 let [start, end] = self.spans[seed as usize];
-                if start == end || !seen_groups.insert(start) {
+                if start == end || !first_visit(&mut seen_groups, start) {
                     continue;
                 }
                 for &vertex in &self.members[start as usize..end as usize] {
-                    if !seen_vertices.insert(vertex) {
+                    if !first_visit(&mut seen_vertices, vertex) {
                         continue;
                     }
-                    let part = self.parts.partition_point(|part| part.start <= vertex) - 1;
+                    let part = if (base..base + count).contains(&vertex) {
+                        part
+                    } else {
+                        self.parts.partition_point(|part| part.start <= vertex) - 1
+                    };
                     if by_part[part].is_empty() {
                         part_order.push(part);
                     }
@@ -179,4 +191,26 @@ pub unsafe extern "C" fn model_alias_targets(
 #[no_mangle]
 pub unsafe extern "C" fn close_model_aliases(index: *mut ModelAliases) {
     drop(unsafe { Box::from_raw(index) });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlapping_local_welds_and_material_aliases_keep_first_hit_order() {
+        let mut input = vec![7, 34, 34, 34];
+        input.extend((0..34).map(|row| if row == 32 { u32::MAX } else { row }));
+        input.extend((0..34).map(|row| if row == 32 { 31 } else { row }));
+        input.extend([9, 3, 3, 0, 31, 33, 100]);
+        let mut aliases = ModelAliases::from_parts(&input).unwrap();
+        // Row 32 welds locally with 31. An explicit pick of 31 must still
+        // include its split on material 9 without repeating the first row.
+        aliases.targets(&[7, 5, 32, 0, 31, 32, 33]);
+        assert_eq!(aliases.output, [7, 4, 31, 32, 0, 33, 9, 2, 0, 1]);
+        aliases.targets(&[9, 3, 0, 0, u32::MAX]);
+        assert_eq!(aliases.output, [7, 1, 31, 9, 1, 0]);
+        aliases.targets(&[9, 2, 0]);
+        assert!(aliases.output.is_empty());
+    }
 }
