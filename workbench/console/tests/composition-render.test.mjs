@@ -151,3 +151,30 @@ test('only contiguous, unedited scene splits share transition handles',async t=>
     assert.deepEqual(await render(),original);
   }
 });
+
+test('composition samples only nearby keys, including fractional and backwards cuts',async t=>{
+  const keys=Array.from({length:8192},(_,i)=>({frame:i+1,interpolation:'linear',values:[i,0,0,0,0,0,1,1,1]}));
+  let reads=0;
+  keys[4000]={frame:4001,interpolation:'linear',get values(){reads++;return [4000,0,0,0,0,0,1,1,1];}};
+  const clip={start:1,end:keys.length,fps:30,tracks:[{kind:'object',target:'*',keys}]};
+  const {view,draw}=scene(t,clip);
+  const poses=[];
+  view.animationFrame=pose=>poses.push(pose.find(p=>p.kind==='object').values[0]);
+  for(const at of [1,1.5,8100.25,1.5,1.5])await draw(at);
+  assert.deepEqual(poses,[0,.5,8099.25,.5]);
+  assert.equal(reads,0,'distant values stay outside the sampled window');
+  await draw(4001);
+  assert.equal(poses.at(-1),4000);
+  assert.ok(reads>0);
+});
+
+test('releasing a composition while materials load cannot start another pose',async t=>{
+  const {doc,view,frames}=sceneHost(t,{start:1,end:2,fps:30,tracks:[]});
+  const viewport=compositionViewport(()=>doc),ready=Promise.withResolvers();
+  view.prepareSequenceMaterials=()=>ready.promise;
+  const draw=viewport.draw({shot:{},source:1},320,180,false);
+  await new Promise(resolve=>setImmediate(resolve));
+  viewport.dispose();ready.resolve();
+  await assert.rejects(draw,{name:'AbortError'});
+  assert.deepEqual(frames,[]);
+});

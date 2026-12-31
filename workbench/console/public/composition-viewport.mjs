@@ -1,7 +1,7 @@
 // A single lazy, isolated viewport per composition. Use the same Rust pose
 // evaluator, PBR maps and capture path as the 3D animation editor.
 import {createViewport} from './viewport3d.mjs';
-import {sampleAnimation} from './paint-delivery-options.mjs';
+import {liveMotion,sampleAnimation} from './paint-delivery-options.mjs';
 import {resolveMotion} from './animation-session.mjs';
 import {animationPaintRequest,readAnimationPaint,prepareSequencePaint,sequenceResolution} from './sequence-paint.mjs';
 import {packCamera} from './animation-view.mjs';
@@ -12,7 +12,7 @@ export function compositionViewport(documentState){
   host.inert=true;
   document.body.append(host);
   const controller=new AbortController(),{signal}=controller;
-  let problem,ready,capture,initialCamera,fit,paintKey='',lastPose,materialSize=0,paintSize=0;
+  let problem,ready,capture,motion,initialCamera,fit,paintKey='',lastPose,materialSize=0,paintSize=0;
   const view=createViewport({host,localUI:true,onStatus:(s,kind)=>{if(kind==='error')problem=s;}});
   const {paint}=documentState();
   const clip=paint.animation&&resolveMotion(paint.animation,paint);
@@ -43,9 +43,15 @@ export function compositionViewport(documentState){
     // maps for subsequent captures until this viewport is released.
     const doc=documentState();
     const size=quality?sequenceResolution(doc,width,height,false,view):512;
-    if(materialSize<size)await loadMaterials(size);
+    if(materialSize<size){
+      await loadMaterials(size);
+      signal.throwIfAborted();
+    }
     const at=clip?Math.max(clip.start,Math.min(clip.end,source)):0;
-    let pose=clip?sampleAnimation(clip,at):[];
+    // Cuts share this scene's immutable clip, even when a dissolve seeks
+    // back to the preceding shot. Keep one bounded Rust sampler per view.
+    if(clip)motion??=liveMotion(clip);
+    let pose=clip?motion.sample(at,null,true)??sampleAnimation(clip,at):[];
     const id=shot.bookmark;
     if(id||!pose.some(t=>t.kind==='camera')){
       const camera=id==='fit'?fit:id&&id!=='main'?paint.renderBookmarks?.find(b=>b.id===id)?.camera:
@@ -72,6 +78,6 @@ export function compositionViewport(documentState){
     return canvas;
   }
   return {draw,dispose(){
-    controller.abort();capture?.close();view.dispose();host.remove();
+    controller.abort();motion?.close();capture?.close();view.dispose();host.remove();
   }};
 }
