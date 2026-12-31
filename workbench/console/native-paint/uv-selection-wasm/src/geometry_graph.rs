@@ -147,6 +147,73 @@ fn scatter(
     }
     Ok(Reply::Scatter { rows, samples })
 }
+// INST0001: u32 row count, u16 columns, u16 sample count, then little-endian
+// f64 transforms or surface points and up to eight [sample..., density] rows.
+fn instance_rows<const N: usize>(rows: Vec<[f64; N]>, samples: Vec<(Sample, f64)>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(16 + 8 * (N * rows.len() + 10 * samples.len()));
+    out.extend_from_slice(b"INST0001");
+    out.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(N as u16).to_le_bytes());
+    out.extend_from_slice(&(samples.len() as u16).to_le_bytes());
+    for value in rows.as_flattened() {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    for (row, density) in samples {
+        for value in row {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out.extend_from_slice(&density.to_le_bytes());
+    }
+    out
+}
+
+// The optional surface stream follows a variable-length JSON header.
+// Read unaligned f64s without trusting the triangle count or imported values.
+fn surface_rows<const N: usize>(rows: &mut Vec<[[f64; N]; 3]>, bytes: &[u8]) -> Result<()> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    if !rows.is_empty() || bytes.len() % (24 * N) != 0 {
+        return Err("散布三角面长度无效");
+    }
+    rows.reserve_exact(bytes.len() / (24 * N));
+    for triangle in bytes.chunks_exact(24 * N) {
+        let mut row = [[0.; N]; 3];
+        for (value, bytes) in row.as_flattened_mut().iter_mut().zip(triangle.chunks_exact(8)) {
+            *value = f64::from_le_bytes(bytes.try_into().unwrap());
+            if !value.is_finite() {
+                return Err("散布三角面数据无效");
+            }
+        }
+        rows.push(row);
+    }
+    Ok(())
+}
+
+// The last input byte requests the placement (5) or surface (6) layout.
+pub(super) fn instances(bytes: &[u8], header: usize) -> Result<Vec<u8>> {
+    let (input, body) = bytes.split_at_checked(header).ok_or("几何节点输入长度无效")?;
+    match body.split_last() {
+        Some((&5, data)) => {
+            let mut request: super::geometry_nodes::Request =
+                serde_json::from_slice(input).map_err(|_| "几何节点参数无效")?;
+            surface_rows(&mut request.triangles, data)?;
+            let rows = super::geometry_nodes::evaluate(request)?;
+            Ok(instance_rows(rows, Vec::new()))
+        }
+        Some((&6, data)) => {
+            let mut request: Scatter =
+                serde_json::from_slice(input).map_err(|_| "属性场或散布参数无效")?;
+            surface_rows(&mut request.triangles, data)?;
+            let Reply::Scatter { rows, samples } = scatter(request)? else {
+                return Err("散布输出无效");
+            };
+            Ok(instance_rows(rows, samples))
+        }
+        _ => Err("几何节点输出格式无效"),
+    }
+}
+
 // Only the compact program travels as JSON. Samples and results use little
 // endian f64, including unaligned samples immediately after the header.
 pub fn packed(bytes: &[u8], header: usize) -> Result<Vec<u8>> {
@@ -209,6 +276,27 @@ mod tests {
     fn response(bytes: &[u8]) -> Value {
         serde_json::to_value(process(bytes)).unwrap()
     }
+    #[test]
+    fn instance_layout_checks_input_and_encodes_little_endian_columns() {
+        assert!(instances(&[], 0).is_err());
+        assert!(instances(&[4], 0).is_err());
+        assert!(instances(&[b'{', 5], 1).is_err());
+        assert!(instances(&[b'{', 6], 1).is_err());
+        let mut bytes = br#"{"nodes":[{"type":"line","count":2,"x":250,"y":0,"z":500}],"budget":2}"#.to_vec();
+        bytes.push(5);
+        let output = instances(&bytes, bytes.len() - 1).unwrap();
+        assert!(instances(&bytes, usize::MAX).is_err());
+        let mut rows = Vec::<Triangle>::new();
+        assert!(surface_rows(&mut rows, &[0; 119]).is_err());
+        assert!(surface_rows(&mut rows, &[255; 120]).is_err());
+        assert!(surface_rows(&mut rows, &[0; 120]).is_ok());
+        assert!(surface_rows(&mut rows, &[0; 120]).is_err());
+        assert_eq!(&output[..8], b"INST0001");
+        assert_eq!(&output[8..16], &[2, 0, 0, 0, 5, 0, 0, 0]);
+        assert_eq!(output.len(), 16 + 2 * 5 * 8);
+        assert_eq!(&output[56..64], &0.25f64.to_le_bytes());
+    }
+
     #[test]
     fn packed_field_checks_stride_and_finite_inputs() {
         let mut data = br#"[{"type":"attribute","column":8}]"#.to_vec();

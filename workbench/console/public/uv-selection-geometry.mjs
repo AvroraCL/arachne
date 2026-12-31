@@ -1,3 +1,4 @@
+import {geometrySurfaceBytes,readGeometryInstances} from './geometry-instance-wire.mjs';
 import {bandRows,pbrStride,validMaterialStride} from './material-frame.mjs';
 import {modelAttributeFormat} from './model-attribute.mjs';
 
@@ -1891,8 +1892,17 @@ export function geometryFields(field,rows){
     return new Float64Array(bytes.slice(8).buffer);
   },new Uint8Array(rows.buffer,rows.byteOffset,rows.byteLength));
 }
-export const geometryGraph=request=>projectJSON('geometry_graph',request);
-export const geometryNodes=request=>projectJSON('geometry_nodes',request);
+function instanceReply(request,columns){
+  const surface=geometrySurfaceBytes(request?.triangles,columns);
+  const header=surface?{...request,triangles:[]}:request;
+  return projectReply('geometry_instances',header,
+    bytes=>bytes[0]===123?readProjectJSON(bytes):readGeometryInstances(bytes,columns),
+    surface,Uint8Array.of(columns));
+}
+export const geometryGraph=request=>request?.op==='scatter'&&kernel?.geometry_instances?
+  instanceReply(request,6):projectJSON('geometry_graph',request);
+export const geometryNodes=request=>kernel?.geometry_instances?
+  instanceReply(request,5):projectJSON('geometry_nodes',request);
 export const modifierOrder=request=>projectJSON('modifier_order',request);
 export const knifeThrough=request=>projectJSON('knife_through',request);
 export const knifeScreen=request=>projectJSON('knife_screen',request);

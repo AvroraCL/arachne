@@ -32,11 +32,11 @@ enum Node {
     },
 }
 #[derive(Deserialize)]
-struct Request {
+pub(super) struct Request {
     nodes: Vec<Node>,
     budget: usize,
     #[serde(default)]
-    triangles: Vec<[[f64; 3]; 3]>,
+    pub(super) triangles: Vec<[[f64; 3]; 3]>,
 }
 pub(super) fn random(seed: &mut u32) -> f64 {
     *seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -56,7 +56,7 @@ fn surface(tris: &[[[f64; 3]; 3]]) -> Result<Vec<f64>, &'static str> {
     }
     Ok(cdf)
 }
-fn evaluate(
+pub(super) fn evaluate(
     Request {
         nodes,
         budget,
