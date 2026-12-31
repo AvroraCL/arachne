@@ -19,6 +19,9 @@ test('三角形配对保留面编号、部分选区、保护边和分缝 UV',()=
   const packed=planTriangleQuads(mesh,ids);
   if(packed)assert.deepEqual(packed,reference);
   assert.deepEqual(quadPairs(mesh,ids).map(p=>p.id),Array.from({length:28},(_,i)=>10*(i+4)));
+  faces.set(999,faces.get(41));
+  assert.equal(quadPairs(mesh,ids).length,27,'未选中的第三个相邻面也会阻止配对');
+  faces.delete(999);
   faces.get(41)[0].id=faces.get(41)[1].id;
   assert.throws(()=>quadPairs(mesh,ids),/零长度边/);
 });

@@ -83,13 +83,12 @@ fn normal(face: &[Corner]) -> Point {
     }
     n
 }
-fn edges(req: &Request) -> Result<Edges> {
+fn walk_edges(req: &Request, mut visit: impl FnMut(Edge, Link)) -> Result<()> {
     if req.faces.len() > crate::capacity::FACES
         || req.selected.iter().any(|&i| i >= req.faces.len())
     {
         return Err("面选区无效或超过 200 万个面");
     }
-    let mut edges = Edges::new();
     for (row, face) in req.faces.iter().enumerate() {
         if face.len() < 3 {
             return Err("面顶点数量不足");
@@ -99,12 +98,15 @@ fn edges(req: &Request) -> Result<Edges> {
             if a == b {
                 return Err("网格包含零长度边，请先合并重复顶点");
             }
-            edges
-                .entry([a.min(b), a.max(b)])
-                .or_default()
-                .push((row, j));
+            visit([a.min(b), a.max(b)], (row, j));
         }
     }
+    Ok(())
+}
+
+fn edges(req: &Request) -> Result<Edges> {
+    let mut edges = Edges::new();
+    walk_edges(req, |key, link| edges.entry(key).or_default().push(link))?;
     Ok(edges)
 }
 
@@ -195,18 +197,18 @@ fn winding(req: &Request, edges: &Edges) -> Result<Orientation> {
     })
 }
 
-fn quad_pairs(req: &Request, edges: &Edges) -> Vec<[usize; 4]> {
+fn quad_pairs(req: &Request, shared: impl Iterator<Item = (Edge, [Link; 2])>) -> Vec<[usize; 4]> {
     let marked: HashSet<Edge> = req
         .protected
         .iter()
         .map(|e| [e[0].min(e[1]), e[0].max(e[1])])
         .collect();
     let mut candidates = Vec::new();
-    for (key, edges) in edges {
-        let &[(a, i), (b, j)] = edges.as_slice() else {
-            continue;
-        };
-        if marked.contains(key) || !req.selected.contains(&a) || !req.selected.contains(&b) {
+    let all = req.selected.len() == req.faces.len();
+    for (key, [(a, i), (b, j)]) in shared {
+        if marked.contains(&key)
+            || !all && (!req.selected.contains(&a) || !req.selected.contains(&b))
+        {
             continue;
         }
         let (f, g) = (&req.faces[a], &req.faces[b]);
@@ -244,24 +246,27 @@ fn quad_pairs(req: &Request, edges: &Edges) -> Vec<[usize; 4]> {
             candidates.push((score, [a, i, b, j]));
         }
     }
-    candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    let mut used = HashSet::new();
+    candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut used = vec![false; req.faces.len()];
     candidates
         .into_iter()
         .filter_map(|(_, entry)| {
             let [a, _, b, _] = entry;
-            if used.contains(&a) || used.contains(&b) {
+            if used[a] || used[b] {
                 return None;
             }
-            used.insert(a);
-            used.insert(b);
+            used[a] = true;
+            used[b] = true;
             Some(entry)
         })
         .collect()
 }
 
 fn pair(req: &Request, edges: &Edges) -> Value {
-    json!({"pairs":quad_pairs(req, edges)})
+    let shared = edges
+        .iter()
+        .filter_map(|(&key, links)| Some((key, links.as_slice().try_into().ok()?)));
+    json!({"pairs":quad_pairs(req, shared)})
 }
 
 // The interactive loop tool can send a triangle-only cage without converting
@@ -301,7 +306,21 @@ fn packed_quads(values: &mut [f64], count: usize) -> Option<usize> {
     for mark in marks.chunks_exact(2) {
         request.protected.push([id(mark[0])?, id(mark[1])?]);
     }
-    let pairs = quad_pairs(&request, &edges(&request).ok()?);
+    // Sort by edge, then by input corner. This preserves the original
+    // face order without storing a separate allocation for every edge.
+    let mut links = Vec::with_capacity(count * 3);
+    walk_edges(&request, |key, (row, corner)| {
+        links.push((key, row * 3 + corner))
+    })
+    .ok()?;
+    links.sort_unstable();
+    let shared = links.chunk_by(|a, b| a.0 == b.0).filter_map(|group| {
+        let &[(key, a), (_, b)] = group else {
+            return None;
+        };
+        Some((key, [(a / 3, a % 3), (b / 3, b % 3)]))
+    });
+    let pairs = quad_pairs(&request, shared);
     // The greedy plan uses each face at most once, so four scalars per
     // pair always fit in the input. Do not retain references to scratch.
     for (out, pair) in values.chunks_exact_mut(4).zip(&pairs) {
