@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {crc32} from 'node:zlib';
 import assert from 'node:assert/strict';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {sequenceArchives,sequenceId} from '../public/animation-sequence.mjs';
@@ -32,8 +33,18 @@ test('ZIP 分卷预算包含目录，重复帧只读取一次，同尺寸新帧�
   assert.ok(files.every(blob=>blob.size<=1024));
   const pixels=[];
   for(const file of files){
-    const entries=unzipSync(new Uint8Array(await file.arrayBuffer()));
-    for(const data of Object.values(entries))pixels.push(...data);
+    const zip=Buffer.from(await file.arrayBuffer());
+    const entries=unzipSync(zip);
+    // unzipSync does not verify the stored CRC. Check both the central
+    // directory and the data descriptor following each uncompressed frame.
+    let at=zip.readUInt32LE(zip.length-6);
+    for(const [name,data] of Object.entries(entries)){
+      const crc=crc32(data),offset=zip.readUInt32LE(at+42);
+      assert.equal(zip.readUInt32LE(at+16),crc);
+      assert.equal(zip.readUInt32LE(offset+30+name.length+data.length+4),crc);
+      at+=46+name.length;
+      pixels.push(...data);
+    }
   }
   assert.deepEqual(pixels,[...Array(24).fill(5),6]);
 });

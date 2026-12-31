@@ -51,7 +51,7 @@ export async function frameDirectory(parent,stamp,resume){
 // frame would exceed the working budget or the ZIP32 entry count.
 export async function sequenceArchives(deliver,budget=192*1024**2,extension='png'){
   const {Zip,ZipPassThrough}=await import('three/addons/libs/fflate.module.js');
-  let archive,parts,size,first,last,entries,failure,source,payload;
+  let archive,parts,size,first,last,entries,failure,source,payload,checksum;
   function close(){
     if(!archive)return;
     archive.end();
@@ -75,13 +75,20 @@ export async function sequenceArchives(deliver,budget=192*1024**2,extension='png
           else parts.push(data===payload?source:data);
         });
       }
-      if(source!==png){
+      if(source===png){
+        // The same immutable frame may span several volumes. Feed a stored
+        // ZIP entry with its existing checksum instead of scanning it again.
+        const file={filename:name,compression:0,size:payload.length,crc:checksum};
+        archive.add(file);
+        file.ondata(null,payload,true);
+      }else{
         payload=new Uint8Array(await png.arrayBuffer());
         source=png;
+        const file=new ZipPassThrough(name);
+        archive.add(file);
+        file.push(payload,true);
+        checksum=file.crc;
       }
-      const file=new ZipPassThrough(name);
-      archive.add(file);
-      file.push(payload,true);
       if(failure)throw failure;
       entries++;last=n;size+=entrySize;
     },
