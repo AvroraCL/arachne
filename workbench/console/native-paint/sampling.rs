@@ -1834,11 +1834,58 @@ pub unsafe extern "C" fn arachne_sample_graph_texture_v2(
     srgb: bool, output: *mut MaybeUninit<[f64; 5]>,
 ) -> bool {
     let (image, output) = unsafe { (from_raw_parts(image, width * height), from_raw_parts_mut(output, count)) };
+    let image = GraphImage { bytes: image.as_flattened(), width, height };
+    unsafe { image.sample(uv, srgb, output) }
+}
+
+// Native graph images may keep opaque grayscale texels in their original
+// single-channel layout. External graph descriptors always supply RGBA.
+#[derive(Clone, Copy)]
+pub(crate) struct GraphImage<'a> {
+    pub(crate) bytes: &'a [u8],
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+}
+
+impl GraphImage<'_> {
+    pub(crate) fn texel(&self, index: usize) -> [u8; 4] {
+        if self.bytes.len() == self.width * self.height {
+            let gray = self.bytes[index];
+            [gray, gray, gray, 255]
+        } else {
+            self.bytes.as_chunks::<4>().0[index]
+        }
+    }
+
+    /// # Safety
+    /// The UV descriptor supplies one aligned f32 or f64 pair per output.
+    pub(crate) unsafe fn sample(
+        &self, uv: &GraphSamples, srgb: bool, output: &mut [MaybeUninit<[f64; 5]>],
+    ) -> bool {
+        let (width, height) = (self.width, self.height);
+        if self.bytes.len() == width * height {
+            let read = |y: usize, x: usize| {
+                let gray = self.bytes[y * width + x];
+                [gray, gray, gray, 255]
+            };
+            unsafe { sample_graph_texture(read, width, height, uv, srgb, output) }
+        } else {
+            let rgba = self.bytes.as_chunks::<4>().0;
+            let read = |y: usize, x: usize| rgba[y * width + x];
+            unsafe { sample_graph_texture(read, width, height, uv, srgb, output) }
+        }
+    }
+}
+
+unsafe fn sample_graph_texture(
+    read: impl Fn(usize, usize) -> [u8; 4], width: usize, height: usize,
+    uv: &GraphSamples, srgb: bool, output: &mut [MaybeUninit<[f64; 5]>],
+) -> bool {
     let color = texture_decode_table(srgb);
     let finish = |[r, g, b, a]: [f64; 4]| [r, g, b, a, linear_luminance64([r, g, b])];
     macro_rules! sample {
         ($kind:ty) => {{
-            sample_texture::<4, false, 5>(|y,x| image[y*width+x], output, color, &LINEAR_BYTES, |row| {
+            sample_texture::<4, false, 5>(read, output, color, &LINEAR_BYTES, |row| {
                 let u = unsafe { uv.sample::<$kind>(row, 0) };
                 let v = unsafe { uv.sample::<$kind>(row, 1) };
                 // Flip V before the half-texel shift, in the original UV precision.
@@ -1849,6 +1896,34 @@ pub unsafe extern "C" fn arachne_sample_graph_texture_v2(
         }};
     }
     if uv.kind == 0 { sample!(f32) } else { sample!(f64) }
+}
+
+#[test]
+fn graph_gray_is_identical_to_expanded_rgba_at_wrapped_texel_boundaries() {
+    let pixels: Vec<_> = (0..35).map(|n| (n * 17) as u8).collect();
+    let rgba: Vec<_> = pixels.iter().map(|&v| [v, v, v, 255]).collect();
+    let gray = GraphImage { bytes: &pixels, width: 7, height: 5 };
+    let full = GraphImage { bytes: rgba.as_flattened(), ..gray };
+    let uv = [[0., 0.], [1., 1.], [1.22, -0.47], [0.315, 0.475], [-50.125, 7.99]];
+    let narrow = uv.map(|v| v.map(|f| f as f32));
+    for (data, kind, step) in [
+        (uv.as_ptr().cast(), 1, 8),
+        (narrow.as_ptr().cast(), 0, 4),
+    ] {
+        let coords = GraphSamples {
+            samples: data, row_stride: step * 2, channel_stride: step, kind,
+        };
+        for srgb in [false, true] {
+            let sample = |image: GraphImage<'_>| {
+                let mut rows = [MaybeUninit::uninit(); 5];
+                // Both UV arrays contain five aligned pairs. A successful
+                // sample initializes the full output, including luminance.
+                assert!(unsafe { image.sample(&coords, srgb, &mut rows) });
+                rows.map(|p| unsafe { p.assume_init() }.map(f64::to_bits))
+            };
+            assert_eq!(sample(gray), sample(full));
+        }
+    }
 }
 
 unsafe fn sample_document<const C: usize, const MODE: u8>(

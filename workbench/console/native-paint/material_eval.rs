@@ -15,7 +15,7 @@ use crate::material_surface::{
     SurfaceInput,
 };
 use crate::material_wave::arachne_material_wave_v1;
-use crate::sampling::arachne_sample_graph_texture_v2;
+use crate::sampling::GraphImage;
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde_json::Value;
@@ -704,7 +704,7 @@ impl BakeGraph {
                 None | Some("srgb" | "linear") => "",
                 Some(profile) => profile,
             };
-            images.push(cache.bake_profiled_image(file.clone(), 4, profile, preview.as_deref_mut())?);
+            images.push(cache.bake_graph_image(file.clone(), profile, preview.as_deref_mut())?);
         }
         Ok(Self {
             plan: Plan::compile(input, arm, arm)?,
@@ -745,12 +745,8 @@ impl BakeGraph {
             .iter()
             .map(|image| {
                 let (pixels, [width, height]) = image.bytes();
-                debug_assert_eq!(pixels.len(), width * height * 4);
-                ImageField {
-                    data: pixels.as_ptr().cast(),
-                    width,
-                    height,
-                }
+                debug_assert!(pixels.len() == width * height || pixels.len() == width * height * 4);
+                GraphImage { bytes: pixels, width, height }
             })
             .collect();
         let samples = GraphSamples {
@@ -785,7 +781,7 @@ impl BakeGraph {
 }
 
 fn with_large_uv(
-    image: &ImageField,
+    image: &GraphImage<'_>,
     uv: Field,
     row: usize,
     color: &[f32; 256],
@@ -816,7 +812,7 @@ fn with_large_uv(
     let texel = |x: i64, y: i64| {
         let index = y.rem_euclid(image.height as i64) as usize * image.width
             + x.rem_euclid(image.width as i64) as usize;
-        let [r, g, b, a] = unsafe { *image.data.add(index) };
+        let [r, g, b, a] = image.texel(index);
         [
             color[r as usize],
             color[g as usize],
@@ -990,7 +986,7 @@ impl Tile<'_> {
         self.slots.push(field);
     }
 
-    fn run(&mut self, plan: &Plan, images: &[ImageField]) {
+    fn run(&mut self, plan: &Plan, images: &[GraphImage<'_>]) {
         for node in &plan.nodes {
             match node {
                 Node::Extra(op)=>self.compute(op),
@@ -1065,15 +1061,7 @@ impl Tile<'_> {
                     let image = &images[*index];
                     let mut result = Vec::<[f64; 5]>::with_capacity(self.count);
                     let success = unsafe {
-                        arachne_sample_graph_texture_v2(
-                            image.data,
-                            image.width,
-                            image.height,
-                            &uv.data,
-                            self.count,
-                            *srgb,
-                            result.spare_capacity_mut().as_mut_ptr(),
-                        )
+                        image.sample(&uv.data, *srgb, &mut result.spare_capacity_mut()[..self.count])
                     };
                     if success {
                         unsafe {
@@ -1090,15 +1078,7 @@ impl Tile<'_> {
                             desc.samples =
                                 desc.samples.wrapping_offset(row as isize * desc.row_stride);
                             let valid = unsafe {
-                                arachne_sample_graph_texture_v2(
-                                    image.data,
-                                    image.width,
-                                    image.height,
-                                    &desc,
-                                    1,
-                                    *srgb,
-                                    &mut output,
-                                )
+                                image.sample(&desc, *srgb, std::slice::from_mut(&mut output))
                             };
                             result.push(if valid {
                                 unsafe { output.assume_init() }
@@ -1267,11 +1247,15 @@ pub unsafe extern "C" fn arachne_evaluate_material_plan_v1(
     }
     let indices = unsafe { from_raw_parts(indices, count) };
     let images = unsafe { from_raw_parts(images, image_count) };
-    unsafe { evaluate_tile(plan, images, paint, width, indices, atlas, uv.as_ref(), &[], out) }
+    let views: Vec<_> = images.iter().map(|image| {
+        let pixels = unsafe { from_raw_parts(image.data, image.width * image.height) };
+        GraphImage { bytes: pixels.as_flattened(), width: image.width, height: image.height }
+    }).collect();
+    unsafe { evaluate_tile(plan, &views, paint, width, indices, atlas, uv.as_ref(), &[], out) }
 }
 
 unsafe fn evaluate_tile(
-    plan: &Plan, images: &[ImageField], paint: &GraphSamples, width: usize, indices: &[i64],
+    plan: &Plan, images: &[GraphImage<'_>], paint: &GraphSamples, width: usize, indices: &[i64],
     atlas: &[i64; 2], uv: Option<&GraphSamples>, points: &[[f32; 3]], out: *mut c_void,
 ) -> bool {
     let count = indices.len();

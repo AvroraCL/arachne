@@ -15,10 +15,16 @@ use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+enum Layout {
+    Channels(u8),
+    Graph,
+}
+
 #[derive(Clone, Eq, PartialEq, Hash)]
 struct Key {
     file: PathBuf,
-    channels: u8,
+    layout: Layout,
     edge: usize,
     atlas_side: Option<usize>,
     profile: String,
@@ -59,8 +65,11 @@ impl MaterialImage {
                 crate::material_raster::read_atlas_mask(BufReader::new(file), side)?;
             return Ok(Self { size, pixels: Pixels::Memory(pixels), atlas_sampled });
         }
-        let (size, pixels) =
-            read_material(BufReader::new(file), key.channels, key.edge, &key.profile)?;
+        let reader = BufReader::new(file);
+        let (size, pixels) = match key.layout {
+            Layout::Channels(n) => read_material(reader, n, key.edge, &key.profile)?,
+            Layout::Graph => crate::material_raster::read_graph_image(reader, &key.profile)?,
+        };
         Ok(Self {
             size,
             pixels: Pixels::Memory(pixels),
@@ -111,22 +120,24 @@ impl MaterialImageCache {
     }
 
     pub(crate) fn preview_image(&mut self, file: PathBuf, channels: u8) -> Result<Arc<MaterialImage>> {
-        self.load(Key { file, channels, edge: 2048, atlas_side: None, profile: String::new() }, None, false)
+        self.load(Key { file, layout: Layout::Channels(channels), edge: 2048, atlas_side: None, profile: String::new() }, None, false)
     }
 
     pub(crate) fn preview_mask(&mut self, file: PathBuf, side: usize) -> Result<Arc<MaterialImage>> {
         self.load(Key {
-            file, channels: 1, edge: 2048, atlas_side: Some(side), profile: String::new(),
+            file, layout: Layout::Channels(1), edge: 2048, atlas_side: Some(side), profile: String::new(),
         }, None, false)
     }
 
     pub(crate) fn bake_image(&mut self, file: PathBuf, channels: u8) -> Result<Arc<MaterialImage>> {
-        self.bake_profiled_image(file, channels, "", None)
+        self.load(Key {
+            file, layout: Layout::Channels(channels), edge: 0, atlas_side: None, profile: String::new(),
+        }, None, true)
     }
 
-    pub(crate) fn bake_profiled_image(&mut self, file: PathBuf, channels: u8, profile: &str,
+    pub(crate) fn bake_graph_image(&mut self, file: PathBuf, profile: &str,
         preview: Option<&mut Self>) -> Result<Arc<MaterialImage>> {
-        self.load(Key {file, channels, edge: 0, atlas_side: None, profile: profile.to_owned()}, preview, true)
+        self.load(Key {file, layout: Layout::Graph, edge: 0, atlas_side: None, profile: profile.to_owned()}, preview, true)
     }
 
     fn reserve_preview(&mut self, bytes: usize, max_entries: usize, keep_active: bool) -> bool {
@@ -193,6 +204,16 @@ impl MaterialImageCache {
                 Ok(image)
             }
             Policy::Job => {
+                // A full-color node and an RGBA decal can share one decode
+                // in either load order. Grayscale is private to graph nodes.
+                let mut key = key;
+                if matches!(key.layout, Layout::Graph) {
+                    key.layout = Layout::Channels(4);
+                    if let Some(entry) = self.entries.get(&key) {
+                        return Ok(Arc::clone(&entry.image));
+                    }
+                    key.layout = Layout::Graph;
+                }
                 if let Some(entry) = self.entries.get(&key) {
                     return Ok(Arc::clone(&entry.image));
                 }
@@ -202,6 +223,9 @@ impl MaterialImageCache {
                     Arc::new(MaterialImage::read(File::open(&key.file)?, &key)?)
                 };
                 let mut bytes = image.pixels.bytes().len();
+                if matches!(key.layout, Layout::Graph) && bytes == image.size[0] * image.size[1] * 4 {
+                    key.layout = Layout::Channels(4);
+                }
                 if bytes > self.budget - self.bytes {
                     if !spill {
                         return Err("材质图像超过本次合成的内存预算".into());
@@ -300,7 +324,7 @@ pub unsafe extern "C" fn arachne_load_material_image_v1(
         })?;
         let key = Key {
             file: Path::new(path).into(),
-            channels: request.channels,
+            layout: Layout::Channels(request.channels),
             edge: request.edge,
             atlas_side: None,
             profile: profile.into(),
@@ -334,7 +358,7 @@ mod tests {
 
     fn put(cache: &mut MaterialImageCache, name: &str, bytes: usize) -> Arc<MaterialImage> {
         let key = Key {
-            file: name.into(), channels: 1, edge: 0, atlas_side: None, profile: String::new(),
+            file: name.into(), layout: Layout::Channels(1), edge: 0, atlas_side: None, profile: String::new(),
         };
         let image = Arc::new(MaterialImage {
             size: [bytes, 1], pixels: Pixels::Memory(vec![0; bytes]), atlas_sampled: false,

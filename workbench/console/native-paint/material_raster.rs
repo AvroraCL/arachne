@@ -94,6 +94,18 @@ pub(crate) fn read_material(
     read_open_material(open_png(reader)?, channels, edge, space)
 }
 
+pub(crate) fn read_graph_image(
+    reader: impl BufRead + Seek,
+    space: &str,
+) -> Result<([usize; 2], Vec<u8>)> {
+    let png = open_png(reader)?;
+    // EXPAND turns tRNS into an alpha channel. Preserve it and all textures
+    // requiring color conversion through the normal RGBA path.
+    let gray = space.is_empty() && !png.info().interlaced
+        && png.output_color_type() == (png::ColorType::Grayscale, png::BitDepth::Eight);
+    read_open_material(png, if gray { 1 } else { 4 }, 0, space)
+}
+
 fn read_open_material(
     mut png: png::Reader<impl BufRead + Seek>,
     channels: u8,
@@ -211,6 +223,35 @@ mod tests {
         assert_eq!(actual, expected.as_flattened());
         encoded.truncate(encoded.len() - 10);
         assert!(read_material(Cursor::new(&encoded), N as u8, edge, "").is_err());
+    }
+
+    #[test]
+    fn graph_keeps_only_opaque_unconverted_luma_in_one_channel() {
+        let pixels = [0u8, 7, 31, 255];
+        for transparent in [false, true] {
+            let mut bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut bytes, 2, 2);
+                encoder.set_color(png::ColorType::Grayscale);
+                encoder.set_depth(png::BitDepth::Eight);
+                if transparent {
+                    encoder.set_trns(vec![0, 7]);
+                }
+                encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+            }
+            let (size, graph) = read_graph_image(Cursor::new(&bytes), "").unwrap();
+            assert_eq!(size, [2, 2]);
+            if transparent {
+                assert_eq!(graph, read_material(Cursor::new(&bytes), 4, 0, "").unwrap().1);
+                assert_eq!(graph[7], 0);
+            } else {
+                assert_eq!(graph, pixels);
+            }
+            let converted = read_graph_image(Cursor::new(&bytes), "linear-srgb").unwrap();
+            assert_eq!(converted, read_material(Cursor::new(&bytes), 4, 0, "linear-srgb").unwrap());
+            bytes.truncate(bytes.len() - 10);
+            assert!(read_graph_image(Cursor::new(&bytes), "").is_err());
+        }
     }
 
     #[test]
