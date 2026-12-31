@@ -828,7 +828,7 @@ export function createPaintModeling(report, project = {}) {
   // The native connectivity kernel namespaces source vertices within one object.
   // Convert each object's rows independently, then merge back using its actual owner.
   function convertedSelection(action,expand=false){
-    const rows=selected.packed(),result=[];
+    const result=[];
     const linked=Array.from(wireObjects).some(m=>selectedObjects.has(ownerOf(m)));
     // A shared vertex can be represented by either the surface or the wire.
     // Resolve aliases before switching modes, then add (never toggle) shared
@@ -860,14 +860,18 @@ export function createPaintModeling(report, project = {}) {
       }
     }
     const grouped=Map.groupBy(editMeshes().filter(m=>!m.userData.wire),ownerOf);
+    // Preserve per-object order without scanning all picks for every owner.
+    const picks=!vertices&&selected.size?selected.packedByOwner(meshes.map(ownerOf)):null;
     for(const [owner,parts] of grouped){
+      const rows=picks?.get(owner);
+      if(!vertices&&!rows&&action!=='boundary')continue;
       const temp=createModelEditSelection(resolveSelection);
       try{
         if(vertices){
           for(const mesh of parts)if(vertices.has(mesh))addVertices(temp,mesh,vertices.get(mesh));
         }else for(let j=0;j<(rows?.length??0);j+=4){
           const i=rows[j],mesh=meshes[i];
-          if(mesh.userData.wire||ownerOf(mesh)!==owner)continue;
+          if(mesh.userData.wire)continue;
           const kind=rows[j+1],a=rows[j+2],b=rows[j+3],t=meshTopology(mesh),x=t?.vertices[a],y=t?.vertices[b];
           temp.pick(i,owner.id,kind,a,b,x,x>=0?undefined:welded(mesh)[a],y,y>=0?undefined:welded(mesh)[b],a);
         }
