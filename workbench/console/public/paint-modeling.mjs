@@ -232,17 +232,19 @@ export function createPaintModeling(report, project = {}) {
         : '点击模型选择物体')});
   }
 
-  function resetOverlay(node,disposeMaterial=true) {
+  // The edit cage is rebuilt after every transform. Keep its fixed styles
+  // alive until close() so the renderer can reuse their programs.
+  let helperMaterials={};
+  const selectionStyles=new Map();
+
+  function resetOverlay(node) {
     node.removeFromParent();
     if(node.userData.indexedPosition)disposeIndexedModelOverlay(node.geometry);
-    if(disposeMaterial)node.material.dispose();
   }
 
   function clearSelectionOverlay() {
     if(!marker)return;
-    const materials=new Set(marker.children.map(c=>c.material));
-    for(const overlay of [...marker.children])resetOverlay(overlay,false);
-    for(const material of materials)material.dispose();
+    for(const overlay of [...marker.children])resetOverlay(overlay);
     marker.removeFromParent();
     marker=null;
   }
@@ -376,9 +378,8 @@ export function createPaintModeling(report, project = {}) {
     const runs=selected.runs();
     if(!runs.length)return;
     const orange = 0xffa34f;
-    const styles=new Map();
     function style(kind){
-      if(styles.has(kind))return styles.get(kind);
+      if(selectionStyles.has(kind))return selectionStyles.get(kind);
       let Overlay,material;
       if (kind === 'vertex') {
         Overlay=THREE.Points;
@@ -393,8 +394,8 @@ export function createPaintModeling(report, project = {}) {
           polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2
         });
       }
-      styles.set(kind,{Overlay,material});
-      return styles.get(kind);
+      selectionStyles.set(kind,{Overlay,material});
+      return selectionStyles.get(kind);
     }
     marker=new THREE.Group();
     for(const [order,{mesh,indices,kind}] of runs.entries()){
@@ -496,14 +497,13 @@ export function createPaintModeling(report, project = {}) {
       if(!isVisible(mesh)||!inLocalView(mesh))continue;
       const editing=mode==='edit'&&selectedObjects.has(ownerOf(mesh));
       const geometry=indexedModelOverlay(mesh,mesh.userData.wire.edgeIndices);
-      const wire=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({
-        color:editing?0x101010:selectedObjects.has(ownerOf(mesh))?0xffad48:0x949494,toneMapped:false
-      }));
+      const color=editing?0x101010:selectedObjects.has(ownerOf(mesh))?0xffad48:0x949494;
+      const wire=new THREE.LineSegments(geometry,helperMaterials[color]??=new THREE.LineBasicMaterial({color,toneMapped:false}));
       wire.matrixAutoUpdate=false;wire.frustumCulled=false;wire.userData={mesh,indexedPosition:true};
       helper??=new THREE.Group();helper.add(wire);
       if(editing&&kinds().has('vertex')){
         const shape=indexedModelOverlay(mesh,Uint32Array.from(mesh.userData.wire.vertices,(_,i)=>i));
-        const dots=new THREE.Points(shape,new THREE.PointsMaterial({color:0x171717,size:5,sizeAttenuation:false}));
+        const dots=new THREE.Points(shape,helperMaterials.dots??=new THREE.PointsMaterial({color:0x171717,size:5,sizeAttenuation:false}));
         dots.userData={mesh,indexedPosition:true};dots.matrixAutoUpdate=false;dots.frustumCulled=false;helper.add(dots);
       }
     }
@@ -523,13 +523,13 @@ export function createPaintModeling(report, project = {}) {
       let overlay;
       if (edgeIndices?.length) {
         const shape=indexedModelOverlay(mesh,edgeIndices);
-        overlay = new THREE.LineSegments(shape,new THREE.LineBasicMaterial({
+        overlay = new THREE.LineSegments(shape,helperMaterials.edge??=new THREE.LineBasicMaterial({
           color:0x252525,transparent:true,opacity:.5,depthWrite:false
         }));
         overlay.frustumCulled = false;
         overlay.userData.indexedPosition = true;
       } else {
-        overlay = new THREE.Mesh(mesh.geometry,new THREE.MeshBasicMaterial({
+        overlay = new THREE.Mesh(mesh.geometry,helperMaterials.wireframe??=new THREE.MeshBasicMaterial({
           color:0x252525,wireframe:true,transparent:true,opacity:.5,depthWrite:false,
           polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1
         }));
@@ -541,12 +541,12 @@ export function createPaintModeling(report, project = {}) {
       if(Array.isArray(seams)&&seams.length&&seams.every(pair=>Array.isArray(pair)&&pair.length===2&&
           pair.every(i=>Number.isSafeInteger(i)&&i>=0&&i<mesh.geometry.attributes.position.count))){
         const marked=new THREE.LineSegments(indexedModelOverlay(mesh,new Uint32Array(seams.flat())),
-          new THREE.LineBasicMaterial({color:0xef3950,transparent:true,opacity:.96,depthWrite:false}));
-        marked.frustumCulled=false;marked.matrixAutoUpdate=false;marked.renderOrder=3;marked.material.toneMapped=false;
+          helperMaterials.seam??=new THREE.LineBasicMaterial({toneMapped:false,color:0xef3950,transparent:true,opacity:.96,depthWrite:false}));
+        marked.frustumCulled=false;marked.matrixAutoUpdate=false;marked.renderOrder=3;
         marked.userData={mesh,indexedPosition:true};helper.add(marked);
       }
       if (mixed?.has('vertex')||element === 'vertex') {
-        const points = new THREE.Points(mesh.geometry,new THREE.PointsMaterial({
+        const points = new THREE.Points(mesh.geometry,helperMaterials.points??=new THREE.PointsMaterial({
           color:0x232323,size:3,sizeAttenuation:false,depthWrite:false
         }));
         points.userData.mesh = mesh;
@@ -2250,6 +2250,10 @@ export function createPaintModeling(report, project = {}) {
     primitiveCache = new WeakMap();
     clearAliases();
     clearHelpers();
+    for(const material of Object.values(helperMaterials))material.dispose();
+    helperMaterials={};
+    for(const {material} of selectionStyles.values())material.dispose();
+    selectionStyles.clear();
     context.setObjectOutline?.([]);
     gizmo.dispose();
     origins.dispose();
