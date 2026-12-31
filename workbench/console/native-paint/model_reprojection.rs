@@ -65,8 +65,7 @@ impl Face {
 }
 fn faces(part: &ValidPrimitive<'_>, tiled: bool) -> Result<Vec<Face>> {
     let uv = part.uv.as_ref().ok_or("待迁移网格缺少 UV")?;
-    part.triangle_indices()
-        .into_iter()
+    part.triangles()
         .enumerate()
         .map(|(face, ids)| {
             let p = ids.map(|i| part.positions.vector(i as usize));
@@ -91,8 +90,7 @@ fn tile_destination(part: &ValidPrimitive<'_>) -> Result<Vec<Face>> {
         return faces(part, true);
     }
     Ok(part
-        .triangle_indices()
-        .into_iter()
+        .triangles()
         .map(|ids| Face {
             p: ids.map(|i| part.positions.vector(i as usize)),
             uv: [[0.; 2]; 3], // ignored: retain_tiles consumes only Acc::from

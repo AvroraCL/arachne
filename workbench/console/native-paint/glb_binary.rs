@@ -242,6 +242,19 @@ struct ViewExtensions {
     meshopt: Option<IgnoredAny>,
 }
 
+// Called only after view_bytes has checked all rows, including a potentially
+// unpadded final row. Interleaved padding can contain arbitrary bit patterns.
+fn finite_rows(bytes: &[u8], stride: usize, width: usize) -> bool {
+    if stride != width {
+        return bytes.chunks(stride).all(|row| row[..width].chunks_exact(4)
+            .all(|v| f32::from_bits(word(v)).is_finite()));
+    }
+    // An all-ones exponent means infinity or NaN. A maximum reduction over
+    // contiguous words lets the compiler check several values at a time.
+    const EXPONENT: u32 = 0x7f80_0000;
+    bytes.chunks_exact(4).map(|v| word(v) & EXPONENT).max() != Some(EXPONENT)
+}
+
 pub(crate) struct Rows<'a> {
     bytes: &'a [u8],
     pub(crate) shape: Accessor,
@@ -274,9 +287,7 @@ impl<'a> Rows<'a> {
             return Err(ACCESSOR_RANGE);
         }
         let bytes = view_bytes(binary, &shape, row_size).ok_or(ACCESSOR_RANGE)?;
-        if component == Component::F32 && bytes.chunks(shape.stride).any(|row|
-            row[..row_size].chunks_exact(4).any(|v| !f32::from_le_bytes(v.try_into().unwrap()).is_finite()))
-        {
+        if component == Component::F32 && !finite_rows(bytes, shape.stride, row_size) {
             return Err("GLB 顶点数据包含无效数值");
         }
         Ok(Self { bytes, shape, component })
@@ -288,6 +299,21 @@ impl<'a> Rows<'a> {
         }
         let start = index * self.shape.stride;
         Some(&self.bytes[start..start + self.shape.columns * self.component.size()])
+    }
+
+    pub(crate) fn indices_in_range(&self, vertices: usize) -> bool {
+        if self.shape.normalized || self.shape.columns != 1 || self.component == Component::F32 {
+            return false;
+        }
+        let max = match (self.component, self.shape.stride) {
+            (Component::U8, 1) => self.bytes.iter().copied().max().map(u32::from),
+            (Component::U16, 2) => self.bytes.chunks_exact(2)
+                .map(|v| u16::from_le_bytes(v.try_into().unwrap())).max().map(u32::from),
+            (Component::U32, 4) => self.bytes.chunks_exact(4).map(word).max(),
+            _ => return self.rows().all(|v| self.component.integer(v)
+                .is_some_and(|i| i >= 0 && (i as usize) < vertices)),
+        };
+        max.is_some_and(|i| (i as usize) < vertices)
     }
 
     pub(crate) fn vertex_index(&self, index: usize) -> Option<usize> {
@@ -341,9 +367,7 @@ pub unsafe extern "C" fn arachne_glb_accessor_v1(
         if output_size != scalars * component.size() {
             return 1;
         }
-        if component == Component::F32
-            && rows.clone().flat_map(|row| row.chunks_exact(4)).any(|v| !f32::from_bits(word(v)).is_finite())
-        {
+        if component == Component::F32 && !finite_rows(bytes, spec.stride, row_size) {
             return 2;
         }
         let copy = |source: &[u8], start: usize| unsafe {
@@ -358,4 +382,53 @@ pub unsafe extern "C" fn arachne_glb_accessor_v1(
         }
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finite_checks_include_every_lane_but_not_padding() {
+        let mut data = [0xff; 69];
+        let bytes = &mut data[1..];
+        for (i, row) in bytes.chunks_exact_mut(4).enumerate() {
+            row.copy_from_slice(&[f32::MIN, f32::MAX, -0., f32::from_bits(1)][i % 4].to_le_bytes());
+        }
+        assert!(finite_rows(bytes, 4, 4));
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::from_bits(0xff80_0001)] {
+            for i in (0..bytes.len()).step_by(4) {
+                bytes[i..i + 4].copy_from_slice(&bad.to_le_bytes());
+                assert!(!finite_rows(bytes, 4, 4));
+                assert_eq!(finite_rows(bytes, 8, 4), i % 8 == 4);
+                bytes[i..i + 4].fill(0);
+            }
+        }
+    }
+
+    #[test]
+    fn scalar_index_limits_cover_unsigned_signed_and_strided_rows() {
+        for code in [5120, 5121, 5122, 5123, 5125] {
+            let component = Component::from_gltf(code).unwrap();
+            let width = component.size();
+            for stride in [width, width + 3] {
+                let mut data = vec![0xff; stride * 34 + width];
+                for (i, row) in data.chunks_mut(stride).enumerate() {
+                    row[..width].copy_from_slice(&(i as u32).to_le_bytes()[..width]);
+                }
+                let shape = Accessor { view_start: 0, view_size: data.len(), offset: 0, count: 35,
+                    columns: 1, stride, component: code, normalized: false };
+                let mut rows = Rows { bytes: &data, shape, component };
+                assert!(rows.indices_in_range(35));
+                assert!(!rows.indices_in_range(34));
+                rows.shape.normalized = true;
+                assert!(!rows.indices_in_range(35));
+                let mut invalid = data.clone();
+                invalid[stride * 8..stride * 8 + width].fill(0xff);
+                rows.bytes = &invalid;
+                rows.shape.normalized = false;
+                assert!(!rows.indices_in_range(if code == 5120 || code == 5122 { 65536 } else { 35 }));
+            }
+        }
+    }
 }

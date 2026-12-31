@@ -107,7 +107,7 @@ pub(super) fn triangles(
         let transform = |v: [f64; 3]| {
             std::array::from_fn::<_, 3, _>(|i| m[i][3] + dot(v, [m[i][0], m[i][1], m[i][2]]))
         };
-        for ids in p.triangle_indices() {
+        for ids in p.triangles() {
             let points = ids.map(|id| {
                 let v = p.positions.vector::<3>(id as usize);
                 for k in 0..3 {

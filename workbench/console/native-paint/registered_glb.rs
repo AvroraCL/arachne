@@ -388,9 +388,13 @@ impl ValidPrimitive<'_> {
         self.indices.as_ref().map_or(self.positions.shape.count, |rows| rows.shape.count) / 3
     }
 
-    pub(crate) fn triangle_indices(&self) -> Vec<[u32; 3]> {
+    pub(crate) fn triangles(&self) -> impl ExactSizeIterator<Item = [u32; 3]> + '_ {
         let mut vertices = self.vertex_order();
-        (0..self.triangle_count()).map(|_| std::array::from_fn(|_| vertices.next().unwrap() as u32)).collect()
+        (0..self.triangle_count()).map(move |_| std::array::from_fn(|_| vertices.next().unwrap() as u32))
+    }
+
+    pub(crate) fn triangle_indices(&self) -> Vec<[u32; 3]> {
+        self.triangles().collect()
     }
 
     pub(crate) fn hash_uv(&self, node: usize, digest: &mut Sha256) {
@@ -469,15 +473,8 @@ impl<'a> RegisteredGlb<'a> {
         let positions = self.read(part.position, "VEC3", 3)?;
         let vertices = positions.shape.count;
         let indices = (part.indices >= 0).then(|| self.read(part.indices as usize, "SCALAR", 1)).transpose()?;
-        if let Some(indices) = &indices {
-            if indices.shape.normalized || indices.component == Component::F32 ||
-                indices.rows().any(|bytes| {
-                    let index = indices.component.integer(bytes).unwrap();
-                    index < 0 || index as usize >= vertices
-                })
-            {
-                return Err("GLB 三角形索引无效");
-            }
+        if indices.as_ref().is_some_and(|indices| !indices.indices_in_range(vertices)) {
+            return Err("GLB 三角形索引无效");
         }
         let uv = (part.uv >= 0).then(|| self.read(part.uv as usize, "VEC2", 2)).transpose()?;
         let normals = (part.normal >= 0).then(|| self.read(part.normal as usize, "VEC3", 3)).transpose()?;
@@ -544,6 +541,11 @@ mod tests {
         glb.extend(binary);
         let expected = "fbdb5ecefcc022e28461674acdf7a7e22a6bfe5e9e9f31330de94e57bb37368d".to_owned();
         let model = RegisteredGlb::parse(&glb).unwrap();
+        let p = model.primitive(&model.plan.primitives[0]).unwrap();
+        assert_eq!(p.triangles().len(), 1);
+        assert_eq!(p.triangles().next(), Some([2, 0, 1]));
+        let unindexed = ValidPrimitive { indices: None, ..p };
+        assert_eq!(unindexed.triangles().next(), Some([0, 1, 2]));
         assert_eq!(uv_signature(&model, Some("外壳")).unwrap(), (expected.clone(), true));
         assert_eq!(uv_signature(&model, Some("历史名称")).unwrap(), (expected, false));
     }
