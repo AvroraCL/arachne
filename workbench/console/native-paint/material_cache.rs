@@ -89,7 +89,7 @@ struct Entry {
 }
 
 enum Policy {
-    Preview { max_entries: usize },
+    Preview { max_entries: usize, keep_active: bool },
     Job,
 }
 
@@ -107,7 +107,7 @@ impl MaterialImageCache {
 
     pub(crate) fn preview_cache() -> Self {
         Self { entries: IndexMap::new(), budget: 96 * 1024 * 1024, bytes: 0,
-            policy: Policy::Preview { max_entries: 16 } }
+            policy: Policy::Preview { max_entries: 16, keep_active: true } }
     }
 
     pub(crate) fn preview_image(&mut self, file: PathBuf, channels: u8) -> Result<Arc<MaterialImage>> {
@@ -129,6 +129,33 @@ impl MaterialImageCache {
         self.load(Key {file, channels, edge: 0, atlas_side: None, profile: profile.to_owned()}, preview, true)
     }
 
+    fn reserve_preview(&mut self, bytes: usize, max_entries: usize, keep_active: bool) -> bool {
+        if bytes > self.budget || max_entries == 0 {
+            return false;
+        }
+        // Hits move to the back. In a native preview frame the most recent
+        // entries are still owned by the stack we are preparing. Evicting
+        // those does not release memory now and causes a full decode loop
+        // on the next frame when the stack is larger than the cache.
+        let mut remaining = self.bytes;
+        let mut discard = 0;
+        for entry in self.entries.values() {
+            if bytes <= self.budget - remaining && self.entries.len() - discard < max_entries {
+                break;
+            }
+            if keep_active && Arc::strong_count(&entry.image) > 1 {
+                return false;
+            }
+            remaining -= entry.resident_bytes;
+            discard += 1;
+        }
+        if discard != 0 {
+            self.entries.drain(..discard);
+            self.bytes = remaining;
+        }
+        true
+    }
+
     fn load(
         &mut self,
         key: Key,
@@ -136,7 +163,7 @@ impl MaterialImageCache {
         spill: bool,
     ) -> Result<Arc<MaterialImage>> {
         match self.policy {
-            Policy::Preview { max_entries } => {
+            Policy::Preview { max_entries, keep_active } => {
                 // Derive the stamp from the same open file we decode. A rename
                 // over the path cannot cause pixels from a different version
                 // to be cached under the old stamp.
@@ -152,10 +179,7 @@ impl MaterialImageCache {
                 }
                 let image = Arc::new(MaterialImage::read(file, &key)?);
                 let bytes = image.pixels.bytes().len();
-                if bytes <= self.budget && max_entries > 0 {
-                    while bytes > self.budget - self.bytes || self.entries.len() >= max_entries {
-                        self.bytes -= self.entries.shift_remove_index(0).unwrap().1.resident_bytes;
-                    }
+                if self.reserve_preview(bytes, max_entries, keep_active) {
                     self.entries.insert(
                         key,
                         Entry {
@@ -207,7 +231,7 @@ pub extern "C" fn arachne_create_material_image_cache_v1(
     preview: bool,
 ) -> *mut MaterialImageCache {
     let policy = if preview {
-        Policy::Preview { max_entries }
+        Policy::Preview { max_entries, keep_active: false }
     } else {
         Policy::Job
     };
@@ -302,4 +326,52 @@ pub unsafe extern "C" fn arachne_load_material_image_v1(
 #[no_mangle]
 pub unsafe extern "C" fn arachne_free_material_image_v1(image: *const MaterialImage) {
     drop(unsafe { Arc::from_raw(image) });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put(cache: &mut MaterialImageCache, name: &str, bytes: usize) -> Arc<MaterialImage> {
+        let key = Key {
+            file: name.into(), channels: 1, edge: 0, atlas_side: None, profile: String::new(),
+        };
+        let image = Arc::new(MaterialImage {
+            size: [bytes, 1], pixels: Pixels::Memory(vec![0; bytes]), atlas_sampled: false,
+        });
+        cache.entries.insert(key, Entry {
+            image: Arc::clone(&image), stamp: None, resident_bytes: bytes,
+        });
+        cache.bytes += bytes;
+        image
+    }
+
+    #[test]
+    fn active_frame_does_not_evict_its_own_textures_or_discard_a_partial_prefix() {
+        let mut cache = MaterialImageCache::preview_cache();
+        cache.budget = 96;
+        drop(put(&mut cache, "mask", 16));
+        let first = put(&mut cache, "first", 64);
+        assert!(!cache.reserve_preview(64, 16, true));
+        assert_eq!((cache.bytes, cache.entries.len()), (80, 2));
+        assert!(cache.reserve_preview(32, 16, true));
+        assert_eq!((cache.bytes, cache.entries.len()), (64, 1));
+        assert!(Arc::ptr_eq(&cache.entries[0].image, &first));
+        drop(first);
+        assert!(cache.reserve_preview(64, 16, true));
+        assert_eq!((cache.bytes, cache.entries.len()), (0, 0));
+    }
+
+    #[test]
+    fn standalone_views_retain_lru_semantics_and_native_entries_respect_both_limits() {
+        let mut cache = MaterialImageCache::preview_cache();
+        let view = put(&mut cache, "first", 4);
+        assert!(!cache.reserve_preview(4, 1, true));
+        assert!(!cache.reserve_preview(4, 0, false));
+        assert!(!cache.reserve_preview(cache.budget + 1, 2, false));
+        assert_eq!((cache.bytes, cache.entries.len()), (4, 1));
+        assert!(cache.reserve_preview(4, 1, false));
+        assert_eq!((cache.bytes, cache.entries.len()), (0, 0));
+        assert_eq!(view.bytes().0.len(), 4);
+    }
 }
