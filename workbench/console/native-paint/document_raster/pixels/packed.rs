@@ -4,20 +4,15 @@
 use super::super::{DocumentInput, MaskStroke};
 use super::{Edit, Result, Stroke};
 use crate::document_png::tile_cache;
+use crate::pixel_bands::{bake_limit, for_each_task, worker_count};
 use crate::stroke_blocks::Block;
 use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::rc::Rc;
-
-pub(super) fn stroke<'de, D: Deserializer<'de>>(
-    de: D,
-) -> std::result::Result<Rc<Stroke>, D::Error> {
-    Stroke::deserialize(de).map(Rc::new)
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Target {
@@ -27,20 +22,29 @@ enum Target {
 
 type Key = ([u8; 32], usize, bool, Target);
 
+const BATCH: usize = 8;
+
+struct Pending<'a, T> {
+    block: Block<'a>,
+    key: Key,
+    cold: bool,
+    ready: Option<Vec<T>>,
+}
+
 enum Paths {
     Ink(Box<[Rc<Stroke>]>),
     Mask(Box<[Rc<MaskStroke>]>),
 }
 
 trait Saved: From<Self::Source> {
-    type Source: DeserializeOwned;
+    type Source: DeserializeOwned + Send;
     const TARGET: Target;
     fn retain(items: &[Self]) -> Option<(Paths, usize)>;
     fn append(paths: &Paths, out: &mut Vec<Self>) -> Result<()>;
 }
 
 impl Saved for Edit {
-    type Source = Edit;
+    type Source = Edit<Stroke>;
     const TARGET: Target = Target::Ink;
     fn retain(items: &[Self]) -> Option<(Paths, usize)> {
         let mut bytes = 0;
@@ -142,24 +146,70 @@ impl Cache {
         Some(())
     }
 
-    fn block<T: Saved>(&mut self, block: Block<'_>, result: &mut Vec<T>) -> Result<()> {
-        if self.budget == 0 {
-            result.extend(block.read::<T::Source>()?.into_iter().map(T::from));
-            return Ok(());
-        }
+    fn prepare<'a, T: Saved>(&self, block: Block<'a>, jobs: &mut Vec<Pending<'a, T::Source>>) {
         let key = (
             Sha256::digest(block.stroke_block.as_bytes()).into(),
             block.count,
             block.inverted,
             T::TARGET,
         );
+        let cold = self.budget >= 16 << 20
+            && !block.inverted
+            && (4096..=128 * 1024).contains(&block.stroke_block.len())
+            && !self.entries.contains_key(&key)
+            && !jobs.iter().any(|job| job.key == key);
+        jobs.push(Pending {
+            block,
+            key,
+            cold,
+            ready: None,
+        });
+    }
+
+    fn flush<T: Saved>(
+        &mut self,
+        jobs: &mut Vec<Pending<'_, T::Source>>,
+        result: &mut Vec<T>,
+    ) -> Result<()> {
+        if jobs.is_empty() {
+            return Ok(());
+        }
+        // Limit concurrent decoding to small, uncached preview paths. Jobs
+        // borrow compressed input, and each expands at most 128 KiB of JSON.
+        let cold = jobs.iter().filter(|job| job.cold).count();
+        if cold > 1 {
+            let workers = worker_count(cold.min(4).min(bake_limit()));
+            if workers > 1 {
+                for_each_task(jobs, workers, |_, job| {
+                    if job.cold {
+                        job.ready = job.block.read_small::<T::Source>();
+                    }
+                });
+            }
+        }
+        // A preceding job can fill or evict entries. Recheck in authoring
+        // order, keeping cache accounting, errors and Rc creation local.
+        for job in jobs.drain(..) {
+            self.block(job, result)?;
+        }
+        Ok(())
+    }
+
+    fn block<T: Saved>(&mut self, job: Pending<'_, T::Source>, result: &mut Vec<T>) -> Result<()> {
+        let Pending {
+            block, key, ready, ..
+        } = job;
         if let Some(mut entry) = self.entries.shift_remove(&key) {
             T::append(&entry.paths, result)?;
             entry.touched = true;
             self.entries.insert(key, entry);
         } else {
             let start = result.len();
-            result.extend(block.read::<T::Source>()?.into_iter().map(T::from));
+            let items = match ready {
+                Some(items) => items,
+                None => block.read::<T::Source>()?,
+            };
+            result.extend(items.into_iter().map(T::from));
             self.insert(key, &result[start..]);
         }
         Ok(())
@@ -253,7 +303,23 @@ pub(in crate::document_raster) fn decode_mask(strokes: &[Value]) -> Result<Vec<R
 fn decode_paths<T: Saved>(strokes: &[Value]) -> Result<Vec<T>> {
     CACHE.with_borrow_mut(|cache| {
         let mut result = Vec::with_capacity(strokes.len());
+        let mut jobs = Vec::new();
         for item in strokes {
+            if cache.budget > 0 && item.get("strokeBlock").is_some_and(Value::is_string) {
+                let block = match Block::deserialize(item) {
+                    Ok(block) => block,
+                    Err(error) => {
+                        cache.flush(&mut jobs, &mut result)?;
+                        return Err(error.into());
+                    }
+                };
+                cache.prepare::<T>(block, &mut jobs);
+                if jobs.len() == BATCH {
+                    cache.flush(&mut jobs, &mut result)?;
+                }
+                continue;
+            }
+            cache.flush(&mut jobs, &mut result)?;
             if cache.links && item.get("strokeBlock").is_some_and(Value::is_object) {
                 let entry = cache
                     .entries
@@ -261,11 +327,13 @@ fn decode_paths<T: Saved>(strokes: &[Value]) -> Result<Vec<T>> {
                     .ok_or(MISS)?;
                 T::append(&entry.paths, &mut result)?;
             } else if item.get("strokeBlock").is_some() {
-                cache.block(Block::deserialize(item)?, &mut result)?;
+                let block = Block::deserialize(item)?;
+                result.extend(block.read::<T::Source>()?.into_iter().map(T::from));
             } else {
                 result.push(T::from(T::Source::deserialize(item)?));
             }
         }
+        cache.flush(&mut jobs, &mut result)?;
         Ok(result)
     })
 }
@@ -294,6 +362,80 @@ mod tests {
             panic!("expected a brush")
         };
         s
+    }
+
+    fn long_stroke(color: &str) -> Value {
+        let mut stroke = brush(color);
+        let samples: Vec<_> = (0..768)
+            .map(|i| [i as f64 / 768., ((i * 53) % 769) as f64 / 769., 0.625])
+            .collect();
+        stroke["stamps"] = json!(samples);
+        stroke["value"] = json!(0.25);
+        stroke
+    }
+
+    #[test]
+    fn cold_batches_match_serial_replay_and_reuse_paths_in_order() {
+        let a = packed(&[long_stroke("#123456")]);
+        let b = packed(&[long_stroke("#654321")]);
+        let mut large = long_stroke("#ffffff");
+        large["extra"] = json!("x".repeat(129 * 1024));
+        let large = packed(&[large]);
+        for block in [&a, &b, &large] {
+            assert!((4096..=128 * 1024).contains(&block["strokeBlock"].as_str().unwrap().len()));
+        }
+        let mut items = vec![a.clone(), b.clone(), a.clone(), large];
+        items.extend(vec![b; 6]);
+        items.push(brush("#998877"));
+        items.push(a);
+        set_preview_cache_limit(0);
+        let serial = decode(&items).unwrap();
+        set_preview_cache_limit(32 << 20);
+        let cached = decode(&items).unwrap();
+        assert_eq!(cached.len(), items.len());
+        for (a, b) in serial.iter().zip(&cached) {
+            let (Edit::Stroke(a), Edit::Stroke(b)) = (a, b) else {
+                panic!("expected a brush")
+            };
+            assert_eq!(a.color, b.color);
+            assert_eq!(
+                a.geometry.brush_path().unwrap().stamps,
+                b.geometry.brush_path().unwrap().stamps
+            );
+        }
+        let loaded = first(&items);
+        for index in [0, 2, 11] {
+            let Edit::Stroke(s) = &cached[index] else {
+                panic!()
+            };
+            assert!(Rc::ptr_eq(s, &loaded));
+        }
+        let usage = set_preview_cache_limit(32 << 20);
+        assert!(usage > 0);
+        let masks = decode_mask(&items[..3]).unwrap();
+        assert!(Rc::ptr_eq(&masks[0], &masks[2]));
+        assert_eq!(masks[1].value, 0.25);
+        assert!(set_preview_cache_limit(32 << 20) > usage);
+        assert_eq!(set_preview_cache_limit(0), 0);
+    }
+
+    #[test]
+    fn batches_do_not_reorder_errors_or_cache_invalid_paths() {
+        let good = packed(&[long_stroke("#123456")]);
+        let mut invalid = long_stroke("#abcdef");
+        invalid["strokeBlock"] = json!("nested");
+        let nested = packed(&[invalid]);
+        let bad_count = json!({"strokeBlock":"bad","count":"bad"});
+        let items = [good.clone(), nested, bad_count];
+        set_preview_cache_limit(0);
+        let error = decode(&items).err().unwrap().to_string();
+        set_preview_cache_limit(32 << 20);
+        assert_eq!(decode(&items).err().unwrap().to_string(), error);
+        let usage = set_preview_cache_limit(32 << 20);
+        assert!(usage > 0);
+        first(&[good]);
+        assert_eq!(set_preview_cache_limit(32 << 20), usage);
+        set_preview_cache_limit(0);
     }
 
     #[test]

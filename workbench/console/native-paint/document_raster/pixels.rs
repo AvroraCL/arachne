@@ -23,13 +23,25 @@ const BATCH_PIXELS: usize = 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Edit {
+enum Edit<S = Rc<Stroke>> {
     Clear(Clear),
     Transform {
         #[serde(rename = "transformUV")]
         uv: AuthoredTransform,
     },
-    Stroke(#[serde(deserialize_with = "packed::stroke")] Rc<Stroke>),
+    Stroke(S),
+}
+
+// Worker threads decode owned strokes. The rendering thread alone
+// creates and shares reference-counted paths in its preview cache.
+impl From<Edit<Stroke>> for Edit {
+    fn from(value: Edit<Stroke>) -> Self {
+        match value {
+            Edit::Clear(clear) => Edit::Clear(clear),
+            Edit::Transform { uv } => Edit::Transform { uv },
+            Edit::Stroke(stroke) => Edit::Stroke(Rc::new(stroke)),
+        }
+    }
 }
 
 #[derive(Deserialize)]
