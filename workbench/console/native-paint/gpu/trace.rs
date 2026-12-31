@@ -1,5 +1,6 @@
 //! Shared native path tracer for registered model previews and frozen workbench frames.
 mod atlas;
+mod bvh;
 mod hardware;
 mod scene;
 mod sky;
@@ -222,10 +223,14 @@ fn trace(
     let studio = studio::Studio::new(input, bounds, width, height)?;
     let params = [width, height, samples, bounces];
     let attempt = |gpu: &Worker, triangles: &mut [scene::Triangle], ray: bool| -> Result<_> {
-        let mut nodes = Vec::new();
-        if !ray {
-            scene::build(triangles, 0, &mut nodes);
-        }
+        let nodes = if ray {
+            Vec::new()
+        } else {
+            bvh::build(
+                triangles,
+                u64::from(width) * u64::from(height) * u64::from(samples),
+            )
+        };
         let ready = start.elapsed().as_millis();
         Ok((
             render(gpu, triangles, &nodes, params, &studio, &atlas)?,
@@ -289,8 +294,25 @@ fn m01_bvh_covers_the_registration_once() {
     )
     .unwrap();
     assert_eq!(triangles.len(), 88736);
-    let mut nodes = Vec::new();
-    scene::build(&mut triangles, 0, &mut nodes);
+    let mut preview = triangles.clone();
+    let baseline = bvh::build(&mut preview, 1);
+    assert_tree(&preview, &baseline);
+    let nodes = bvh::build(&mut triangles, u64::MAX);
+    assert_tree(&triangles, &nodes);
+    // Each optimized triangle retains its exact original tie priority, UVs,
+    // material and normal, even when the new split changes all the leaves.
+    let mut seen = vec![false; preview.len()];
+    for mut tri in triangles {
+        let rank = tri[8][2] as usize;
+        assert!(!std::mem::replace(&mut seen[rank], true));
+        tri[8][2] = 0.;
+        assert_eq!(tri, preview[rank]);
+    }
+    assert!(seen.iter().all(|&b| b));
+}
+
+#[cfg(test)]
+fn assert_tree(triangles: &[scene::Triangle], nodes: &[scene::Node]) {
     assert_eq!(nodes[0][0][3] as usize, nodes.len());
     let mut next = 0;
     for (i, [lo, hi]) in nodes.iter().enumerate() {

@@ -31,7 +31,10 @@ fn intersect(o:vec3f,d:vec3f,limit:f32,shadow:bool)->Hit {
             let q=cross(s,e);
             let w=dot(d,q)/det;
             let t=dot(f,q)/det;
-            if(w>=0.&&u+w<=1.&&t>1e-5&&t<found.t){
+            // Preserve the previous median traversal's first hit for
+            // coplanar triangles even after a surface-area reorder.
+            if(w>=0.&&u+w<=1.&&t>1e-5&&
+                (t<found.t||(t==found.t&&found.id!=MISS&&tris[j].uv2.z<tris[found.id].uv2.z))){
                 found=Hit(t,j,vec2f(u,w));
                 if(shadow){return found;}
             }
