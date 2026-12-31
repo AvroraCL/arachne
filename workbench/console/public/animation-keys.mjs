@@ -7,15 +7,35 @@ export const indices=k=>k.channels??k.values.map((_,i)=>i);
 export const hasChannel=(k,i)=>i==null||!k.channels||k.channels.includes(i);
 export const keyId=(t,n,i)=>JSON.stringify([t.kind,t.target,n,i??null]);
 const trackId=t=>t.kind+'/'+t.target;
+function selectedFrames(selection){
+  const selected=new Map();
+  for(const id of selection){
+    const [kind,target,frame,axis]=JSON.parse(id),name=trackId({kind,target});
+    if(!selected.has(name))selected.set(name,new Map());
+    const frames=selected.get(name);
+    if(!frames.has(frame))frames.set(frame,new Set());
+    frames.get(frame).add(axis);
+  }
+  return selected;
+}
 // Selection is shared between editors, but a graph can edit only the
 // active curve. A whole-row selection must become a single channel there.
 export function visibleKeyIds(tracks,axis,selection){
   const ids=new Set();
   if(selection&&!selection.size)return ids;
+  // A sparse selection should not synthesize every channel ID across
+  // the clip. Keep the direct path for dense selections and graph rows.
+  let selected;
+  if(selection&&axis==null&&selection.size*4<tracks.reduce((n,t)=>n+(t.locked?0:t.keys.length),0)){
+    try{selected=selectedFrames(selection);}
+    catch{/* Fall back to membership checks for unrecognized IDs. */}
+  }
   for(const t of tracks){
     if(t.locked)continue;
+    const frames=selected?.get(trackId(t));
+    if(selected&&!frames)continue;
     for(const k of t.keys){
-      if(!hasChannel(k,axis))continue;
+      if((frames&&!frames.has(k.frame))||!hasChannel(k,axis))continue;
       const id=keyId(t,k.frame,axis);
       if(!selection||selection.has(id)||axis!=null&&selection.has(keyId(t,k.frame)))ids.add(id);
       else if(axis==null)for(const i of indices(k)){
@@ -167,14 +187,7 @@ function preserveEasing(keys,easing){
 // Index the selection once. Unselected tracks, skin and audio belong to
 // the previous revision and stay read-only, even during a failed paste.
 export function splitKeys(clip,selection,copy=false){
-  const selected=new Map(),picked=[];
-  for(const id of selection){
-    const [kind,target,frame,axis]=JSON.parse(id),name=trackId({kind,target});
-    if(!selected.has(name))selected.set(name,new Map());
-    const frames=selected.get(name);
-    if(!frames.has(frame))frames.set(frame,new Set());
-    frames.get(frame).add(axis);
-  }
+  const selected=selectedFrames(selection),picked=[];
   const tracks=clip.tracks.map(t=>{
     const frames=selected.get(trackId(t));
     if(!frames)return t;
