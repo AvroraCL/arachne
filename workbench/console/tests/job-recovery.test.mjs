@@ -257,7 +257,8 @@ test('terminal write failures preserve task identity and allow retry of the froz
     import fs from 'node:fs';
     import path from 'node:path';
     import {setTimeout as delay} from 'node:timers/promises';
-    import {cancel,getJob,hasPendingJobs,jobDir,retryJob,setBaseUrl,submit} from './jobs.mjs';
+    import {cancel,getJob,hasPendingJobs,jobDir,retryJob,setBaseUrl,submit,waitForJob} from './jobs.mjs';
+    import {EventEmitter} from 'node:events';
     import {createPaint} from './paint.mjs';
     const doc=await createPaint({name:'任务写入故障验收',modelTemplate:'cube'});
     const backup=request=>submit(doc.id,'paint-backup',doc.revision,request);
@@ -270,7 +271,26 @@ test('terminal write failures preserve task identity and allow retry of the froz
       return rename(source,target);
     };
     const waiting=backup('waiting'),waitingDir=jobDir(doc.id,waiting.id);
+    const connection=new EventEmitter();
+    const wait=(job,timeout=2000)=>waitForJob(doc.id,job.id,timeout,connection);
+    async function terminal(job){
+      const deadline=Date.now()+10000;
+      let result;
+      do{result=await wait(job);}while(['queued','running'].includes(result.status)&&Date.now()<deadline);
+      return result;
+    }
+    assert.equal((await wait(waiting,5)).status,'queued');
+    assert.equal(connection.listenerCount('close'),0);
+    const disconnected=wait(waiting);
+    connection.emit('close');
+    assert.equal((await disconnected).status,'queued');
+    assert.equal(connection.listenerCount('close'),0);
+    const subscribers=[wait(waiting),wait(waiting)];
+    assert.equal(connection.listenerCount('close'),2);
     assert.equal((await cancel(doc.id,waiting.id)).status,'cancelled');
+    assert.equal(connection.listenerCount('close'),0);
+    for(const receipt of await Promise.all(subscribers))assert.equal(receipt.status,'cancelled');
+    assert.equal((await wait(waiting)).status,'cancelled');
     assert.equal(getJob(doc.id,waiting.id).statusUnwritten,true);
     assert.equal(JSON.parse(fs.readFileSync(path.join(waitingDir,'job.json'))).status,'queued');
     setBaseUrl('http://127.0.0.1:8766');
@@ -280,8 +300,10 @@ test('terminal write failures preserve task identity and allow retry of the froz
       assert.equal(hasPendingJobs(),false);
     }
     const working=backup('full'),folder=jobDir(doc.id,working.id);
+    const failed=terminal(working);
     await settle();
     const status=getJob(doc.id,working.id);
+    assert.equal((await failed).status,'failed');
     assert.equal(status.status,'failed');
     assert.equal(status.type,'paint-backup');
     assert.equal(status.revision,doc.revision);
@@ -294,8 +316,11 @@ test('terminal write failures preserve task identity and allow retry of the froz
     fs.renameSync=rename;
     fs.writeFileSync(path.join(folder,'..','..','project.json'),JSON.stringify({...doc,revision:doc.revision+1}));
     const next=retryJob(doc.id,working.id,'space-freed');
+    const completed=terminal(next);
     await settle();
     assert.equal(getJob(doc.id,next.id).status,'completed');
+    assert.equal((await completed).status,'completed');
+    assert.equal(connection.listenerCount('close'),0);
     assert.deepEqual(fs.readFileSync(path.join(jobDir(doc.id,next.id),'snapshot.json')),snapshot);
     assert.deepEqual(fs.readFileSync(jobFile),original);
   `;

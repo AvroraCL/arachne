@@ -178,12 +178,13 @@ try{
   async function job(action,input={}){
     const queued=await api(route+'/paint/'+action,{revision:model.revision,requestId:randomUUID(),...input},202);
     return until(async()=>{
-      const current=await api(route+'/jobs/'+queued.id);
+      const current=await api(route+'/jobs/'+queued.id+'?waitMs=1000');
       assert.ok(!['failed','cancelled','interrupted'].includes(current.status),current.error);
       return current.status==='completed'&&current;
     },action==='render'?renderTimeout:undefined);
   }
   const baked=await job('preview');
+  assert.deepEqual(await api(route+'/jobs/'+baked.id),baked);
   assert.equal(Object.keys(baked.paintReport.files).length,8);
   assert.deepEqual(baked.paintReport.resolution,[4096,4096]);
   const bakedViewport=await api(route+'/viewport');

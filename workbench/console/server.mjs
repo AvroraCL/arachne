@@ -49,7 +49,7 @@ import {StringDecoder} from 'node:string_decoder';
 const deferredPaintReplies=new Set(['image-export','image-clipboard','image-layered-export','board-archive']);
 import {ROOT,DATA,manageProject,list,read,readPreviewProject,readProjectBytes,readProjectSnapshot,currentProjectHead,currentProjectRevision,commit,travel,upgradeProjectImageColors,readProjectCheckpoint,saveProjectCheckpoint,projectHistory,projectDir,projectFileVersion,flushProject,flushAllProjects} from './store.mjs';
 import {draftStatus,prepareMaterialProject,editVersions,recoverEditVersion} from './store.mjs';
-import {setBaseUrl,getJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitViewLayers,submitRenderBatch,retryJob,cancel,cancelWaiting,jobDir,jobUsage,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
+import {setBaseUrl,getJob,waitForJob,listJobs,snapshotWithJobs,hasPendingJobs,submit,submitViewLayers,submitRenderBatch,retryJob,cancel,cancelWaiting,jobDir,jobUsage,mime,recover,stop,paintExportTypes,readJobLog} from './jobs.mjs';
 import {metalStream} from './metalfx-stream.mjs';
 import {spawn as spawnMaterialCommand} from 'node:child_process';
 import {paintToolsExecutable as materialTool,checkWorkbenchRuntime} from './paint-tools.mjs';
@@ -827,6 +827,12 @@ const server=http.createServer(async(req,res)=>{
       return;
     }
     if(req.method==='GET'&&action==='paint'&&parts.length===4){sendPaintSnapshot(req,res,id,url);return;}
+    if(req.method==='GET'&&action==='jobs'&&parts.length===5&&url.searchParams.has('waitMs')){
+      currentProjectRevision(id);
+      const job=await waitForJob(id,parts[4],url.searchParams.get('waitMs'),res);
+      if(!res.destroyed)send(res,200,job);
+      return;
+    }
     if(req.method==='GET'&&action==='jobs'&&parts.length===6&&parts[5]==='preview'){
       serveRenderPreview(req,res,id,parts[4]);return;
     }

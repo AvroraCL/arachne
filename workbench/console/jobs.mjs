@@ -23,8 +23,10 @@ function jobKernel(operation,input){
   return result;
 }
 const transition=(event,status=null,reason=null)=>jobKernel(2,encode([event,status,reason]));
-const rememberTerminal=(job,status,error)=>jobKernel(13,
-  encode([job.projectId,job.id,status,typeof error.code==='string'?error.code:null,new Date().toISOString()]));
+function rememberTerminal(job,status,error){
+  jobKernel(13,encode([job.projectId,job.id,status,typeof error.code==='string'?error.code:null,new Date().toISOString()]));
+  wakeJob(job);
+}
 export const setBaseUrl=url=>{baseUrl=url;};
 export const hasPendingJobs=()=>jobKernel(4,empty);
 const validJobId=id=>typeof id==='string'&&/^[\w-]{1,100}$/.test(id);
@@ -36,6 +38,38 @@ export function getJob(pid,jid){
   const result=fileKernel(jobsRoot(pid),0,[pid,safe(jid)]);
   if(result===undefined)throw Object.assign(Error('找不到后台任务记录'),{code:'ENOENT'});
   return result;
+}
+// A job may have several CLI consumers. Only hold listeners during an
+// explicit, bounded wait. Ordinary UI status reads remain immediate.
+const completionWaits=new Map();
+const pendingJob=job=>job.status==='queued'||job.status==='running';
+const waitKey=(pid,jid)=>pid+':'+jid;
+function wakeJob(job){
+  const readers=completionWaits.get(waitKey(job.projectId,job.id));
+  if(readers)for(const wake of readers)wake();
+}
+export async function waitForJob(pid,jid,milliseconds,connection){
+  const current=getJob(pid,jid);
+  const delay=Math.min(2000,Number(milliseconds));
+  if(!(delay>0)||!pendingJob(current)||connection.destroyed)return current;
+  // Reading and subscribing are synchronous with respect to update().
+  const key=waitKey(pid,jid);
+  const readers=completionWaits.get(key)??new Set();
+  completionWaits.set(key,readers);
+  await new Promise(resolve=>{
+    const timer=setTimeout(wake,delay);
+    function wake(){
+      clearTimeout(timer);
+      connection.off('close',wake);
+      readers.delete(wake);
+      if(!readers.size)completionWaits.delete(key);
+      resolve();
+    }
+    readers.add(wake);
+    connection.once('close',wake);
+  });
+  // Use the same durable (or recovered) receipt as a fresh status query.
+  return connection.destroyed?current:getJob(pid,jid);
 }
 function readSnapshot(pid,jid,revision){
   const doc=readFrozenJob(jobDir(pid,jid),pid,revision);
@@ -118,6 +152,7 @@ function update(j,patch){
   const next=writeJobUpdate(jobsRoot(j.projectId),j,patch,new Date().toISOString());
   if(!next)throw Error('无法保存后台任务状态');
   Object.assign(j,next);
+  if(!pendingJob(j))wakeJob(j);
 }
 const fileUrl=(j,name)=>`/api/projects/${j.projectId}/jobs/${j.id}/files/${name}`;
 function cancelled(j){if(j.cancelRequested){const e=Error('任务已取消');e.cancelled=true;throw e;}}

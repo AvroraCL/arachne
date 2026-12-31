@@ -170,18 +170,30 @@ fn read_settings(path: Option<&Path>) -> Result<Map<String, Value>> {
 }
 
 pub(super) fn wait_for_job(workbench: &Workbench, project_id: &str, job_id: &str, timeout_secs: u64) -> Result<Value> {
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+    let started = Instant::now();
+    let budget = Duration::from_secs(timeout_secs.max(1));
     let route = format!("/api/projects/{project_id}/jobs/{job_id}");
     loop {
-        let job = workbench.request(&route, None)?;
+        let before = Instant::now();
+        // A newer workbench wakes the request on job completion. Older
+        // workbenches ignore waitMs and still return an ordinary snapshot.
+        let remaining = budget.saturating_sub(started.elapsed());
+        let wait_ms = remaining.as_millis().min(2_000);
+        let job = workbench.request(&format!("{route}?waitMs={wait_ms}"), None)?;
         let status = job["status"].as_str().unwrap_or("");
         if matches!(status, "completed" | "failed" | "cancelled" | "interrupted" | "corrupt") {
             return Ok(job);
         }
-        if Instant::now() >= deadline {
+        let remaining = budget.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
             return Err(Error::new("timeout", format!("等待出图任务 {job_id} 超时")).into());
         }
-        thread::sleep(Duration::from_millis(250));
+        // Do not busy-poll an older service. A long request already paid
+        // this interval, and never sleeps again before its next request.
+        let pause = Duration::from_millis(250).saturating_sub(before.elapsed()).min(remaining);
+        if !pause.is_zero() {
+            thread::sleep(pause);
+        }
     }
 }
 
