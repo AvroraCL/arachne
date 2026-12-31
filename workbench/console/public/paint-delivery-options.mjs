@@ -260,7 +260,9 @@ const slidingWindows=new WeakMap();
 // intervening keys for dense baked tracks. Rust still evaluates every pose.
 // Cycles, sparse channels and time remapping need the original key domain.
 export function motionWindow(clip){
-  if(clip.strips?.length||clip.drivers?.length||clip.tracks.reduce((n,t)=>n+t.keys.length,0)<8192)
+  // Only main tracks are windowed. Strips retain their own action keys
+  // for repeats and fades, and drivers read the resulting pose at this frame.
+  if(clip.tracks.reduce((n,t)=>n+t.keys.length,0)<8192)
     return ()=>clip;
   const dense=new Set(clip.tracks.filter(t=>t.keys.length>=32&&
     ['bone','shape','camera','object'].includes(t.kind)&&!t.route&&!Object.keys(t.modifiers??{}).length&&
