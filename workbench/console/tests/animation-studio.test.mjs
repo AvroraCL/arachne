@@ -133,3 +133,25 @@ for(const type of ['fbx','gltf'])test(type+' preserves subframe rotations across
     }
   }
 });
+
+test('split mesh skinning shares key enumeration only within one draw',()=>{
+  const root=new T.Group(),reads=[0,0];
+  for(let i=0;i<2;i++){
+    const mesh=new T.Mesh(new T.BoxGeometry());
+    mesh.userData.modelingId=i;mesh.name='Lidar';root.add(mesh);
+  }
+  const observe=(map,i)=>new Proxy(map,{ownKeys(object){reads[i]++;return Reflect.ownKeys(object);}});
+  const weights=observe({0:0,24:.5},0),deltas=observe({24:[1,0,0]},1);
+  const pose=()=>[
+    {kind:'bone',binding:{object:'Lidar',weight:1,weights},matrix:[[1,0,0,2],[0,1,0,0],[0,0,1,0]]},
+    {kind:'shape',binding:{object:'Lidar',deltas},values:[1]}
+  ];
+  const positions=()=>root.children.map(m=>m.geometry.attributes.position.getX(0));
+  const [a,b]=positions();
+  assert.deepEqual(withSkin(root,pose(),positions),[a,b+2]);
+  assert.deepEqual(reads,[1,1]);
+  delete weights[24];deltas[0]=[.5,0,0];
+  assert.deepEqual(withSkin(root,pose(),positions),[a+.5,b+3]);
+  assert.deepEqual(reads,[2,2]);
+  assert.deepEqual(positions(),[a,b]);
+});

@@ -73,22 +73,40 @@ function updatePalette(skin,items,world){
 }
 // Build a compact table once per binding. Preserve the order of both bone
 // and shape tracks, including explicit zeroes on bones with a default weight.
-function compileSkin(items,offset,count){
+function compileSkin(items,offset,count,indices){
+  // A split mesh shares the binding dictionaries across its primitives.
+  // Enumerate their own keys once for this traversal, never across edits.
+  function keys(data){
+    if(!data)return [];
+    const rows=indices.rows??=new Map();
+    const found=rows.get(data);
+    if(found)return found;
+    const keys=Object.keys(data);
+    if(keys.length&&keys.length<=indices.remaining){
+      rows.set(data,keys);
+      indices.remaining-=keys.length;
+    }
+    return keys;
+  }
   const bones=[],shapes=[],weights=[],deltas=[];
   for(const [index,{kind,binding:b,matrix}] of items.entries()){
     if(kind==='bone'&&matrix){
       const start=weights.length;
-      for(const k in b.weights){
-        const i=Number(k)-offset,w=b.weights[k];
-        if(i<0||i>=count||!Number.isInteger(i)||!Object.hasOwn(b.weights,k)||w==null||(!w&&!b.weight))continue;
+      for(const k of keys(b.weights)){
+        const i=Number(k)-offset;
+        if(i<0||i>=count||!Number.isInteger(i))continue;
+        const w=b.weights[k];
+        if(w==null||(!w&&!b.weight))continue;
         weights.push(i,w);
       }
       if(weights.length>start||b.weight)bones.push({index,end:weights.length/2});
     }else if(kind==='shape'){
       const start=deltas.length;
-      for(const k in b.deltas){
-        const i=Number(k)-offset,d=b.deltas[k];
-        if(i<0||i>=count||!Number.isInteger(i)||!Object.hasOwn(b.deltas,k)||!d)continue;
+      for(const k of keys(b.deltas)){
+        const i=Number(k)-offset;
+        if(i<0||i>=count||!Number.isInteger(i))continue;
+        const d=b.deltas[k];
+        if(!d)continue;
         deltas.push(i,shapes.length,d[0],d[1],d[2]);
       }
       if(deltas.length>start)shapes.push(index);
@@ -99,7 +117,7 @@ function compileSkin(items,offset,count){
     matrices:new Float64Array(bones.length*18),weights:Float64Array.from(weights),
     values:new Float64Array(shapes.length),deltas:Float64Array.from(deltas)};
 }
-function deform(mesh,offset,items,settings,gpu){
+function deform(mesh,offset,items,settings,gpu,indices){
   const needNormals=!settings;
   const base=mesh.geometry,position=base.attributes.position;
   let slot=cached.get(mesh);
@@ -121,7 +139,7 @@ function deform(mesh,offset,items,settings,gpu){
   let skin=slot.skin;
   if(!skin||skin.offset!==offset||skin.count!==position.count||skin.refs.length!==items.length||
       items.some((p,i)=>p.binding!==skin.refs[i]||!!p.matrix!==skin.active[i])){
-    skin=slot.skin=compileSkin(items,offset,position.count);
+    skin=slot.skin=compileSkin(items,offset,position.count,indices);
   }
   updatePalette(skin,items,mesh.matrixWorld);
   const preview=gpu?.deform(mesh,skin,settings);
@@ -142,6 +160,8 @@ function deform(mesh,offset,items,settings,gpu){
 export function withSkin(root,pose,draw,shading,gpu){
   if(!root||!pose?.some(p=>p.binding)){gpu?.finish();return draw();}
   const byName=new Map(),offsets=new Map(),saved=[];
+  // Bound temporary key storage for large rigs. Overflow is still evaluated.
+  const indices={remaining:256*1024};
   for(const p of pose)if(p.binding){
     const name=p.binding.object;
     if(!byName.has(name))byName.set(name,[]);
@@ -160,7 +180,7 @@ export function withSkin(root,pose,draw,shading,gpu){
       const offset=offsets.get(name)||0;
       offsets.set(name,offset+mesh.geometry.attributes.position.count);
       if(!items.some(p=>p.kind==='shape'?p.values[0]:p.matrix?.some((r,j)=>r.some((v,i)=>Math.abs(v-Number(i===j))>1e-9))))return;
-      saved.push([mesh,mesh.geometry]);mesh.geometry=deform(mesh,offset,items,poseShading(mesh,shading),gpu);
+      saved.push([mesh,mesh.geometry]);mesh.geometry=deform(mesh,offset,items,poseShading(mesh,shading),gpu,indices);
     });
     gpu?.finish();
     gpu=null;
