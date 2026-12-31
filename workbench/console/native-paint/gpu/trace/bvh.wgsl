@@ -1,7 +1,7 @@
 struct BoxNode { lo:vec4f, hi:vec4f }
 @group(0) @binding(1) var<storage,read> nodes:array<BoxNode>;
-fn closest(o:vec3f,d:vec3f)->Hit {
-    var found=Hit(1e8,0xffffffffu,vec2f(0));
+fn intersect(o:vec3f,d:vec3f,limit:f32,shadow:bool)->Hit {
+    var found=Hit(limit,0xffffffffu,vec2f(0));
     let inv=1./select(d,vec3f(1e-18),abs(d)<vec3f(1e-18));
     var i=0u;
     while (i<arrayLength(&nodes)){
@@ -31,7 +31,10 @@ fn closest(o:vec3f,d:vec3f)->Hit {
             let q=cross(s,e);
             let w=dot(d,q)/det;
             let t=dot(f,q)/det;
-            if(w>=0.&&u+w<=1.&&t>1e-5&&t<found.t){found=Hit(t,j,vec2f(u,w));}
+            if(w>=0.&&u+w<=1.&&t>1e-5&&t<found.t){
+                found=Hit(t,j,vec2f(u,w));
+                if(shadow){return found;}
+            }
         }
     }
     return found;

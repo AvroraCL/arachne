@@ -29,15 +29,24 @@ fn surface(t:Triangle,uv:vec2f,face:vec3f)->Surface{
     n=select(n,-n,dot(n,face)<0.);
     return Surface(t.color.xyz,t.na.w,n,t.nb.w,vec3f(t.a.w,t.b.w,t.c.w),1.);
 }
-fn sceneHit(o:vec3f,d:vec3f)->Hit{
-    let hit=closest(o,d);
+fn groundDistance(o:vec3f,d:vec3f)->f32{
     if(studio[6].x>0.&&abs(d.y)>1e-8){
         let dist=(studio[5].w-o.y)/d.y;
-        if(dist>1e-5&&dist<hit.t&&all(abs(o.xz+dist*d.xz)<vec2f(40.))){
-            return Hit(dist,GROUND,vec2f(0));
-        }
+        if(dist>1e-5&&dist<1e8&&all(abs(o.xz+dist*d.xz)<vec2f(40.))){return dist;}
     }
+    return 1e8;
+}
+fn sceneHit(o:vec3f,d:vec3f)->Hit{
+    let hit=intersect(o,d,1e8,false);
+    let dist=groundDistance(o,d);
+    if(dist<hit.t){return Hit(dist,GROUND,vec2f(0));}
     return hit;
+}
+// All geometry here is opaque. A shadow ray only needs one blocker before
+// its emitter, and a hit exactly at the emitter is still visible.
+fn visible(o:vec3f,d:vec3f,limit:f32)->bool{
+    if(groundDistance(o,d)<limit){return false;}
+    return intersect(o,d,limit,true).t>=limit;
 }
 // Header and inverse-CDF directions are prepared by sky.rs.
 fn skyFactor(d:vec3f)->f32{
@@ -192,7 +201,7 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
             let l=normalize(delta);
             let distance2=max(1e-10,dot(delta,delta));
             let cosine=dot(normalize(pos.xyz),l);
-            if(dot(l,s.n)>0.&&dot(l,face)>0.&&sceneHit(o,l).t>=sqrt(distance2)){
+            if(dot(l,s.n)>0.&&dot(l,face)>0.&&visible(o,l,sqrt(distance2))){
                 let bsdf=evaluate(s,-d,l,p);
                 var gain=f32(choices)/distance2;
                 if(pos.w==0.){
@@ -204,7 +213,7 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
             }
         }else if(slot<choices){
             let l=sampleSky(rand(),2.*PI*rand());
-            if(dot(l,face)>0.&&dot(l,s.n)>0.&&sceneHit(o,l).id==MISS){
+            if(dot(l,face)>0.&&dot(l,s.n)>0.&&visible(o,l,1e8)){
                 let bsdf=evaluate(s,-d,l,p);
                 let factor=skyFactor(l);
                 let pdf=skyPdf(l,factor)/f32(choices);

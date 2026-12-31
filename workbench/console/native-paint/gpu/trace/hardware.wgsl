@@ -1,9 +1,10 @@
 @group(0) @binding(1) var scene:acceleration_structure;
-fn closest(o:vec3f,d:vec3f)->Hit {
+fn intersect(o:vec3f,d:vec3f,limit:f32,shadow:bool)->Hit {
     var query:ray_query;
-    rayQueryInitialize(&query,scene,RayDesc(0u,255u,1e-5,1e8,o,d));
+    let flags=select(0u,RAY_FLAG_TERMINATE_ON_FIRST_HIT,shadow);
+    rayQueryInitialize(&query,scene,RayDesc(flags,255u,1e-5,limit,o,d));
     while(rayQueryProceed(&query)){}
     let hit=rayQueryGetCommittedIntersection(&query);
-    if(hit.kind==0u){return Hit(1e8,0xffffffffu,vec2f(0));}
+    if(hit.kind==0u){return Hit(limit,0xffffffffu,vec2f(0));}
     return Hit(hit.t,hit.primitive_index,hit.barycentrics);
 }
