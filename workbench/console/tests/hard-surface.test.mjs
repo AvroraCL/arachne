@@ -18,6 +18,27 @@ function volume(mesh){
   return v;
 }
 function near(actual,wanted){assert.ok(Math.abs(actual-wanted)<1e-5,`${actual} != ${wanted}`);}
+test('成对三角形还原四边面时保留首条外边、分缝 UV 和原始三角索引',()=>{
+  const read=(a,b=[6,4,5])=>{
+    const doc={nodes:[{mesh:0}],meshes:[],accessors:[],bufferViews:[],buffers:[{}]};
+    const out=writer(doc,Buffer.alloc(0)),points=[0,0,0,1,0,0,1,1,0,0,1,0];
+    const attributes={POSITION:out.attribute([...points,...points],'VEC3',5126),
+      TEXCOORD_0:out.attribute(Array.from({length:8},(_,i)=>[i,0]).flat(),'VEC2',5126)};
+    doc.meshes.push({primitives:[{attributes,indices:out.attribute([...a,...b],'SCALAR',5125),
+      extras:{arachneFaceGroups:[7,7]}}]});
+    return part(out.finish()).faces.get(7);
+  };
+  for(const [tri,uv,source] of [
+    [[0,2,3],[2,3,4,5],[[2,0,1],[0,2,3]]],
+    [[3,0,2],[3,4,5,2],[[0,1,3],[3,1,2]]],
+    [[2,3,0],[2,3,4,5],[[0,1,2],[0,2,3]]]
+  ]){
+    const face=read(tri);
+    assert.deepEqual(face.map(c=>c.uv.x),uv);
+    assert.deepEqual(face.sourceTriangles,source);
+  }
+  assert.throws(()=>read([0,2,3],[4,6,5]),/面绕序/);
+});
 test('跨材质合并保留同位置的独立顶点，并用首个材质中最后一个源编号连接后续接缝',()=>{
   const corner=(id,x)=>({id,p:new Vector3(x,0,0)});
   const piece=face=>({faces:new Map([[12,face]])});

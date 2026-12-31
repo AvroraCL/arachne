@@ -170,6 +170,23 @@ function ordered(edges){
   if(next.size||vertex!==result[0].id)throw Error('多边形具有多个边界环');
   return result;
 }
+// Two authored triangles usually form a quad. Match the first surviving
+// boundary edge and take each corner from its outgoing triangle (split UVs).
+function authoredQuad(a,b){
+  for(let i=0;i<3;i++){
+    const u=a[i].id,v=a[(i+1)%3].id;
+    for(let j=0;j<3;j++){
+      if(b[j].id!==v||b[(j+1)%3].id!==u)continue;
+      const x=a[(i+2)%3].id,y=b[(j+2)%3].id;
+      if(u===v||u===x||u===y||v===x||v===y||x===y)return;
+      const start=b[(j+1)%3],tip=b[(j+2)%3];
+      const face=i===1?[a[0],start,tip,a[2]]:[a[(i+1)%3],a[(i+2)%3],start,tip];
+      const local=({id})=>id===face[0].id?0:id===face[1].id?1:id===face[2].id?2:3;
+      face.sourceTriangles=[a.map(local),b.map(local)];
+      return face;
+    }
+  }
+}
 // Collapse an interior fan only when retriangulating its rim preserves
 // the surface and its interpolated channels (e.g. built-in cylinder caps).
 function planarFan(face,tris,indices,part){
@@ -242,18 +259,23 @@ export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTempla
     const tri=indices.slice(i,i+3).map(j=>corners[j]);
     groups.get(id).push(tri);triFaces.push(id);
   }
-  const faces=!authored?direct:new Map([...groups].map(([id,tris])=>{
-    const face=tris.length===1?tris[0]:ordered(boundary(tris));
-    if(tris.length>1){
-      const indices=new Map(face.map((c,i)=>[c.id,i]));
-      const source=tris.map(tri=>tri.map(c=>indices.get(c.id)));
-      if(source.some(tri=>tri.includes(undefined))){
-        // The native cylinder caps have an interior fan vertex and planar UVs.
-        if(!planarTemplate&&!planarFan(face,tris,indices,part))throw Error('多边形有内部顶点，当前工具无法无损重建');
-      }else face.sourceTriangles=source;
+  // Replace groups in place to keep peak memory proportional to the
+  // current output and the remaining triangles.
+  const faces=authored?groups:direct;
+  for(const [id,tris] of groups){
+    if(tris.length===1){faces.set(id,tris[0]);continue;}
+    if(tris.length===2){
+      const quad=authoredQuad(tris[0],tris[1]);
+      if(quad){faces.set(id,quad);continue;}
     }
-    return [id,face];
-  }));
+    const face=ordered(boundary(tris)),indices=new Map(face.map((c,i)=>[c.id,i]));
+    const source=tris.map(tri=>tri.map(c=>indices.get(c.id)));
+    if(source.some(tri=>tri.includes(undefined))){
+      // The native cylinder caps have an interior fan vertex and planar UVs.
+      if(!planarTemplate&&!planarFan(face,tris,indices,part))throw Error('多边形有内部顶点，当前工具无法无损重建');
+    }else face.sourceTriangles=source;
+    faces.set(id,face);
+  }
   const markedEdges=edges=>edges?.map(pair=>{
     if(!Array.isArray(pair)||pair.length!==2||pair.some(i=>!Number.isSafeInteger(i)||!corners[i]))throw Error('网格标记边索引无效');
     return pair.map(i=>corners[i].id).sort((a,b)=>a-b);
