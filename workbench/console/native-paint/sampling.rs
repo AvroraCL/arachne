@@ -1946,12 +1946,22 @@ unsafe fn sample_graph_texture<const N: usize>(
     uv: &GraphSamples, srgb: bool, output: &mut [MaybeUninit<[f64; 5]>],
 ) -> bool {
     let pixels = bytes.as_chunks::<N>().0;
-    let read = |y: usize, x: usize| graph_texel(&pixels[y * width + x]);
+    let read = |y: usize, x: usize| pixels[y * width + x];
     let color = texture_decode_table(srgb);
-    let finish = |[r, g, b, a]: [f64; 4]| [r, g, b, a, linear_luminance64([r, g, b])];
+    // Interpolate only the stored channels. Replicate grayscale and add
+    // opaque alpha once per result instead of once for each texture tap.
+    let finish = |pixel: [f64; N]| {
+        let [r, g, b, a] = match pixel.as_slice() {
+            &[gray] => [gray, gray, gray, 1.0],
+            &[r, g, b] => [r, g, b, 1.0],
+            &[r, g, b, a] => [r, g, b, a],
+            _ => unreachable!(),
+        };
+        [r, g, b, a, linear_luminance64([r, g, b])]
+    };
     macro_rules! sample {
         ($kind:ty) => {{
-            sample_texture::<4, false, 5>(read, output, color, &LINEAR_BYTES, |row| {
+            sample_texture::<N, false, 5>(read, output, color, &LINEAR_BYTES, |row| {
                 let u = unsafe { uv.sample::<$kind>(row, 0) };
                 let v = unsafe { uv.sample::<$kind>(row, 1) };
                 // Flip V before the half-texel shift, in the original UV precision.
@@ -2009,7 +2019,11 @@ fn compact_graph_images_match_expanded_rgba_at_wrapped_texel_boundaries() {
         assert_eq!(gray.texel(i), full.texel(i));
         assert_eq!(compact.texel(i), expanded.texel(i));
     }
-    let uv = [[0., 0.], [1., 1.], [1.22, -0.47], [0.315, 0.475], [-50.125, 7.99]];
+    const N: usize = 128;
+    let mut uv = std::array::from_fn::<_, N, _>(|i| {
+        [(i as f64 - 43.9) / 13.37, (i as f64 + 2.7) / -31.11]
+    });
+    uv[..5].copy_from_slice(&[[0., 0.], [1., 1.], [1.22, -0.47], [0.315, 0.475], [-50.125, 7.99]]);
     let narrow = uv.map(|v| v.map(|f| f as f32));
     for (data, kind, step) in [
         (uv.as_ptr().cast(), 1, 8),
@@ -2020,8 +2034,8 @@ fn compact_graph_images_match_expanded_rgba_at_wrapped_texel_boundaries() {
         };
         for srgb in [false, true] {
             let sample = |image: GraphImage<'_>| {
-                let mut rows = [MaybeUninit::uninit(); 5];
-                // Both UV arrays contain five aligned pairs. A successful
+                let mut rows = [MaybeUninit::uninit(); N];
+                // Both UV arrays contain N aligned pairs. A successful
                 // sample initializes the full output, including luminance.
                 assert!(unsafe { image.sample(&coords, srgb, &mut rows) });
                 rows.map(|p| unsafe { p.assume_init() }.map(f64::to_bits))
