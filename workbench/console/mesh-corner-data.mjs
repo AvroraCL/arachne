@@ -92,8 +92,12 @@ export function readCornerData(doc,part,skin,count,read){
   return i=>{
     const row={};
     for(const {name,data,size} of streams){
-      const values=Array.from(data.subarray(i*size,(i+1)*size));
-      if(!values.every(Number.isFinite))throw Error('顶点属性无效：'+name);
+      const values=new Array(size);
+      for(let k=0;k<size;k++){
+        const value=data[i*size+k];
+        if(!Number.isFinite(value))throw Error('顶点属性无效：'+name);
+        values[k]=value;
+      }
       row[name]=values;
     }
     if(joints){
@@ -151,14 +155,24 @@ export function writeCornerData(mesh,out){
   const sample=mesh.faces.values().next().value?.[0]?.extra;
   if(!sample&&!mesh.channelNames)return {};
   const names=mesh.channelNames??Object.keys(sample);
-  const buffers=names.map(()=>[]);
+  let rows=0;
+  for(const face of mesh.faces.values())rows+=face.length;
+  const channels=names.map(name=>{
+    const Type=name==='JOINTS_0'?Uint16Array:Float32Array;
+    const size=sample?.[name]?.length;
+    return {name,size,buffer:new Type(rows*(size??0))};
+  });
+  let row=0;
   for(const face of mesh.faces.values())for(const {extra} of face){
     if(!extra||Object.keys(extra).length!==names.length)throw Error('操作无法完整保留附加顶点属性');
-    names.forEach((name,i)=>{
-      if(!extra[name]||extra[name].length!==sample?.[name]?.length)throw Error('顶点属性不匹配：'+name);
-      buffers[i].push(...extra[name]);
-    });
+    for(const {name,size,buffer} of channels){
+      const values=extra[name];
+      if(!values||values.length!==size)throw Error('顶点属性不匹配：'+name);
+      const offset=row*size;
+      for(let j=0;j<size;j++)buffer[offset+j]=values[j];
+    }
+    row++;
   }
-  return Object.fromEntries(names.map((name,i)=>[name,
-    out.attribute(buffers[i],sample[name].length===1?'SCALAR':'VEC'+sample[name].length,name==='JOINTS_0'?5123:5126)]));
+  return Object.fromEntries(channels.map(({name,size,buffer})=>[name,
+    out.attribute(buffer,size===1?'SCALAR':'VEC'+size,name==='JOINTS_0'?5123:5126)]));
 }

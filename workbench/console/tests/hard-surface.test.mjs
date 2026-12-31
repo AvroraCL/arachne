@@ -553,6 +553,7 @@ test('secondary UVs, colors and joint weights survive topology edits and reopen'
   const count=doc.accessors[a.POSITION].count;
   const stream=fn=>Array.from({length:count},(_,i)=>fn(i)).flat();
   a.TEXCOORD_1=a.TEXCOORD_0;
+  a._ARACHNE_41=out.attribute(Array(count).fill(.25),'SCALAR',5126);
   a.JOINTS_0=out.attribute(stream(()=>[0,1,0,0]),'VEC4',5123);
   a.WEIGHTS_0=out.attribute(stream(i=>i%2?[0,1,0,0]:[1,0,0,0]),'VEC4',5126);
   a.COLOR_0=out.attribute(stream(()=>[.25,.5,.75,1]),'VEC4',5126);
@@ -573,6 +574,7 @@ test('secondary UVs, colors and joint weights survive topology edits and reopen'
     for(const {uv,extra} of corners){
       assert.deepEqual(extra.TEXCOORD_1,uv.toArray());
       assert.deepEqual(extra.COLOR_0,[.25,.5,.75,1]);
+      assert.deepEqual(extra._ARACHNE_41,[.25]);
       assert.ok(extra.JOINTS_0.every(id=>id===0||id===1));
       near(extra.WEIGHTS_0.reduce((a,b)=>a+b,0),1);
     }
