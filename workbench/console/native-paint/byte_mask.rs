@@ -30,12 +30,25 @@ impl BoxWeights {
         Self { radius, center, fringe }
     }
 
-    fn passes(&self, pixels: &mut [u8], width: usize, passes: usize) {
+    fn rows(&self, pixels: &mut [u8], width: usize, passes: usize) {
         let window = 2 * self.radius + 1;
         let padding = self.radius + 1;
         let mut line = vec![0; width + 2 * padding];
-        for _ in 0..passes {
-            for row in pixels.chunks_exact_mut(width) {
+        for row in pixels.chunks_exact_mut(width) {
+            // Work inward from constant borders. Each pass can change no
+            // more than padding bytes beyond the first different sample.
+            const N: usize = 32;
+            let (blocks, _) = row.as_chunks::<N>();
+            let first = blocks.iter().take_while(|block| **block == [row[0]; N]).count() * N;
+            if first == width { continue; }
+            let (_, blocks) = row.as_rchunks::<N>();
+            let last = blocks.iter().rev().take_while(|block| **block == [row[width - 1]; N]).count() * N;
+            if first + last > width { continue; }
+            let left = first.saturating_sub(passes * padding);
+            let width = width - last.saturating_sub(passes * padding) - left;
+            let row = &mut row[left..left + width];
+            let line = &mut line[..width + 2 * padding];
+            for _ in 0..passes {
                 line[..padding].fill(row[0]);
                 line[padding..padding + width].copy_from_slice(row);
                 line[padding + width..].fill(row[width - 1]);
@@ -52,14 +65,66 @@ impl BoxWeights {
             }
         }
     }
+
+    // Keep one running sum per column. Delay each output until the input
+    // row it replaces has left the upper fringe of the vertical window.
+    fn columns(&self, pixels: &mut [u8], width: usize, height: usize, passes: usize) {
+        let r = self.radius;
+        let delay = (r + 2).min(height);
+        let mut pending = vec![0; delay * width];
+        let mut sums = vec![0u32; width];
+        for _ in 0..passes {
+            for (sum, &v) in sums.iter_mut().zip(&pixels[..width]) {
+                *sum = (r as u32 + 1) * u32::from(v);
+            }
+            for y in 1..=r {
+                let start = y.min(height - 1) * width;
+                for (sum, &v) in sums.iter_mut().zip(&pixels[start..start + width]) {
+                    *sum += u32::from(v);
+                }
+            }
+            for y in 0..height {
+                let start = |row: usize| row * width;
+                let saved = &mut pending[start(y % delay)..][..width];
+                if y >= delay {
+                    pixels[start(y - delay)..start(y - delay) + width].copy_from_slice(saved);
+                }
+                let row = |j| &pixels[start(j)..start(j) + width];
+                let fringe = row(y.saturating_sub(r + 1));
+                let leave = row(y.saturating_sub(r));
+                let next = row((y + r + 1).min(height - 1));
+                for x in 0..width {
+                    let pair = u32::from(fringe[x]) + u32::from(next[x]);
+                    let total = sums[x] * self.center + pair * self.fringe;
+                    sums[x] = sums[x] + u32::from(next[x]) - u32::from(leave[x]);
+                    saved[x] = ((total + (1 << 23)) >> 24) as u8;
+                }
+            }
+            for y in height - delay..height {
+                let src = y % delay * width;
+                pixels[y * width..][..width].copy_from_slice(&pending[src..src + width]);
+            }
+        }
+    }
 }
 
 fn separable(pixels: &mut [u8], [width, height]: [usize; 2], [x, y]: [BoxWeights; 2], passes: usize) {
-    x.passes(pixels, width, passes);
-    let mut transposed = vec![0; pixels.len()];
-    transpose(pixels, &mut transposed, width, height);
-    y.passes(&mut transposed, height, passes);
-    transpose(&transposed, pixels, height, width);
+    if width == 0 || height == 0 || passes == 0 { return; }
+    let pixels = &mut pixels[..width * height];
+    if width > 1 && x.center != 1 << 24 {
+        x.rows(pixels, width, passes);
+    }
+    if height > 1 && y.center != 1 << 24 {
+        // Identical rows outside the vertical reach stay unchanged.
+        let reach = (y.radius + 1) * passes;
+        let top = pixels.chunks_exact(width).take_while(|row| **row == pixels[..width]).count();
+        if top == height { return; }
+        let last = &pixels[pixels.len() - width..];
+        let bottom = pixels.rchunks_exact(width).take_while(|row| *row == last).count();
+        let start = top.saturating_sub(reach);
+        let end = height - bottom.saturating_sub(reach);
+        y.columns(&mut pixels[start * width..end * width], width, end - start, passes);
+    }
 }
 
 pub(crate) fn smooth_selection(pixels: &mut [u8], size: usize, radius: f32) {
@@ -78,19 +143,6 @@ pub(crate) fn smooth_selection_axes(pixels: &mut [u8], size: usize, radius: [f32
 pub(crate) fn gaussian(pixels: &mut [u8], shape: [usize; 2], sigma: f32) {
     if sigma != 0.0 {
         separable(pixels, shape, [BoxWeights::for_gaussian(sigma); 2], 3);
-    }
-}
-
-fn transpose(input: &[u8], output: &mut [u8], width: usize, height: usize) {
-    const TILE: usize = 32;
-    for start_y in (0..height).step_by(TILE) {
-        for start_x in (0..width).step_by(TILE) {
-            for y in start_y..(start_y + TILE).min(height) {
-                for x in start_x..(start_x + TILE).min(width) {
-                    output[x * height + y] = input[y * width + x];
-                }
-            }
-        }
     }
 }
 
@@ -129,4 +181,44 @@ pub unsafe extern "C" fn arachne_blur_byte_mask_v1(
         (from_raw_parts(source, length), from_raw_parts_mut(result, length))
     };
     shifted_blur(source, result, [width, height], [x, y], sigma);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Evaluate one axis without moving windows or skipping constant regions.
+    fn reference(src: &[u8], length: usize, stride: usize, weights: BoxWeights) -> Vec<u8> {
+        let BoxWeights { radius, center, fringe } = weights;
+        (0..src.len()).map(|i| {
+            let pos = i / stride % length;
+            let sample = |k: usize| {
+                let at = (pos + k).saturating_sub(radius + 1).min(length - 1);
+                u32::from(src[i - pos * stride + at * stride])
+            };
+            let sum: u32 = (1..=2 * radius + 1).map(sample).sum();
+            let total = sum * center + (sample(0) + sample(2 * radius + 2)) * fringe;
+            ((total + (1 << 23)) >> 24) as u8
+        }).collect()
+    }
+
+    #[test]
+    fn clipped_passes_preserve_every_rounding_step() {
+        for [w, h] in [[1, 15], [31, 1], [65, 5], [256, 71], [193, 37]] {
+            let input = (0..w*h).map(|i| {
+                let (x, y) = (i % w, i / w);
+                if x < w/3 || y < h/4 { 17 } else if x > w*2/3 || y > h*3/4 { 211 }
+                else { (i * 31) as u8 }
+            }).collect::<Vec<_>>();
+            for (passes, rx, ry) in [(1, 0., 3.5), (1, 2.25, 0.), (3, 0.25, 1.25), (3, 9.5, 11.)] {
+                let [x, y] = [rx, ry].map(BoxWeights::for_radius);
+                let mut expected = input.clone();
+                for _ in 0..passes { expected = reference(&expected, w, 1, x); }
+                for _ in 0..passes { expected = reference(&expected, h, w, y); }
+                let mut actual = input.clone();
+                separable(&mut actual, [w, h], [x, y], passes);
+                assert_eq!(actual, expected);
+            }
+        }
+    }
 }
