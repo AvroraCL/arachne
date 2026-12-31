@@ -4,6 +4,7 @@ import {promisify} from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {toonLook} from './public/toon-look.mjs';
+import {decodeMesh} from './public/mesh-wire.mjs';
 import {writer} from './mesh-glb.mjs';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {stageMultipartUpload} from './file-upload.mjs';
@@ -14,6 +15,7 @@ const execute=promisify(execFile);
 async function tool(command,scratch,...args){
   try{
     return (await execute(paintToolsExecutable(),[command,scratch,...args],{
+      env:command==='mmd-import'?{...process.env,ARACHNE_MMD_MESH:'AMP1'}:process.env,
       windowsHide:true,timeout:600000,maxBuffer:1024*1024
     })).stdout;
   }catch(e){
@@ -103,7 +105,7 @@ async function assemble(scratch,parts,attachments,report){
       alphaMode:part.color[3]<1?'BLEND':index!==undefined?'MASK':'OPAQUE'})-1;
     doc.meshes[0].primitives.push({material,attributes:{
       POSITION:glb.attribute(part.positions,'VEC3',5126),NORMAL:glb.attribute(part.normals,'VEC3',5126),
-      _ARACHNE_EDGE:glb.attribute(part.factors,'VEC2',5126),TEXCOORD_0:glb.attribute(part.uv,'VEC2',5126)},indices:glb.attribute(part.indices,'SCALAR',5125)});
+      _ARACHNE_EDGE:glb.attribute(part.factors,'VEC2',5126),TEXCOORD_0:glb.attribute(part.uvs??part.uv,'VEC2',5126)},indices:glb.attribute(part.indices,'SCALAR',5125)});
   }
   report.textures=seen.size;
   report.missingTextures=[...missing];
@@ -112,6 +114,21 @@ async function assemble(scratch,parts,attachments,report){
   report.materials=Object.fromEntries(surfaces);
   report.faceMap=faceMap!==undefined;
   return input;
+}
+
+async function readMesh(scratch,report){
+  // Older helpers ignore the AMP1 request and still write JSON.
+  if(!Object.hasOwn(report,'meshEncoding'))return JSON.parse(await fs.readFile(path.join(scratch,'mesh.json'),'utf8'));
+  if(report.meshEncoding!=='AMP1')throw Error('MMD 网格格式不受支持');
+  delete report.meshEncoding;
+  try{
+    const bytes=await fs.readFile(path.join(scratch,'mesh.amp'));
+    const buffer=bytes.byteLength===bytes.buffer.byteLength?bytes.buffer:bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
+    const {parts}=decodeMesh(buffer);
+    if(!parts?.length||parts[0].encoding!=='mmd32'||parts.some(p=>typeof p.name!=='string'||
+      typeof p.texture!=='string'||!p.look||p.color?.length!==4))throw Error();
+    return parts;
+  }catch{throw Error('MMD 网格数据不完整');}
 }
 
 export async function receiveMmd({scratch,parts,contentType,limit,url,current}){
@@ -142,7 +159,7 @@ export async function receiveMmd({scratch,parts,contentType,limit,url,current}){
   await fs.writeFile(path.join(scratch,'options.json'),JSON.stringify({physics:physics==='1',frames}),{flag:'wx'});
   const report=JSON.parse(await tool('mmd-import',scratch));
   check();
-  const input=await assemble(scratch,await read('mesh'),attachments,report);
+  const input=await assemble(scratch,await readMesh(scratch,report),attachments,report);
   const clip=await read('clip');
   clip.toon=toonLook(report.head??'',report.materials);
   if(files.sound.length){

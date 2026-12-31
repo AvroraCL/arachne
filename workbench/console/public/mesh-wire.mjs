@@ -2,10 +2,12 @@
 // followed by tightly packed arrays. Each view shares the response buffer.
 export const meshMime='application/x-arachne-mesh';
 export const meshFields=['positions','normals','uvs','indices','affected'];
+const mmdColumns=['positions','normals','uvs','indices','factors'];
 const uvColumns=['uvs','corners','islands'];
 const uvEditable=[...uvColumns,'indices','aliases'];
 const isUV=encoding=>encoding==='uvGuide32'||encoding==='uvLayout32';
 export function fieldsFor(part){
+  if(part.encoding==='mmd32')return mmdColumns;
   if(isUV(part.encoding)){
     const fields=part.encoding==='uvGuide32'?uvColumns:uvEditable;
     return part.faces==null?fields:[...fields,'faces'];
@@ -38,10 +40,11 @@ export function decodeMesh(buffer){
   const result=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,8,length)));
   if(!Array.isArray(result?.parts))bad();
   const encoding=result.parts[0]?.encoding;
-  const uv=isUV(encoding);
+  const uv=isUV(encoding),mmd=encoding==='mmd32';
   let offset=8+Math.ceil(length/4)*4;
   for(const part of result.parts){
     if(!part||(uv?part.encoding!==encoding:isUV(part.encoding)))bad();
+    if((part.encoding==='mmd32')!==mmd)bad();
     for(const field of fieldsFor(part)){
       const count=part[field];
       if(!Number.isSafeInteger(count)||count<0||count>(buffer.byteLength-offset)/4)bad();
@@ -51,6 +54,13 @@ export function decodeMesh(buffer){
       offset+=count*4;
     }
     if(uv)continue;
+    if(mmd){
+      if(!part.indices.length||!part.positions.length||part.matrices!=null||part.factors.length!==part.uvs.length)bad();
+      const vertices=part.positions.length/3;
+      for(let i=0;i<part.indices.length;i++)if(part.indices[i]>=vertices)bad();
+      for(const data of [part.positions,part.normals,part.uvs,part.factors])
+        for(let i=0;i<data.length;i++)if(!Number.isFinite(data[i]))bad();
+    }
     if(part.matrices&&(!part.matrices.length||part.matrices.length%16))bad();
     if(part.positions.length!==part.normals.length||part.positions.length*2!==part.uvs.length*3||part.indices.length%3)bad();
   }

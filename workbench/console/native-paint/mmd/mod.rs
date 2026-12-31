@@ -60,7 +60,7 @@ struct Part {
     double_sided: bool,
     #[serde(serialize_with = "samples")]
     factors: Vec<f32>,
-    indices: Vec<usize>,
+    indices: Vec<u32>,
     look: Value,
     name: String,
     #[serde(serialize_with = "samples")]
@@ -70,6 +70,27 @@ struct Part {
     texture: String,
     #[serde(serialize_with = "samples")]
     uv: Vec<f32>,
+}
+
+// Vertices are visited in final index order. All slots for a given
+// (bone, vertex) arrive together, including repeated BDEF4 influences.
+#[derive(Clone, Default)]
+struct Weights(Vec<(usize, f32)>);
+
+impl Weights {
+    fn add(&mut self, vertex: usize, weight: f32) {
+        if let Some((last, w)) = self.0.last_mut() {
+            if *last == vertex {
+                *w = (*w + weight).min(1.);
+                return;
+            }
+        }
+        self.0.push((vertex, weight.min(1.)));
+    }
+
+    fn into_json(self) -> Value {
+        Value::Object(self.0.into_iter().map(|(v, w)| (v.to_string(), Value::from(w))).collect())
+    }
 }
 
 struct Mesh {
@@ -99,7 +120,7 @@ fn mesh(model: &PmxParsedModel) -> Result<Mesh> {
     let influences: Vec<_>=source.iter().map(|b|material::influence(&b.name)).collect();
     let mut copies = vec![usize::MAX; n];
     let mut previous = Vec::with_capacity(n);
-    let mut weights = vec![BTreeMap::<usize, f32>::new(); source.len()];
+    let mut weights = vec![Weights::default(); source.len()];
     let mut parts = vec![];
     let mut total = 0usize;
     let mut offset = 0;
@@ -171,8 +192,7 @@ fn mesh(model: &PmxParsedModel) -> Result<Mesh> {
                         let factors=influences[g.skin_indices[j] as usize];
                         face+=factors[0]*w;
                         hair+=factors[1]*w;
-                        let entry = bone.entry(vertex).or_default();
-                        *entry = (*entry + w).min(1.);
+                        bone.add(vertex, w);
                         total += 1;
                         if total > crate::capacity::WEIGHTS {
                             return Err("PMX 权重超出工程容量".into());
@@ -183,7 +203,7 @@ fn mesh(model: &PmxParsedModel) -> Result<Mesh> {
                     if !edge.is_finite(){return Err("描边权重无效".into());}
                     factors.extend([edge.clamp(0.,8.),face.clamp(0.,1.)]);
                 }
-                indices.push(copies[i] - offset);
+                indices.push(u32::try_from(copies[i] - offset)?);
             }
         }
         let count = (previous.len() - offset) as f32;
@@ -234,8 +254,10 @@ fn mesh(model: &PmxParsedModel) -> Result<Mesh> {
             }
             check_samples(&head.to_array(), "骨骼起点")?;
             check_samples(&tail.to_array(), "骨骼终点")?;
-            bones.push(json!({"id":format!("mmd-{i}"),"name":label(&b.name,i),"object":"MMD","parent":parent,
- "head":head.to_array(),"tail":tail.to_array(),"weight":0,"weights":std::mem::take(&mut weights[i])}));
+            let mut joint = json!({"id":format!("mmd-{i}"),"name":label(&b.name,i),"object":"MMD","parent":parent,
+ "head":head.to_array(),"tail":tail.to_array(),"weight":0});
+            joint["weights"] = std::mem::take(&mut weights[i]).into_json();
+            bones.push(joint);
             done[i] = true;
         }
         if before == bones.len() {
@@ -307,15 +329,52 @@ pub fn run(dir: &Path) -> Result<()> {
         .filter(|m| !m.material_offsets.is_empty() || !m.uv_offsets.is_empty())
         .count());
     drop(model);
-    write_import(dir, &parts, &clip)?;
+    let packed = cfg!(target_endian = "little")
+        && std::env::var_os("ARACHNE_MMD_MESH").as_deref() == Some("AMP1".as_ref());
+    if packed {
+        report["meshEncoding"] = json!("AMP1");
+    }
+    write_import(dir, &parts, &clip, packed)?;
     println!("{report}");
     Ok(())
 }
 
+// AMP1 uses a padded UTF-8 metadata block followed by tightly packed
+// columns in the order declared by public/mesh-wire.mjs.
+fn write_mesh(out: &mut impl std::io::Write, parts: &[Part]) -> Result<()> {
+    let rows = parts.iter().map(|p| json!({
+        "encoding":"mmd32", "color":p.color, "doubleSided":p.double_sided,
+        "name":p.name, "look":p.look, "texture":p.texture,
+        "positions":p.positions.len(), "normals":p.normals.len(), "uvs":p.uv.len(),
+        "indices":p.indices.len(), "factors":p.factors.len()
+    })).collect();
+    let mut packet = json!({});
+    packet["parts"] = Value::Array(rows);
+    let mut header = serde_json::to_vec(&packet)?;
+    out.write_all(b"AMP1")?;
+    out.write_all(&u32::try_from(header.len())?.to_le_bytes())?;
+    header.resize(header.len().next_multiple_of(4), 0);
+    out.write_all(&header)?;
+    for p in parts {
+        out.write_all(bytemuck::cast_slice(&p.positions))?;
+        out.write_all(bytemuck::cast_slice(&p.normals))?;
+        out.write_all(bytemuck::cast_slice(&p.uv))?;
+        out.write_all(bytemuck::cast_slice(&p.indices))?;
+        out.write_all(bytemuck::cast_slice(&p.factors))?;
+    }
+    Ok(())
+}
+
 // A clip without its mesh (or vice versa) is not a usable import.
-fn write_import(dir: &Path, mesh: &impl serde::Serialize, clip: &impl serde::Serialize) -> Result<()> {
-    let path = dir.join("mesh.json");
-    write_new(&path, |out| Ok(serde_json::to_writer(out, mesh)?))?;
+fn write_import(dir: &Path, mesh: &[Part], clip: &impl serde::Serialize, packed: bool) -> Result<()> {
+    let path = dir.join(if packed { "mesh.amp" } else { "mesh.json" });
+    write_new(&path, |out| {
+        if packed {
+            write_mesh(out, mesh)
+        } else {
+            Ok(serde_json::to_writer(out, mesh)?)
+        }
+    })?;
     if let Err(error) = write_new(&dir.join("clip.json"), |out| Ok(serde_json::to_writer(out, clip)?)) {
         let _ = fs::remove_file(path);
         return Err(error);
@@ -362,16 +421,27 @@ mod output_tests {
     }
 
     #[test]
+    fn repeated_influences_merge_before_serialization() {
+        let mut weights = Weights::default();
+        for (i, w) in [(2, 0.2), (2, 0.3), (10, 0.7), (10, 0.6), (11, 1.1)] {
+            weights.add(i, w);
+        }
+        assert_eq!(weights.into_json(), json!({"2":0.5,"10":1.0,"11":1.0}));
+    }
+
+    #[test]
     fn failure_on_second_output_rolls_back_only_the_new_mesh() -> Result<()> {
         let dir = std::env::temp_dir().join(format!("arachne-mmd-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&dir)?;
         let clip = dir.join("clip.json");
         fs::write(&clip, b"keep")?;
-        assert!(write_import(&dir, &[1], &[2]).is_err());
+        assert!(write_import(&dir, &[], &[2], false).is_err());
         assert!(!dir.join("mesh.json").exists());
+        assert!(write_import(&dir, &[], &[2], true).is_err());
+        assert!(!dir.join("mesh.amp").exists());
         assert_eq!(fs::read(&clip)?, b"keep");
         fs::remove_file(&clip)?;
-        write_import(&dir, &[1], &[2])?;
+        write_import(&dir, &[], &[2], false)?;
         assert_eq!(fs::read(&clip)?, b"[2]");
         fs::remove_dir_all(dir)?;
         Ok(())
