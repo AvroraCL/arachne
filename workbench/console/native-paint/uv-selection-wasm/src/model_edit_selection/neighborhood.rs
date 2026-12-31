@@ -1,6 +1,7 @@
 //! Edit-mode operations use the authored polygon boundary. Never expose tessellation
 //! edges to the selection, or disconnect two loops just because their UVs differ.
 use super::{EditSelection, Key, VertexKey};
+use crate::model_aliases::first_visit;
 use indexmap::IndexMap;
 use std::{
     collections::{HashMap, HashSet},
@@ -87,33 +88,65 @@ fn convert(
     to: u32,
     expand: bool,
 ) -> Option<()> {
-    let has = |k: &Key| state.items.contains_key(k);
-    let mixed = state.items.keys().any(|k| {
-        !matches!(
+    let same_kind = |k: &Key| {
+        matches!(
             (k, from),
             (Key::Vertex(_), 0) | (Key::Edge(_), 1) | (Key::Face(..), 2)
         )
-    });
+    };
+    let mixed = !state.items.keys().all(same_kind);
+    // Polygon boundaries revisit endpoints. Cache authored IDs within this
+    // owner only, using the pick count as a bound even for sparse ID spaces.
+    let words = state.items.len().div_ceil(32);
+    let mut vertices = Vec::new();
+    if !mixed && from == 0 {
+        vertices.resize(words, 0u32);
+        for key in state.items.keys() {
+            let Key::Vertex(v) = key else { continue };
+            if v.authored && v.scope == owner && ((v.vertex / 32) as usize) < words {
+                first_visit(&mut vertices, v.vertex);
+            }
+        }
+    }
+    let has = |key: &Key| {
+        if !mixed && !same_kind(key) {
+            return false;
+        }
+        // visit() only emits authored vertices from this owner.
+        if let Key::Vertex(v) = key {
+            if let Some(word) = vertices.get((v.vertex / 32) as usize) {
+                return word & (1 << (v.vertex % 32)) != 0;
+            }
+        }
+        state.items.contains_key(key)
+    };
     let mut implied = HashSet::new();
     let mut outside = HashSet::new();
     if mixed || expand && to < from {
         visit(data, owner, |face, _, edges| {
+            let picked = has(&face);
             for seg in edges {
-                if has(&face) || has(&seg.key()) {
+                if picked || has(&seg.key()) {
                     implied.insert(seg.key());
                     implied.extend(seg.vertices.map(Key::Vertex));
                 }
-                if expand
-                    && to < from
-                    && (from == 2 && !has(&face) || from == 1 && !has(&seg.key()))
-                {
+                if expand && to < from && (from == 2 && !picked || from == 1 && !has(&seg.key())) {
                     outside.insert(seg.key());
                     outside.extend(seg.vertices.map(Key::Vertex));
                 }
             }
         })?;
     }
-    let selected = |key: &Key| has(key) || implied.contains(key);
+    let selected = |key: &Key| has(key) || !implied.is_empty() && implied.contains(key);
+    let allowed = |key: &Key| outside.is_empty() || !outside.contains(key);
+    let mut emitted = if to == 0 { vec![0; words] } else { Vec::new() };
+    // Keep the first local representative. Larger IDs still use next.entry.
+    let mut fresh = |key: Key| match key {
+        Key::Vertex(v) if ((v.vertex / 32) as usize) < emitted.len() => {
+            first_visit(&mut emitted, v.vertex)
+        }
+        _ => true,
+    };
     let mut next = IndexMap::new();
     visit(data, owner, |face, row, edges| {
         if edges.is_empty() {
@@ -129,10 +162,13 @@ fn convert(
             let keep = if from == 2 {
                 has(&face)
             } else if from == 1 {
+                let edge_picked = |e: &Segment| {
+                    state.items.contains_key(&e.key()) || mixed && implied.contains(&e.key())
+                };
                 if expand {
-                    edges.iter().any(|e| selected(&e.key()))
+                    edges.iter().any(edge_picked)
                 } else {
-                    edges.iter().all(|e| selected(&e.key()))
+                    edges.iter().all(edge_picked)
                 }
             } else if expand {
                 edges.iter().any(touching)
@@ -144,15 +180,16 @@ fn convert(
             }
             return;
         }
+        let face_picked = has(&face);
         for &seg in edges {
-            let picked = has(&face) || selected(&seg.key());
+            let picked = face_picked || selected(&seg.key());
             if to == 0 {
                 for (key, entry) in seg.endpoints() {
-                    if (picked || selected(&key)) && !outside.contains(&key) {
+                    if (picked || selected(&key)) && allowed(&key) && fresh(key) {
                         next.entry(key).or_insert(entry);
                     }
                 }
-            } else if !outside.contains(&seg.key())
+            } else if allowed(&seg.key())
                 && (picked || from == 0 && if expand { touching(&seg) } else { full(&seg) })
             {
                 next.entry(seg.key()).or_insert(seg.row);
@@ -449,4 +486,54 @@ pub unsafe extern "C" fn change_model_edit_selection(
         _ => None,
     }
     .is_some()
+}
+
+#[test]
+fn conversion_keeps_implied_picks_and_excludes_shared_frontiers() {
+    let data = [
+        0, 4, 2, 0, 1, 2, 3, 10, 3, 11, 3, 0, 1, 1, 2, 2, 0, 2, 1, 1, 3, 3, 2,
+    ];
+    let mut state = EditSelection::default();
+    let first_face = Key::Face(0, 10);
+    state.items.insert(first_face, [0, 2, 10, 0]);
+    // Lowering with Ctrl removes the endpoints shared with face 11.
+    convert(&mut state, &data, 7, 2, 0, true).unwrap();
+    assert_eq!(
+        state.items.values().copied().collect::<Vec<_>>(),
+        [[0, 0, 0, 0]]
+    );
+    state.items.clear();
+    // The explicit vertex and the vertices implied by the first face
+    // complete the second triangle in a mixed selection.
+    state.items.insert(first_face, [0, 2, 10, 0]);
+    state
+        .items
+        .insert(Key::Vertex(VertexKey::new(0, 7, 3, 0)), [0, 0, 3, 0]);
+    convert(&mut state, &data, 7, 0, 2, false).unwrap();
+    assert_eq!(
+        state.items.values().copied().collect::<Vec<_>>(),
+        [[0, 2, 10, 0], [0, 2, 11, 0]]
+    );
+}
+
+#[test]
+fn authored_vertices_ignore_wrong_scope_and_local_welds_and_keep_sparse_ids() {
+    let data = [11, 3, 1, 0, 1, i32::MAX as u32, 4, 3, 0, 1, 1, 2, 2, 0];
+    let mut state = EditSelection::default();
+    for (owner, source, weld) in [(1, 0, 0), (7, -1, 0), (7, 1, 0), (7, i32::MAX, 0)] {
+        state.items.insert(
+            Key::Vertex(VertexKey::new(11, owner, source, weld)),
+            [11, 0, 0, 0],
+        );
+    }
+    convert(&mut state, &data, 7, 0, 1, false).unwrap();
+    assert_eq!(
+        state.items.values().copied().collect::<Vec<_>>(),
+        [[11, 1, 1, 2]]
+    );
+    convert(&mut state, &data, 7, 1, 0, false).unwrap();
+    assert_eq!(
+        state.items.values().copied().collect::<Vec<_>>(),
+        [[11, 0, 1, 0], [11, 0, 2, 0]]
+    );
 }
