@@ -1,6 +1,5 @@
-import {checkedLighting,lightingFields,retainedSky,sameLighting} from './lighting-state.mjs';
+import {checkedLighting,lightingFields,retainedSky,sameLighting,worldDefaults,oceanDefault} from './lighting-state.mjs';
 import {timingFields} from './animation-receipt.mjs';
-import {worldDefaults,oceanDefault} from './world-texture.mjs';
 import {renderLightingDefaults} from './render-lighting.mjs';
 import {checkRenderOptics,renderOpticsDefaults} from './render-optics.mjs';
 import {renderOptionsCatalog} from './render-limits.mjs';

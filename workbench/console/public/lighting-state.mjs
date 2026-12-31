@@ -1,3 +1,9 @@
+// Shared with headless project validation. These values do not need a renderer.
+export const oceanOptics={swell:1,detail:1,wetness:0,waterColor:'#124459'};
+export const oceanDefault={level:0,height:1,wind:10,direction:45,foam:.58};
+export const worldDefaults={sky:'daylight',background:true,azimuth:225,elevation:20,
+  backgroundEv:0,rotation:0,strength:3,haze:.25,fog:.12,mixed:false};
+
 // A 4K RGBE sky occupies ~43 MiB in JSON. Compare immutable strings directly,
 // then serialize only settings. Never rely on a file name, length or prefix.
 export function lightingFields(lighting,keepPosition=false){

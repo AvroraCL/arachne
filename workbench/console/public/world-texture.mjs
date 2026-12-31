@@ -4,10 +4,7 @@ import * as T from 'three';
 import {base64Blocks} from './base64-blocks.mjs';
 import {filterPanorama,processRenderLighting} from './uv-selection-geometry.mjs';
 
-export const oceanOptics={swell:1,detail:1,wetness:0,waterColor:'#124459'};
-export const oceanDefault={level:0,height:1,wind:10,direction:45,foam:.58};
-export const worldDefaults={sky:'daylight',background:true,azimuth:225,elevation:20,
-  backgroundEv:0,rotation:0,strength:3,haze:.25,fog:.12,mixed:false};
+export {oceanOptics,oceanDefault,worldDefaults} from './lighting-state.mjs';
 
 // Import at 2K by default. High-resolution skies opt into a larger embedded map.
 const widths=[512,1024,2048,4096];

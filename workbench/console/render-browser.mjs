@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {chromium} from 'playwright-core';
 import {preferVulkan,probeGraphics,verifyVulkan} from './public/graphics-backend.mjs';
 
 // CLI renders can start independently of the portable Electron launcher.
@@ -45,6 +44,8 @@ function linuxFallback(executablePath){
 async function launchSandboxed({executablePath,args=[],timeout}){
   if(args.some(arg=>/^--(?:no-sandbox|single-process|disable-[\w-]*sandbox)(?:=|$)/.test(arg)))
     throw Error('后台浏览器必须启用沙箱');
+  // Opening a project and native GPU renders never launch Chromium.
+  const {chromium}=await import('playwright-core');
   const linux=process.platform==='linux';
   const launch=(file,useHelper)=>chromium.launch({headless:true,chromiumSandbox:true,executablePath:file,args,timeout,
     ...(linux?{env:linuxEnvironment(useHelper)}:{})});
