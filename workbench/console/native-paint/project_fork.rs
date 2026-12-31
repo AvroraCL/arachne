@@ -273,6 +273,10 @@ fn recover_archived_fonts(projects: &Path, destination: &Path, mut missing: Inde
 }
 
 fn execute(projects: &Path, mut request: Request) -> Result<Fork> {
+    if let Some(check) = &request.restore_check {
+        check.attach_media(&mut request.snapshot, request.restored_paint_source.as_deref())
+            .map_err(|error| CopyError { error: error.to_string(), status: None })?;
+    }
     arachne_project_transaction::validate_project(|key| request.snapshot.get(key).map(Box::as_ref))
         .map_err(|error| CopyError { error, status: None })?;
     let fonts = match &request.restore_check {

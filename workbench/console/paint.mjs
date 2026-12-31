@@ -2579,9 +2579,9 @@ export async function inspectPaint(archive){
 }
 export async function restorePaint(archive,scratch){
   const folder=path.join(scratch,'editable');
-  const {manifest,source,hasRegistration}=JSON.parse(await runPaintToolJson(
+  const {manifest,source,hasRegistration,checkedAnimation}=JSON.parse(await runPaintToolJson(
     ['prepare-archive-restore',archive,folder,path.dirname(projectDir(nativeDemoProjectId))],'无法读取涂装 ZIP',{
-      input:{layout:workspacePathLayout(),preferred:[nativeDemoProjectId,demoProjectId]},
+      input:{layout:workspacePathLayout(),preferred:[nativeDemoProjectId,demoProjectId],nativeAnimation:true},
       maxBuffer:buffers.MAX_STRING_LENGTH
     }));
   const {geometry}=manifest;
@@ -2609,7 +2609,10 @@ export async function restorePaint(archive,scratch){
     if(manifest.modeling)doc.modeling=manifest.modeling;
     if(manifest.composition)doc.composition=manifest.composition;
     return forkProject(source.id,doc,manifest.name,{
-      restoredPaintSource:manifest.composition||Object.keys(assets).length?folder:undefined,restoreCheck:{geometry,scene,glbSource}
+      // Large clips stay in the private restore directory between the two
+      // native steps. Their digest must match before publishing the copy.
+      restoredPaintSource:checkedAnimation||manifest.composition||Object.keys(assets).length?folder:undefined,
+      restoreCheck:{geometry,scene,glbSource,checkedAnimation}
     });
   };
   if(source)return restore(source);

@@ -348,6 +348,25 @@ impl Clip {
         Self::prepare(serde_json::from_value(value).map_err(|_| "动画数据格式无效")?)
     }
 
+    /// Use the same validation as the editor without building two generic
+    /// JSON trees for dense animation. A legacy numeric spelling that cannot
+    /// be decoded directly still goes through the normal editor import.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn prepare_archive(raw: &serde_json::value::RawValue) -> Option<Box<serde_json::value::RawValue>> {
+        // The editor serializes through Value, so its f32 style fields are
+        // widened to f64. Keep those exact numbers without expanding keys.
+        #[derive(Serialize)]
+        struct Archived {
+            #[serde(flatten)]
+            clip: Clip,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            toon: Option<Value>,
+        }
+        let mut clip = Self::prepare(serde_json::from_str(raw.get()).ok()?).ok()?;
+        let toon = clip.toon.take().map(|look| json!(look));
+        serde_json::value::to_raw_value(&Archived { clip, toon }).ok()
+    }
+
     fn prepare(mut clip: Self) -> Result<Self, String> {
         if clip.simulation.as_ref().is_some_and(|s| {
             s.kind > 2
