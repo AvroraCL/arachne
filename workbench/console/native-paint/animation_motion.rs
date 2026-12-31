@@ -183,7 +183,54 @@ fn dimensions(kind: &str) -> usize {
 fn bounded(v: &V) -> bool {
     v.iter().all(|x| x.is_finite() && x.abs() <= 1e6)
 }
+#[derive(Default)]
+pub(super) struct LayerPlan {
+    // Index into the authored list, then the row(s) in the active pose.
+    strips: Vec<(usize, usize)>,
+    drivers: Vec<(usize, usize, usize)>,
+}
+
 impl Clip {
+    pub(super) fn layer_plan(&self) -> LayerPlan {
+        if self.strips.is_empty() && self.drivers.is_empty() {
+            return LayerPlan::default();
+        }
+        let solo = self.tracks.iter().any(|t| t.solo);
+        let mut slots: HashMap<_, _> = self
+            .active_tracks(solo)
+            .enumerate()
+            .map(|(i, t)| ((t.kind.as_str(), t.target.as_str()), i))
+            .collect();
+        // A cut can append a camera after the authored rows. It does not
+        // exist before the first cut, so callers must still check the index.
+        if !solo && !self.tracks.iter().any(|t| t.kind == "camera") {
+            slots.insert(("camera", "view"), slots.len());
+        }
+        let mut strips: Vec<_> = self
+            .strips
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.muted && s.influence != 0.)
+            .filter_map(|(i, s)| {
+                let t = &s.action;
+                Some((i, *slots.get(&(t.kind.as_str(), t.target.as_str()))?))
+            })
+            .collect();
+        strips.sort_by_key(|&(i, _)| self.strips[i].lane);
+        let drivers = self
+            .drivers
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| !d.muted)
+            .filter_map(|(i, d)| {
+                let source = *slots.get(&(d.source_kind.as_str(), d.source.as_str()))?;
+                let target = *slots.get(&(d.kind.as_str(), d.target.as_str()))?;
+                Some((i, source, target))
+            })
+            .collect();
+        LayerPlan { strips, drivers }
+    }
+
     pub(super) fn validate_motion(&mut self) -> Result<(), String> {
         if self.bones.len() > crate::capacity::BONES
             || self.shapes.len() > 256
@@ -374,19 +421,14 @@ impl Clip {
         if self.strips.is_empty() && self.drivers.is_empty() && self.bones.is_empty() {
             return;
         }
-        let mut ordered: Vec<_> = self.strips.iter().collect();
-        ordered.sort_by_key(|s| s.lane);
-        for s in ordered {
+        for &(i, slot) in &self.layers.strips {
+            let s = &self.strips[i];
             let t = &s.action;
             let offset = frame - s.start as f64;
-            if s.muted || s.influence == 0. || offset < 0. || offset >= (s.length * s.repeat) as f64
-            {
+            if offset < 0. || offset >= (s.length * s.repeat) as f64 {
                 continue;
             }
-            let Some(p) = pose
-                .iter_mut()
-                .find(|p| p["kind"] == t.kind && p["target"] == t.target)
-            else {
+            let Some(p) = pose.get_mut(slot) else {
                 continue;
             };
             let fade = |at: f64, n: u32| {
@@ -424,26 +466,22 @@ impl Clip {
         }
         // All expressions read the same post-strip snapshot. No dependency loops.
         let driven: Vec<_> = self
+            .layers
             .drivers
             .iter()
-            .filter(|d| !d.muted)
-            .filter_map(|d| {
-                let src = pose
-                    .iter()
-                    .find(|p| p["kind"] == d.source_kind && p["target"] == d.source)?;
+            .filter_map(|&(i, source, target)| {
+                let d = &self.drivers[i];
+                let src = pose.get(source)?;
                 let v = d.program.eval(
                     src["values"][d.source_index].as_f64()?,
                     frame,
                     frame / self.fps as f64,
                 )?;
-                Some((d, v))
+                Some((d, target, v))
             })
             .collect();
-        for (d, v) in driven {
-            if let Some(dst) = pose
-                .iter_mut()
-                .find(|p| p["kind"] == d.kind && p["target"] == d.target)
-            {
+        for (d, target, v) in driven {
+            if let Some(dst) = pose.get_mut(target) {
                 let mut values: Vec<_> = dst["values"]
                     .as_array()
                     .unwrap()

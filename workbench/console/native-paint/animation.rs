@@ -52,6 +52,8 @@ pub struct Clip {
     actions: Vec<motion::Action>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     drivers: Vec<motion::Driver>,
+    #[serde(skip)]
+    layers: motion::LayerPlan,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     audio: Option<motion::Sound>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -427,16 +429,22 @@ impl Clip {
                 route.prepare()?;
             }
         }
+        // Each target has at most one parent. A previous walk has already
+        // checked the entire shared ancestry, while revisiting our own walk is a cycle.
+        let mut visited = HashMap::with_capacity(parents.len());
         for target in parents.keys() {
             let mut current = *target;
-            let mut path = HashSet::new();
             while let Some(next) = parents.get(current) {
-                if !path.insert(current) {
-                    return Err("动画父子关系存在循环".into());
+                if let Some(root) = visited.insert(current, target) {
+                    if root == target {
+                        return Err("动画父子关系存在循环".into());
+                    }
+                    break;
                 }
                 current = next;
             }
         }
+        clip.layers = clip.layer_plan();
         Ok(clip)
     }
     #[cfg(target_arch = "wasm32")]
@@ -477,6 +485,11 @@ impl Clip {
         }
         Ok(curves)
     }
+    fn active_tracks(&self, solo: bool) -> impl Iterator<Item = &Track> + Clone {
+        self.tracks
+            .iter()
+            .filter(move |t| !t.muted && (!solo || t.solo))
+    }
     pub fn sample(&self, frame: f64) -> Value {
         let solo = self.tracks.iter().any(|t| t.solo);
         let cut = self
@@ -485,7 +498,7 @@ impl Clip {
             .filter(|m| m.camera.is_some() && m.frame as f64 <= frame)
             .max_by_key(|m| m.frame);
         let mut result = Vec::new();
-        let active = self.tracks.iter().filter(|t| !t.muted && (!solo || t.solo));
+        let active = self.active_tracks(solo);
         for t in active.clone() {
             let mut v =
                 json!({"kind":t.kind,"target":t.target,"parent":t.parent,"values":t.at(frame)});
