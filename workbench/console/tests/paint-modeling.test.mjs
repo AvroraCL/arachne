@@ -467,6 +467,17 @@ test('Rust linked selection joins source aliases across primitives and keeps loc
       apply('subtract');
       assert.equal(selection.size,0);
     }
+    const compact=createModelEditSelection(()=>assert.fail('edge seeds should stay compact'),null,()=> 'edge',meshes);
+    try{
+      compact.addRows(0,90,'edge',[0,1,1,2,2,0,3,4],{vertices:parts[0].source});
+      const group=linkedEditGroups(meshes,compact.vertexRuns(),()=>90).get(90);
+      assert.equal(group.seeds.length,1);
+      assert.equal(connectivity.select(group.seeds),true);
+      apply('extend');
+      assert.equal(selection.size,8);
+      apply('subtract');
+      assert.equal(selection.size,0);
+    }finally{compact.dispose();}
     assert.equal(connectivity.select([{mesh:8,indices:[0]},{mesh:0,indices:[7]}]),false);
   }finally{selection.dispose();connectivity.dispose();}
   assert.equal(openModelConnectivity([{mesh:0,count:3,source:[1,2,3],indices:new Uint16Array([0,1,3])}]),null);

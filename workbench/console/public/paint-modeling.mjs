@@ -789,7 +789,7 @@ export function createPaintModeling(report, project = {}) {
     return meshes.filter(mesh=>selectedObjects.has(ownerOf(mesh))&&isSelectable(mesh)&&isVisible(mesh)&&inLocalView(mesh));
   }
   function multipleOwners(){
-    return Array.from(selected.values()).some(item=>ownerOf(item.mesh)!==object);
+    return selected.runs().some(item=>ownerOf(item.mesh)!==object);
   }
   function componentParts(includeOwners=false,kind=element,convert=false){
     // Destructive single-mesh operations still require a single owner.
@@ -904,7 +904,7 @@ export function createPaintModeling(report, project = {}) {
     if(!active||!object||gesture||saving||pendingOperation||gizmo.dragging)return false;
     if(mode==='edit'){
       if(!canEditSelection()||element!=='face'||!selected.size)return false;
-      const names=new Set(Array.from(selected.values(),item=>boundMaterial(item.mesh)).filter(Boolean));
+      const names=new Set(selected.runs().map(item=>boundMaterial(item.mesh)).filter(Boolean));
       if(!names.size)return false;
       for(const mesh of editMeshes())if(names.has(boundMaterial(mesh)))applyElements(mesh,{},'extend');
     }else{
@@ -922,12 +922,17 @@ export function createPaintModeling(report, project = {}) {
   }
   function selectLinked(event,subtract=false){
     if(!canEditSelection())return false;
-    let seeds=selected.values();
+    let seeds;
     if(event){
       const {hit}=hitAt(event,true);
       if(!hit?.face||!selectedObjects.has(ownerOf(hit.object)))return false;
       seeds=[{mesh:hit.object,indices:[hit.face.a,hit.face.b,hit.face.c]}];
-    }else if(!selected.size)return false;
+    }else{
+      if(!selected.size)return false;
+      // Connectivity uses the union of mesh-local vertices, independent
+      // of the selected edge or face that first contributed each one.
+      seeds=selected.vertexRuns();
+    }
     const ready=[];
     for(const [owner,group] of linkedEditGroups(editMeshes(),seeds,ownerOf)){
       const edit=group.meshes;
@@ -1519,7 +1524,7 @@ export function createPaintModeling(report, project = {}) {
 
   function canSmooth() {
     return active&&mode==='edit'&&topologyState==='ready'&&selected.size>0&&
-      (!wireObjects.size||!Array.from(selected.values()).some(row=>row.mesh.userData.wire))&&
+      (!wireObjects.size||!selected.runs().some(row=>row.mesh.userData.wire))&&
       project.read?.()?.source.format==='glb'&&!gesture&&!saving&&!pendingOperation;
   }
 
@@ -2402,7 +2407,7 @@ export function createPaintModeling(report, project = {}) {
         return {type:'deleteObjects',nodes:[...nodes]};
       }
       if(!canEditSelection()||!selected.size||topologyState!=='ready')return null;
-      if(wireObjects.size&&Array.from(selected.values()).some(entry=>entry.mesh.userData.wire)){
+      if(wireObjects.size&&selected.runs().some(entry=>entry.mesh.userData.wire)){
         const entries=Array.from(selected.values()),mesh=entries[0].mesh;
         if(entries.some(entry=>entry.mesh!==mesh))throw Error('请分别选择松散边和表面网格');
         const mode=kind??element,ids=wireSelection(entries,mode);
