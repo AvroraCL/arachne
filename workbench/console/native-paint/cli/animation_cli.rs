@@ -133,12 +133,12 @@ impl<'a> SampledFrames<'a> {
 
 impl serde::Serialize for SampledFrames<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.indices().map(|frame| {
-            let source = self.offset + frame;
-            let mut row = json!({"frame":frame,"sourceFrame":source});
-            row["pose"] = self.clip.sample(f64::from(source));
-            row
-        }))
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(None)?;
+        let frames = self.indices().map(|frame| (frame, self.offset + frame));
+        self.clip
+            .sample_frames(frames, |row| seq.serialize_element(row))?;
+        seq.end()
     }
 }
 
@@ -262,6 +262,59 @@ mod tests {
         assert!(SampledFrames::new(&over, &range, None).is_err());
         let stride = "0:4095:2".parse::<FrameRange>().unwrap();
         assert!(SampledFrames::new(&over, &stride, None).is_ok());
+    }
+
+    #[test]
+    fn sampler_handles_camera_cuts_in_both_directions_and_unkeyed_ik_descendants() {
+        let mut raw = json!({
+            "start":1,"end":12,"fps":24,
+            "bones":[
+               {"id":"A","name":"upper","object":"link","head":[0,0,0],"tail":[1,0,0],"weight":1},
+               {"id":"B","name":"lower","object":"tip","head":[1,0,0],"tail":[2,0,0],"weight":1,"parent":"A","chain":2}
+            ],
+            "tracks":[
+                {"kind":"ik","target":"B","keys":[{"frame":1,"values":[1,1,0],"interpolation":"linear"}]},
+                {"kind":"bone","target":"A","keys":[
+                   {"frame":1,"values":[0,0,0,0,0,0],"interpolation":"linear"},
+                   {"frame":12,"values":[0,0,0,0,0,60],"interpolation":"linear"}
+                ]},
+                {"kind":"object","target":"body","keys":[
+                   {"frame":1,"values":[0,0,0,0,0,0,1,1,1],"interpolation":"bezier","ease":[0.15,0.8]},
+                   {"frame":12,"values":[1,2,3,4,5,6,1,1,1],"interpolation":"linear"}
+                ]}
+            ],
+            "markers":[
+                 {"name":"A","frame":4,"camera":[1,2,3,0,0,0,0,1,0,38,1,0]},
+                 {"name":"B","frame":8,"camera":[3,2,1,0,0,0,0,1,0,46,2,1]}
+            ]
+        });
+        for explicit in [false, true] {
+            if explicit {
+                raw["tracks"].as_array_mut().unwrap().push(json!({
+                    "kind":"camera","target":"view","aim":"body",
+                    "keys":[{"frame":1,"values":[4,3,7,0,0,0,0,1,0,39,1,0],"interpolation":"linear"}]
+                }));
+            }
+            let clip = Clip::read(raw.clone()).unwrap();
+            let frames = [1, 2, 3, 4, 4, 5, 9, 10, 1, 2, 11, 6];
+            let mut index = 0;
+            clip.sample_frames(
+                frames.into_iter().enumerate().map(|(i, f)| (i as u32, f)),
+                |row| {
+                    let source = frames[index];
+                    let expected =
+                        json!({"frame":index, "sourceFrame":source, "pose":clip.sample(source as f64)});
+                    assert_eq!(
+                        serde_json::to_vec(row).unwrap(),
+                        serde_json::to_vec(&expected).unwrap()
+                    );
+                    index += 1;
+                    Ok::<_, ()>(())
+                },
+            )
+            .unwrap();
+            assert_eq!(index, frames.len());
+        }
     }
 
     #[test]

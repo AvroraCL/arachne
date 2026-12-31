@@ -658,7 +658,6 @@ impl Bone {
 
 // Wire order is active tracks, then unkeyed joints in rig order. Sliding
 // only replaces key data, so offsets and parent indices remain valid.
-#[cfg(target_arch = "wasm32")]
 pub(super) struct PackedPlayback {
     solo: bool,
     camera: Option<usize>,
@@ -670,7 +669,6 @@ pub(super) struct PackedPlayback {
     values: Vec<f64>,
 }
 
-#[cfg(target_arch = "wasm32")]
 impl PackedPlayback {
     pub(super) fn prepare(clip: &Clip, cut: bool) -> Option<Self> {
         let indices: HashMap<_, _> = clip
@@ -785,6 +783,7 @@ impl PackedPlayback {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
     pub(super) fn sample(&mut self, clip: &Clip, frame: f64, cut: Option<&[f64]>) -> Vec<u8> {
         self.evaluate(clip, frame, cut);
         let size = 4 + self.values.len() * 8;
@@ -794,6 +793,66 @@ impl PackedPlayback {
             bytes.extend_from_slice(&n.to_le_bytes());
         }
         bytes
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Clip {
+    /// Emit (local frame, source frame) queries using the playback plan.
+    /// Keep a single reply alive. On entering or leaving camera cuts, the
+    /// camera row can appear, disappear or lose its aim metadata.
+    pub fn sample_frames<E>(
+        &self,
+        frames: impl Iterator<Item = (u32, u32)>,
+        mut emit: impl FnMut(&Value) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut row = json!({"frame":0,"sourceFrame":0,"pose":null});
+        let mut plan: Option<(bool, PackedPlayback)> = None;
+        for (frame, source) in frames {
+            row["frame"] = frame.into();
+            row["sourceFrame"] = source.into();
+            let time = f64::from(source);
+            let cut = self.camera_at(time);
+            let ready = plan.as_mut().is_some_and(|(active, p)| {
+                if *active != cut.is_some() {
+                    return false;
+                }
+                p.evaluate(self, time, cut);
+                p.update_pose(&mut row["pose"]).is_some()
+            });
+            if !ready {
+                row["pose"] = self.sample(time);
+                plan = PackedPlayback::prepare(self, cut.is_some()).map(|p| (cut.is_some(), p));
+            }
+            emit(&row)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PackedPlayback {
+    // Fall back to the canonical sample if the two layouts ever disagree.
+    fn update_pose(&self, pose: &mut Value) -> Option<()> {
+        let active = self.tracks.len() + usize::from(self.camera.is_some());
+        let mut numbers = self.values.iter().copied();
+        for (i, row) in pose.as_array_mut()?.iter_mut().enumerate() {
+            // Unkeyed joint values stay integer zeros in CLI JSON.
+            for value in row.get_mut("values")?.as_array_mut()? {
+                let n = numbers.next()?;
+                if i < active {
+                    *value = n.into();
+                }
+            }
+            if let Some(matrix) = row.get_mut("matrix") {
+                for line in matrix.as_array_mut()? {
+                    for value in line.as_array_mut()? {
+                        *value = numbers.next()?.into();
+                    }
+                }
+            }
+        }
+        numbers.next().is_none().then_some(())
     }
 }
 
