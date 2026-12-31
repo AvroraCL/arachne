@@ -390,13 +390,26 @@ pub(crate) fn finish_live<const STRIDE: usize>(
     protected: &[u8], conflict: &[u8], written: &[u8], eligible: Option<&[u8]>,
 ) {
     let flags = |row: &mut [[u8; STRIDE]], y: usize| {
-        let first = y * width;
-        for (i, pixel) in row.iter_mut().enumerate() {
-            let at = first + i;
-            let status = if written[at] != 0 { 3 } else if conflict[at] != 0 { 2 }
-                else { (protected[at] != 0) as u8 };
-            let guide = eligible.is_some_and(|eligible| eligible[at] != 0);
-            pixel[5] = status | ((guide as u8) << 2);
+        let span = y * width..(y + 1) * width;
+        let protected = &protected[span.clone()];
+        let conflict = &conflict[span.clone()];
+        let written = &written[span.clone()];
+        // Higher status codes take precedence. Compare each mask to zero
+        // before taking the maximum: a mask may use any nonzero byte.
+        let status = |i: usize| {
+            u8::from(protected[i] != 0)
+                .max(2 * u8::from(conflict[i] != 0))
+                .max(3 * u8::from(written[i] != 0))
+        };
+        if let Some(eligible) = eligible {
+            let guide = &eligible[span];
+            for i in 0..width {
+                row[i][5] = status(i) | (u8::from(guide[i] != 0) << 2);
+            }
+        } else {
+            for i in 0..width {
+                row[i][5] = status(i);
+            }
         }
     };
     // Gutter padding propagates PBR texels, while diagnostics always refer to
@@ -412,6 +425,31 @@ pub(crate) fn finish_live<const STRIDE: usize>(
     if let Some(center) = upper.next() {
         flags(center, half);
     }
+}
+
+#[test]
+fn live_status_preserves_priority_and_orientation_for_both_layouts() {
+    fn check<const STRIDE: usize>(width: usize, height: usize) {
+        let count = width * height;
+        let mask = |bit| (0..count).map(|i| if i & bit != 0 { 255 } else { 0 }).collect::<Vec<u8>>();
+        let (protected, conflict, written, guide) = (mask(1), mask(2), mask(4), mask(8));
+        for eligible in [None, Some(guide.as_slice())] {
+            let mut pixels: Vec<_> = (0..count).map(|i| [i as u8; STRIDE]).collect();
+            finish_live(&mut pixels, width, height, &protected, &conflict, &written, eligible);
+            for (i, pixel) in pixels.iter().enumerate() {
+                let src = (height - 1 - i / width) * width + i % width;
+                let mut expected = [src as u8; STRIDE];
+                expected[5] = if written[src] != 0 { 3 } else if conflict[src] != 0 { 2 }
+                    else { u8::from(protected[src] != 0) };
+                if eligible.is_some() && guide[src] != 0 {
+                    expected[5] |= 4;
+                }
+                assert_eq!(*pixel, expected);
+            }
+        }
+    }
+    check::<6>(37, 4);
+    check::<15>(32, 5);
 }
 
 /// # Safety
