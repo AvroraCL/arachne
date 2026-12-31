@@ -21,6 +21,69 @@ struct Encoder {
     wide: bool,
 }
 impl Encoder {
+    fn row<const N: usize>(&self, source: &[Pixel], out: &mut [[u8; N]]) {
+        // Equal premultiplied samples quantize identically. Linear EXR
+        // bypasses this shortcut to preserve all four f32 bit patterns.
+        for (pixels, dst) in source.chunks(32).zip(out.chunks_mut(32)) {
+            if pixels[0] == pixels[pixels.len() - 1]
+                && pixels.iter().all(|&p| p == pixels[0])
+            {
+                let mut sample = [0; N];
+                self.store(pixels[0], &mut sample);
+                dst.fill(sample);
+            } else {
+                for (&pixel, sample) in pixels.iter().zip(dst) {
+                    self.store(pixel, sample);
+                }
+            }
+        }
+    }
+
+    fn samples(&self, source: &[Pixel], bpp: usize, out: &mut [u8]) {
+        match bpp {
+            2 => self.row(source, out.as_chunks_mut::<2>().0),
+            4 => self.row(source, out.as_chunks_mut::<4>().0),
+            8 => self.row(source, out.as_chunks_mut::<8>().0),
+            _ => {
+                for (&pixel, sample) in source.iter().zip(out.chunks_exact_mut(bpp)) {
+                    self.store(pixel, sample);
+                }
+            }
+        }
+    }
+
+    // The tile is composited before conversion. Split only the delivery
+    // strip, while its ICC transform and PNG writer stay on the caller.
+    fn write_tile(
+        &self,
+        pixels: &[Pixel],
+        [side, left, top]: [usize; 3],
+        rows: &mut [u8],
+        [width, offset, cols]: [usize; 3],
+        bpp: usize,
+    ) {
+        let stride = width * bpp;
+        let count = rows.len() / stride;
+        let write = |first: usize, band: &mut [u8]| {
+            for (j, row) in band.chunks_exact_mut(stride).enumerate() {
+                let src = (side - 1 - (top + first + j)) * side + left;
+                let dst = &mut row[offset * bpp..][..cols * bpp];
+                self.samples(&pixels[src..src + cols], bpp, dst);
+            }
+        };
+        let budget = (cols * count / (128 * 1024)).min(4);
+        if budget < 2 {
+            return write(0, rows);
+        }
+        let workers = crate::pixel_bands::worker_count(budget.min(crate::pixel_bands::bake_limit()));
+        if workers == 1 {
+            return write(0, rows);
+        }
+        let height = count.div_ceil(workers);
+        let mut bands: Vec<_> = rows.chunks_mut(height * stride).collect();
+        crate::pixel_bands::for_each_task(&mut bands, workers, |i, band| write(i * height, band));
+    }
+
     fn store(&self, px: Pixel, out: &mut [u8]) {
         if self.linear_exr {
             out.copy_from_slice(px.map(f32::to_ne_bytes).as_flattened());
@@ -458,6 +521,13 @@ fn write_prepared<'a>(
                     let pixels = scratch.pixels();
                     pixels.fill([0.; 4]);
                     canvas.composite(layers, &prepared, pixels)?;
+                    if placed.is_none() && editing_color.is_none() {
+                        encoder.write_tile(
+                            pixels, [side, x as usize + first_x - left, y as usize + first_y - top],
+                            &mut rows[..n * w * bpp], [w, first_x - ox, cols], bpp,
+                        );
+                        continue;
+                    }
                     for j in 0..n {
                         let src = (side - 1 - (y as usize + first_y + j - top)) * side
                             + (x as usize + first_x - left);
@@ -478,10 +548,6 @@ fn write_prepared<'a>(
                             } else {
                                 color.write(row, output.as_chunks_mut::<4>().0,
                                     |out, rgba| *out = rgba);
-                            }
-                        } else {
-                            for (i, out) in output.chunks_exact_mut(bpp).enumerate() {
-                                encoder.store(pixels[src + i], out);
                             }
                         }
                     }
@@ -635,6 +701,49 @@ pub(crate) fn sample(input: &DocumentInput, region: [usize; 4], mut out: impl Wr
 mod texture_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn native_tiles_match_per_pixel_conversion_across_crop_edges() {
+        let (side, left, top, cols, height) = (531, 7, 11, 515, 513);
+        let (width, offset) = (541, 13);
+        let pixels: Vec<Pixel> = (0..side * side)
+            .map(|i| {
+                let x = i % side;
+                let alpha = (i / side % 17) as f32 / 16.;
+                let f = (i % 257) as f32 / 256.;
+                match x {
+                    0..=98 => [if i % 2 == 0 { -0.0 } else { 0. }, 0.3, 0.1, alpha],
+                    99..=130 if x != 109 => [0.25, 0.5, 0.25, 0.75],
+                    _ => [f, alpha * f, 0.7 - f, alpha],
+                }
+            })
+            .collect();
+        for (space, wide, linear_exr, bpp) in [
+            ("srgb", true, false, 8),
+            ("rec709", false, false, 4),
+            ("gray-g22", true, false, 4),
+            ("gray-linear", false, false, 2),
+            ("acescg", true, true, 16),
+        ] {
+            let encoder = Encoder {
+                transfer: WorkingTransfer::new(space),
+                gray: gray_space(space),
+                linear_exr,
+                wide,
+            };
+            let mut reference = vec![0xcd; width * height * bpp];
+            let mut actual = reference.clone();
+            for row in 0..height {
+                for x in 0..cols {
+                    let src = (side - 1 - (top + row)) * side + left + x;
+                    let dst = ((row * width) + offset + x) * bpp;
+                    encoder.store(pixels[src], &mut reference[dst..dst + bpp]);
+                }
+            }
+            encoder.write_tile(&pixels, [side, left, top], &mut actual, [width, offset, cols], bpp);
+            assert!(actual == reference, "in {space}");
+        }
+    }
 
     #[test]
     fn one_pixel_material_strips_keep_native_coverage_in_both_axes_after_resize() {
