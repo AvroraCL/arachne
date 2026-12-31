@@ -35,7 +35,7 @@ const display=id=>id==='*'?'ArachneRoot':id;
 // Bake solved poses, including IK and strip influence. Exchange local motion
 // offsets for motion-only files. Restore bind transforms for full rig delivery.
 export async function writeMotion(clip,type,data){
-  const shapes=new Map(clip.shapes?.map(s=>[s.id,[]]));
+  const shapes=new Map(clip.shapes?.map(s=>[s.id,null]));
   const rows=new Map(),names=new Set();
   const bones=new Map(clip.bones?.map(b=>[b.id,b]));
   const sampler=liveMotion({...clip,markers:[]});
@@ -43,19 +43,21 @@ export async function writeMotion(clip,type,data){
   let rig,lastYield=performance.now();
   async function bake({start:first,end}){
     const count=end-first+1;
+    if(!Number.isInteger(count)||count<1||count>100001)throw Error('烘焙帧范围无效');
     for(const r of rows.values())r.translation.length=r.rotation.length=r.scale.length=0;
-    for(const values of shapes.values())values.length=0;
+    for(const id of shapes.keys())shapes.set(id,null);
     if(count*(rows.size-Number(rows.has('rest')))>500000)throw Error('烘焙帧数过多，请缩短帧范围');
     for(let start=first;start<=end;start+=step){
       const n=Math.min(step,end-start+1);
       const channels=sampler.bake(start,n);
-      // Muted shapes are still valid morph targets with zero influence.
-      if(data)for(const values of shapes.values())for(let i=0;i<n;i++)values.push(0);
       for(const {kind,id:target,stride,values:v} of channels){
         if(kind==='shape'){
           if(data&&shapes.has(target)){
+            if(!shapes.get(target))shapes.set(target,new Float32Array(count));
             const dst=shapes.get(target);
-            for(let i=0;i<n;i++)dst[dst.length-n+i]=v[i];
+            // FBX stores percentages. Scale in f64 before rounding to f32.
+            if(type==='fbx')for(let i=0;i<n;i++)dst[start-first+i]=100*v[i];
+            else dst.set(v,start-first);
           }
           continue;
         }
@@ -141,8 +143,20 @@ async function gltf(rows,rig,ranges,firstTimes,bake){
     rows.forEach((r,node)=>{
       for(const path of ['translation','rotation','scale'])animate(node,path,r[path],path==='rotation'?'VEC4':'VEC3');
     });
+    // Split primitives of one object usually share all morph channels.
+    // Reuse the interleaved row only when the ordered sources match.
+    let previous,weights;
     if(morphs)for(const [node,shapes] of morphs){
-      animate(node,'weights',shapes[0].values.flatMap((_,k)=>shapes.map(s=>s.values[k])),'SCALAR');
+      const columns=shapes.map(s=>rig.shapeValues.get(s.id));
+      if(columns.length!==previous?.length||columns.some((c,i)=>c!==previous[i])){
+        weights=new Float32Array(times.length*columns.length);
+        for(let i=0;i<columns.length;i++){
+          const values=columns[i];
+          if(values)for(let k=0;k<times.length;k++)weights[k*columns.length+i]=values[k];
+        }
+        previous=columns;
+      }
+      animate(node,'weights',weights,'SCALAR');
     }
     json.animations.push({name:range.name,channels,samplers});
   }
@@ -280,6 +294,7 @@ function fbx(rows,times,rig){
     if(!rig)return;
     const doubles=v=>({array:Float64Array.from(v)}),cm=v=>v*100;
     const matrix=p=>doubles(new T.Matrix4().makeTranslation(...p.map(cm)).toArray());
+    let silent;
     const bind=new Map();
     for(const [r,id] of models)if(r.bind)bind.set(id,r.bind);
     for(const [n,m] of rig.meshes.entries()){
@@ -339,7 +354,8 @@ function fbx(rows,times,rig){
           const curve=object('AnimationCurve','','',()=>{
             node('Default',[real(0)]);node('KeyVer',[u32(4008)]);
             node('KeyTime',[{data:ticks,length:ticks.length,byteLength:ticks.byteLength}]);
-            node('KeyValueFloat',[Float32Array.from(s.values,cm)]);
+            // Muted shapes still need zero influence on every frame.
+            node('KeyValueFloat',[rig.shapeValues.get(s.id)??(silent??=new Float32Array(times.length))]);
             node('KeyAttrFlags',[Int32Array.of(4)]);node('KeyAttrDataFloat',[Float32Array.of(0,0,0,0)]);node('KeyAttrRefCount',[Int32Array.of(ticks.length)]);
           });
           link(curve,channel,'d|DeformPercent');

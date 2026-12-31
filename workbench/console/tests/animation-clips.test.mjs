@@ -92,3 +92,46 @@ test('baked local joints follow the solved pose across export batch boundaries',
     if(frame>1)assert.ok(actual.dot(new T.Quaternion().fromArray(rotations,4*(frame-2)))>=0);
   }
 });
+
+test('split primitives share only matching morph columns, including muted channels and fresh clip clocks',async()=>{
+  const root=new T.Group();
+  const clip={start:1,end:140,fps:30,tracks:[],shapes:[],clips:[
+    {name:'Second',start:71,end:140},{name:'First',start:1,end:70},{name:'Short',start:65,end:66}
+  ]};
+  for(const object of ['Left','Right']){
+    const group=new T.Group();group.name=object;group.userData.modelingObject=object;
+    group.add(new T.Mesh(new T.PlaneGeometry()),new T.Mesh(new T.PlaneGeometry()));root.add(group);
+    for(let i=0;i<2;i++){
+      const id=object+i,muted=object==='Left'?i===1:i===0;
+      clip.shapes.push({id,name:id,object,deltas:{0:[.1,0,0],4:[.1,0,0]}});
+      clip.tracks.push({kind:'shape',target:id,muted,keys:[key(1,0),key(140,1)]});
+    }
+  }
+  const file=await writeMotion(clip,'gltf',bindData(root,clip));
+  const model=JSON.parse(await file.text());
+  const buffer=Buffer.from(model.buffers[0].uri.split(',')[1],'base64');
+  for(const [i,animation] of model.animations.entries()){
+    const {start,end}=clip.clips[i];
+    assert.equal(animation.channels.length,4);
+    for(const {target,sampler} of animation.channels){
+      const output=model.accessors[animation.samplers[sampler].output];
+      assert.equal(output.count,(end-start+1)*2);
+      const at=model.bufferViews[output.bufferView].byteOffset;
+      const active=model.nodes[target.node].name==='Left'?0:1;
+      for(let k=0;k<=end-start;k++){
+        assert.equal(buffer.readFloatLE(at+8*k+4*active),Math.fround((start+k-1)/139));
+        assert.equal(buffer.readFloatLE(at+8*k+4*(1-active)),0);
+      }
+    }
+  }
+
+  const {FBXLoader}=await import('three/addons/loaders/FBXLoader.js');
+  const fbx=await writeMotion(clip,'fbx',bindData(root,clip));
+  const [animation]=new FBXLoader().parse(await fbx.arrayBuffer(),'').animations;
+  assert.equal(animation.tracks.length,8);
+  for(const {name,values} of animation.tracks){
+    const active=name.startsWith('Left')?name.endsWith('[0]'):name.endsWith('[1]');
+    assert.equal(values.length,clip.end);
+    for(const k of [0,63,64,65,127,128,139])assert.ok(Math.abs(values[k]-(active?k/139:0))<1e-7);
+  }
+});

@@ -87,7 +87,6 @@ export function prepareRig(data,clip,rows,shapeValues){
   const parents=new Map();
   for(const m of meshes){
     m.parent=objects.get(m.name)||root;
-    for(const shape of m.shapes)shape.values=shapeValues.get(shape.id);
     for(const pair of m.weights)for(const [id] of pair){
       let joint=joints.get(id);while(joint.parent?.bind)joint=joint.parent;
       if(parents.has(joint)&&parents.get(joint)!==m.parent)throw Error('共享骨架的零件存在独立物体变换，请先将变换烘焙到骨骼');
@@ -95,7 +94,7 @@ export function prepareRig(data,clip,rows,shapeValues){
     }
   }
   for(const j of joints.values())if(!j.parent)j.parent=parents.get(j)||root;
-  return {meshes,joints};
+  return {meshes,joints,shapeValues};
 }
 
 // The hierarchy stays fixed across clips. Only the sampled arrays change.
