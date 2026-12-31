@@ -280,9 +280,34 @@ export function withCurveHandle(track,frame,axis,side,handle){
   return {...track,keys};
 }
 
+// A vertical graph drag does not split or move any channels in time.
+// Keep the normal merge rules for sparse keys, handles and partial rows.
+function shiftGraphValues(clip,ids,index,delta){
+  const [kind,target]=JSON.parse(ids.values().next().value);
+  const t=clip.tracks.find(t=>t.kind===kind&&t.target===target);
+  if(!t||t.locked||ids.size*8<t.keys.length||index<0||index>=t.keys[0]?.values.length)return;
+  const selected=new Set(),keys=t.keys.slice();
+  for(let j=0;j<keys.length;j++){
+    const k=keys[j],id=keyId(t,k.frame,index);
+    if(!ids.has(id))continue;
+    if(k.values.length<=1||'channels' in k||'curves' in k||'ease' in k)return;
+    const value=k.values[index]+delta;
+    if(!Number.isFinite(value))return;
+    keys[j]={...k,values:k.values.with(index,value)};
+    selected.add(id);
+  }
+  if(selected.size!==ids.size)return;
+  return {next:{...clip,tracks:clip.tracks.map(row=>row===t?{...t,keys}:row)},selected};
+}
+
 // Keep the calculation identical for an interactive preview, a keyboard
 // duplicate and the committed project. Clipboard contents stay untouched.
 export function editSelectedKeys(clip,ids,opts){
+  if(ids?.size>=32&&opts.offset===0&&opts.value==null&&Number.isFinite(opts.valueOffset)&&Number.isInteger(opts.index)&&
+     !opts.duplicate&&!opts.clipboard&&!opts.remove&&opts.scale==null&&opts.pivot==null){
+    const shifted=shiftGraphValues(clip,ids,opts.index,opts.valueOffset);
+    if(shifted)return shifted;
+  }
   if(opts.duplicate)opts={...opts,clipboard:splitKeys(clip,ids,true).picked};
   return arrangeKeys(clip,ids,opts);
 }

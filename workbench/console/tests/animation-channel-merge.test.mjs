@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {arrangeKeys,channelKey,keyId,splitKeys,withCurveHandle} from '../public/animation-keys.mjs';
+import {arrangeKeys,editSelectedKeys,channelKey,keyId,splitKeys,withCurveHandle} from '../public/animation-keys.mjs';
 import {sampleAnimation} from '../public/paint-delivery-options.mjs';
 
 const camera=lane=>({kind:'camera',target:'view',keys:lane});
@@ -82,4 +82,28 @@ test('legacy percentage easing and an incoming-only handle do not leak across ch
   const result=arrangeKeys(ref,new Set([keyId(held,1,0)]),{offset:12}).next;
   for(let n=1;n<=25;n++)close(at(result,n)[1],at(ref,n)[1]);
   close(at(result,19)[0],.7625);
+});
+
+test('vertical graph edits preserve grouped, partial and noncontiguous selections',()=>{
+  const original=camera(Array.from({length:128},(_,i)=>({
+    frame:i+1,values:eye(i/4),interpolation:i%3?'linear':'orbit'
+  })));
+  const ids=new Set(original.keys.filter(k=>k.frame%3).reverse().map(k=>keyId(original,k.frame,0)));
+  const opts={offset:0,index:0,valueOffset:-.25};
+  function compare(track,options=opts){
+    const before=clip(track),prior=structuredClone(before);
+    const result=editSelectedKeys(before,ids,options);
+    const expected=arrangeKeys(before,ids,options);
+    assert.deepEqual(result,expected);
+    assert.deepEqual([...result.selected],[...expected.selected]);
+    assert.deepEqual(before,prior);
+  }
+  compare(original);
+  compare(original,{...opts,offset:200});
+  for(const extra of [{channels:[0,2]},{curves:{0:{mode:'linear'}}},{interpolation:'bezier',ease:[.2,.6]}]){
+    compare({...original,keys:original.keys.with(6,{...original.keys[6],...extra})});
+  }
+  assert.throws(()=>editSelectedKeys(clip({...original,locked:true}),ids,opts),/锁定/);
+  ids.add(keyId(original,3,1));
+  assert.throws(()=>editSelectedKeys(clip(original),ids,opts),/通道/);
 });
