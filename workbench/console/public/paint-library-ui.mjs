@@ -229,6 +229,8 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
     const key=JSON.stringify([project,kind,entries,terms,category.value]);
     if(key!==gridKey){
       gridKey=key;
+      // Keep the grid callbacks independent of the document snapshot, including its animation tracks.
+      const assetRoot='/api/projects/'+doc.id+'/paint/assets/';
       const focused=grid.contains(document.activeElement)?document.activeElement.dataset.resourceId:null;
       grid.replaceChildren(...entries.map(([id,item])=>{
         const tile=button('',()=>{if(canEdit())select(kind,id);},item.name);
@@ -239,7 +241,7 @@ export function createPaintLibrary({host,read,write,saveMap,uploadMaps,canEdit,s
           tile.title+=(item.category?' · '+item.category:'')+' · 移动鼠标查看反光';
           tile.ondblclick=()=>{if(canEdit())applyMaterial(id);};
         }else tile.title=item.name+' · 应用于后续笔触';
-        tile.append(resourcePreview(kind,item,asset=>'/api/projects/'+doc.id+'/paint/assets/'+asset),el('span','library-name',item.name));
+        tile.append(resourcePreview(kind,item,asset=>assetRoot+asset),el('span','library-name',item.name));
         return tile;
       }));
       if(!entries.length){
