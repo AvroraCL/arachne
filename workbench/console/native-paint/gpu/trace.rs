@@ -2,6 +2,7 @@
 mod atlas;
 mod hardware;
 mod scene;
+mod sky;
 mod studio;
 use super::{preference, Worker};
 use serde_json::{json, Value};

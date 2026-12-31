@@ -89,6 +89,7 @@ impl Studio {
             ),
             [if ground["enabled"] == true { 1. } else { 0. }, 0., 0., 0.],
         ];
+        super::sky::append(&mut uniforms);
         let gain = number(&lighting["lightStrength"], 1.);
         let angle = number(&lighting["rotation"], 0.).to_radians().sin_cos();
         let mut light = |p: Point,

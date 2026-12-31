@@ -39,9 +39,20 @@ fn sceneHit(o:vec3f,d:vec3f)->Hit{
     }
     return hit;
 }
-fn sky(d:vec3f)->vec3f{
-    let t=0.5*d.y+0.5;
-    return studio[4].xyz*studio[4].w*(0.45+0.55*t*t);
+// Header and inverse-CDF directions are prepared by sky.rs.
+fn skyFactor(d:vec3f)->f32{
+    let y=d.y*studio[7].w-studio[7].z*sqrt(max(0.,1.-d.y*d.y));
+    let t=0.5*y+0.5;
+    return 0.45+0.55*t*t;
+}
+fn skyPdf(d:vec3f,factor:f32)->f32{
+    return factor*studio[7].y*inverseSqrt(max(1e-10,1.-d.y*d.y));
+}
+fn sampleSky(u:f32,v:f32)->vec3f{
+    let row=studio[7].x*u;
+    let i=min(u32(row),u32(studio[7].x)-1u);
+    let angle=normalize(mix(studio[8u+i].xy,studio[9u+i].xy,row-f32(i)));
+    return vec3f(angle.x*cos(v),angle.y,angle.x*sin(v));
 }
 fn frame(n:vec3f)->mat3x3f{
     let u=normalize(cross(select(vec3f(0,1,0),vec3f(1,0,0),abs(n.y)>0.99),n));
@@ -70,7 +81,16 @@ fn evaluate(s:Surface,v:vec3f,l:vec3f,p:f32)->vec4f{
     let gl=masking(nl,a2);
     let g=gv*gl/max(1e-7,gv+gl-gv*gl);
     let spec=f*d*g/(4.*nv);
-    let diffuse=(1.-f)*s.base*(1.-s.metal)*nl/PI;
+    // Workbench Disney diffuse scattering, with default dielectric IOR 1.5.
+    let transmitted=sqrt(1.25+vh*vh);
+    let rs=(vh-transmitted)/(vh+transmitted);
+    let rp=(2.25*vh-transmitted)/(2.25*vh+transmitted);
+    let reflected=mix(0.5*(rs*rs+rp*rp),0.04+0.96*pow(max(0.,1.-vh),5.),s.metal);
+    let fl=pow(max(0.,1.-nl),5.);
+    let fv=pow(max(0.,1.-nv),5.);
+    let rr=0.5+2.*alpha*fl*fl;
+    let scatter=(1.-0.5*fl)*(1.-0.5*fv)+rr*(fl+fv+fl*fv*(rr-1.));
+    let diffuse=(1.-reflected)*s.base*(1.-s.metal)*nl*scatter/PI;
     return vec4f(diffuse+spec,mix(nl/PI,d*gv/(4.*nv),p));
 }
 fn powerWeight(a:f32,b:f32)->f32{return a*a/max(1e-20,a*a+b*b);}
@@ -90,12 +110,15 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
     var throughput=vec3f(1);
     var total=vec3f(0);
     var lastPdf=0.;
-    let count=(arrayLength(&studio)-7u)/4u;
+    var indirectAo=1.;
+    let firstLight=9u+u32(studio[7].x);
+    let count=(arrayLength(&studio)-firstLight)/4u;
+    let choices=count+select(0u,1u,studio[4].w>0.&&any(studio[4].xyz>vec3f(0.)));
     for(var depth=0u;depth<config.w;depth++){
         let hit=sceneHit(o,d);
         // Pair explicit area-light sampling with BSDF paths hitting an emitter.
         if(depth>0u){
-            for(var k=7u;k<arrayLength(&studio);k+=4u){
+            for(var k=firstLight;k<arrayLength(&studio);k+=4u){
                 let pos=studio[k];
                 if(pos.w!=0.){continue;}
                 let normal=normalize(pos.xyz);
@@ -107,13 +130,19 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
                 let u=studio[k+2u].xyz;
                 let v=studio[k+3u].xyz;
                 if(abs(dot(q,u))<=0.5*dot(u,u)&&abs(dot(q,v))<=0.5*dot(v,v)){
-                    let pdf=dist*dist/(cosine*length(cross(u,v))*f32(count));
+                    let pdf=dist*dist/(cosine*length(cross(u,v))*f32(choices));
                     total+=throughput*studio[k+1u].xyz*studio[k+1u].w*powerWeight(lastPdf,pdf);
                 }
             }
         }
+        // Ambient occlusion attenuates indirect paths, never the emitter
+        // intersections above or their paired direct-light samples.
+        throughput*=indirectAo;
         if(hit.id==MISS){
-            return total+throughput*select(sky(d),studio[4].xyz,depth==0u);
+            if(depth==0u){return studio[4].xyz;}
+            let factor=skyFactor(d);
+            let w=powerWeight(lastPdf,skyPdf(d,factor)/max(1.,f32(choices)));
+            return total+throughput*studio[4].xyz*(studio[4].w*factor*w);
         }
         var face=vec3f(0,1,0);
         var s=Surface(studio[5].xyz,0.,face,0.78,vec3f(0),1.);
@@ -140,8 +169,19 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
         o=point+face*1.5e-5;
         total+=throughput*s.emission;
         let last=depth+1u==config.w;
-        if(count!=0u){
-            let k=7u+4u*min(count-1u,u32(rand()*f32(count)));
+        let phi=2.*PI*rand();
+        let r=rand();
+        let spec=rand()<p;
+        let a=s.rough*s.rough;
+        let basis=frame(s.n);
+        var outgoing=basis*vec3f(cos(phi)*sqrt(r),sin(phi)*sqrt(r),sqrt(1.-r));
+        if(spec){outgoing=reflect(d,visibleNormal(basis,-d,a,r,phi));}
+        // The reference launches its shadow ray on the side selected by
+        // the scatter. For opaque surfaces a below-face sample is blocked.
+        if(dot(outgoing,face)<=0.){break;}
+        let slot=u32(rand()*f32(choices));
+        if(slot<count){
+            let k=firstLight+4u*slot;
             let pos=studio[k];
             let c=studio[k+1u];
             let u=studio[k+2u];
@@ -154,28 +194,29 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
             let cosine=dot(normalize(pos.xyz),l);
             if(dot(l,s.n)>0.&&dot(l,face)>0.&&sceneHit(o,l).t>=sqrt(distance2)){
                 let bsdf=evaluate(s,-d,l,p);
-                var gain=f32(count)/distance2;
+                var gain=f32(choices)/distance2;
                 if(pos.w==0.){
                     let invPdf=gain*max(0.,cosine)*length(cross(u.xyz,v.xyz));
-                    gain=invPdf*select(powerWeight(1.,bsdf.w*invPdf),1.,last);
-                }else if(pos.w==1.){gain=f32(count);}
+                    gain=invPdf*powerWeight(1.,bsdf.w*invPdf);
+                }else if(pos.w==1.){gain=f32(choices);}
                 else if(pos.w==3.){gain*=smoothstep(u.w,max(u.w+1e-6,v.w),cosine);}
                 total+=throughput*bsdf.xyz*c.xyz*c.w*gain;
             }
+        }else if(slot<choices){
+            let l=sampleSky(rand(),2.*PI*rand());
+            if(dot(l,face)>0.&&dot(l,s.n)>0.&&sceneHit(o,l).id==MISS){
+                let bsdf=evaluate(s,-d,l,p);
+                let factor=skyFactor(l);
+                let pdf=skyPdf(l,factor)/f32(choices);
+                total+=throughput*bsdf.xyz*studio[4].xyz*(studio[4].w*factor*s.ao*powerWeight(pdf,bsdf.w)/pdf);
+            }
         }
-        if(last){break;}
-        let phi=2.*PI*rand();
-        let r=rand();
-        let spec=rand()<p;
-        let a=s.rough*s.rough;
-        let basis=frame(s.n);
-        var l=basis*vec3f(cos(phi)*sqrt(r),sin(phi)*sqrt(r),sqrt(1.-r));
-        if(spec){l=reflect(d,visibleNormal(basis,-d,a,r,phi));}
-        if(dot(l,face)<=0.||dot(l,s.n)<=0.){break;}
-        let bsdf=evaluate(s,-d,l,p);
+        if(last||dot(outgoing,s.n)<=0.){break;}
+        let bsdf=evaluate(s,-d,outgoing,p);
         lastPdf=bsdf.w;
-        throughput*=bsdf.xyz*s.ao/max(1e-8,lastPdf);
-        d=l;
+        indirectAo=s.ao;
+        throughput*=bsdf.xyz/max(1e-8,lastPdf);
+        d=outgoing;
     }
     return total;
 }
