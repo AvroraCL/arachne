@@ -1058,7 +1058,7 @@ export function visitModelEditElements(geometry, topology, kind, filter, visit){
 }
 
 const editActions={add:0,extend:1,subtract:2,invert:3,toggle:5,intersect:6};
-export function createModelEditSelection(resolveItem,resolveTargets,entryKind){
+export function createModelEditSelection(resolveItem,resolveTargets,entryKind,meshes){
   let handle=0,snapshot=null;
   function allocate(){
     requireKernel();
@@ -1068,23 +1068,52 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind){
     if(handle)kernel.reset_model_edit_selection(handle,action);
     snapshot=null;
   }
-  function resolved(){
+  // Only compactRuns reads these borrowed rows directly. Copy them before
+  // resolving faces or returning to callers that may grow kernel memory.
+  function currentRows(){
+    const count=handle&&kernel.model_edit_selection_size(handle);
+    if(!count)return null;
+    const pointer=kernel.model_edit_selection_items(handle);
+    return new Uint32Array(kernel.memory.buffer,pointer,count*4);
+  }
+  function resolved(records){
     const state=snapshot??={};
     if(state.items)return state;
-    const count=handle&&kernel.model_edit_selection_size(handle);
-    if(!count){state.items=[];return state;}
-    const pointer=kernel.model_edit_selection_items(handle);
-    const packed=new Uint32Array(kernel.memory.buffer,pointer,count*4).slice();
+    const rows=(records??currentRows())?.slice();
+    if(!rows){state.items=[];return state;}
     const result=[];
-    for(let i=0;i<packed.length;i+=4)
-      result.push(resolveItem(packed[i],packed[i+1],packed[i+2],packed[i+3]));
+    for(let i=0;i<rows.length;i+=4)
+      result.push(resolveItem(rows[i],rows[i+1],rows[i+2],rows[i+3]));
     state.items=result;
     return state;
   }
+  function compactRuns(rows){
+    // Vertex and edge records already contain local indices. Faces still
+    // need topology lookups to expand authored polygons into triangles.
+    for(let i=1;i<rows.length;i+=4)if(rows[i]>1)return;
+    const groups=[];
+    for(let start=0;start<rows.length;){
+      const mesh=rows[start],kind=rows[start+1];
+      let end=start+4;
+      while(end<rows.length&&rows[end]===mesh&&rows[end+1]===kind)end+=4;
+      const indices=new Uint32Array((end-start)/4*(1+kind));
+      for(let i=0;start<end;start+=4){
+        indices[i++]=rows[start+2];
+        if(kind)indices[i++]=rows[start+3];
+      }
+      groups.push({mesh:meshes[mesh],kind:kind?'edge':'vertex',indices});
+    }
+    return groups;
+  }
+
   function runs(){
-    const state=resolved(),items=state.items;
-    if(!entryKind)return items;
+    if(!entryKind)return resolved().items;
+    const state=snapshot??={};
     if(state.runs)return state.runs;
+    const rows=meshes&&!state.items?currentRows():null;
+    const compact=rows&&compactRuns(rows);
+    if(compact)return state.runs=compact;
+    const items=resolved(rows).items;
     // Only merge consecutive entries, preserving transparent draw order
     // and the first representative when an authored vertex has UV splits.
     const groups=[];
@@ -1107,12 +1136,7 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind){
 
   return {
     get size(){return handle&&kernel.model_edit_selection_size(handle);},
-    packed(){
-      const count=this.size;
-      if(!count)return null;
-      const at=kernel.model_edit_selection_items(handle);
-      return new Uint32Array(kernel.memory.buffer,at,count*4).slice();
-    },
+    packed(){return currentRows()?.slice()??null;},
     key(){
       if(!this.size)return '0';
       // Pointer updates report the same selection throughout a transform.
@@ -1125,7 +1149,7 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind){
     targets(){
       // Each selection mutation replaces the snapshot, even when swapping
       // UV seam representatives leaves the authored selection key unchanged.
-      const state=resolved();
+      const state=snapshot??={};
       const targets=state.targets??=resolveTargets(runs());
       return targets.map(({mesh,vertices})=>({mesh,vertices:vertices.slice()}));
     },

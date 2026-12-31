@@ -58,7 +58,7 @@ export function createPaintModeling(report, project = {}) {
     const start=3*a;
     return {mesh,triangle:a,indices:mesh.geometry.index?.array.subarray(start,start+3)??[start,start+1,start+2]};
   };
-  const selected=createModelEditSelection(resolveSelection,resolveTargets,entryKind);
+  const selected=createModelEditSelection(resolveSelection,resolveTargets,entryKind,meshes);
   const welds = new WeakMap(), materialSlots = new WeakMap();
   const point = new THREE.Vector3();
   const raycaster = new THREE.Raycaster();

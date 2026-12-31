@@ -156,6 +156,33 @@ test('edit keys follow owner changes without resolving vertex arrays',()=>{
   }finally{selection.dispose();}
 });
 
+test('compact mesh runs read vertex and edge records without expanding every pick',()=>{
+  const meshes=[{},{}];
+  let resolved=0;
+  const selection=createModelEditSelection((mesh,kind,a,b)=>{
+    resolved++;
+    return {mesh:meshes[mesh],indices:kind===0?[a]:kind===1?[a,b]:[a,a+1,a+2]};
+  },runs=>runs.map(({mesh,indices})=>({mesh:meshes.indexOf(mesh),vertices:Array.from(indices)})),
+    row=>row.length===1?'vertex':row.length===2?'edge':'face',meshes);
+  try{
+    selection.addRows(0,9,'edge',[2,1,3,4]);
+    selection.addRows(1,9,'vertex',[7,3]);
+    const runs=selection.runs();
+    assert.deepEqual(runs.map(({mesh,kind,indices})=>[meshes.indexOf(mesh),kind,...indices]),[
+      [0,'edge',2,1,3,4],[1,'vertex',7,3]
+    ]);
+    assert.deepEqual(selection.targets(),[{mesh:0,vertices:[2,1,3,4]},{mesh:1,vertices:[7,3]}]);
+    assert.equal(resolved,0);
+    const packed=selection.packed();
+    selection.clear();
+    selection.addRows(0,9,'face',[12]);
+    assert.deepEqual([...selection.runs()[0].indices],[12,13,14]);
+    assert.equal(resolved,1);
+    assert.deepEqual([...packed.subarray(0,4)],[0,1,2,1]);
+    assert.deepEqual([...runs[0].indices],[2,1,3,4]);
+  }finally{selection.dispose();}
+});
+
 test('overlay runs share ordered rows with transform targets until the selection changes',()=>{
   let passed;
   const selection=createModelEditSelection((mesh,kind,a,b)=>({
