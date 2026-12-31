@@ -308,3 +308,93 @@ fn marked_half_edges_follow_exact_origins_and_keep_orientation() {
     );
     assert_eq!(&masks[..n], &[3, 3, 1, 2, 3]);
 }
+
+/// Accumulate one unnormalized fan normal per polygon, in face order.
+/// Each polygon starts with its corner count followed by (id, x, y, z).
+///
+/// # Safety
+/// The input has length initialized f64s. The disjoint vertex sums start
+/// at zero and remain writable across all batches, including the last.
+#[no_mangle]
+pub unsafe extern "C" fn edit_weighted_normals(
+    input: *const f64,
+    length: usize,
+    output: *mut Point,
+    vertices: usize,
+    last: bool,
+) -> bool {
+    let mut data = unsafe { slice::from_raw_parts(input, length) };
+    let sums = unsafe { slice::from_raw_parts_mut(output, vertices) };
+    let xyz = |p: &[f64; 4]| [p[1], p[2], p[3]];
+    while let Some((&size, rest)) = data.split_first() {
+        let n = size as usize;
+        if n < 3 || n as f64 != size || n > rest.len() / 4 {
+            return false;
+        }
+        let (face, tail) = rest.split_at(n * 4);
+        data = tail;
+        let corners = face.as_chunks::<4>().0;
+        let origin = xyz(&corners[0]);
+        let mut edge = difference(xyz(&corners[1]), origin);
+        let mut normal = [0.; 3];
+        for corner in &corners[2..] {
+            let next = difference(xyz(corner), origin);
+            let area = cross(edge, next);
+            for i in 0..3 {
+                normal[i] += area[i];
+            }
+            edge = next;
+        }
+        for c in corners {
+            let id = c[0] as usize;
+            if id >= vertices || id as f64 != c[0] {
+                return false;
+            }
+            for i in 0..3 {
+                sums[id][i] += normal[i];
+            }
+        }
+    }
+    if last {
+        for n in sums {
+            let length = dot(*n, *n).sqrt();
+            if !length.is_finite() {
+                return false;
+            }
+            if length > 0. {
+                let scale = 1. / length;
+                *n = n.map(|x| x * scale);
+            }
+        }
+    }
+    true
+}
+
+#[test]
+fn weighted_normals_span_batches_and_reject_partial_polygons() {
+    let quad = [
+        4., 0., 0., 0., 0., 1., 1., 0., 0., 2., 1., 1., 0., 3., 0., 1., 0.,
+    ];
+    let side = [3., 0., 0., 0., 0., 4., 0., 0., 1., 1., 1., 0., 0.];
+    let mut sums = [[0.; 3]; 5];
+    let mut run = |data: &[f64], last| unsafe {
+        edit_weighted_normals(
+            data.as_ptr(),
+            data.len(),
+            sums.as_mut_ptr(),
+            sums.len(),
+            last,
+        )
+    };
+    assert!(!run(&quad[..16], false));
+    assert!(!run(
+        &[3., 9., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1., 1.],
+        false
+    ));
+    assert!(run(&quad, false));
+    assert!(run(&side, true));
+    assert_eq!(sums[0], [0., 1. / 5f64.sqrt(), 2. / 5f64.sqrt()]);
+    assert_eq!(sums[0], sums[1]);
+    assert_eq!(sums[2], [0., 0., 1.]);
+    assert_eq!(sums[4], [0., 1., 0.]);
+}

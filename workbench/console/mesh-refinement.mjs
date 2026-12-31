@@ -1,6 +1,6 @@
 import {subdivisionInput} from './mesh-subdivision-cage.mjs';
 import {refineCornerData} from './mesh-corner-data.mjs';
-import {capacity} from './public/uv-selection-geometry.mjs';
+import {capacity,weightedEditNormals} from './public/uv-selection-geometry.mjs';
 import {combinePrimitives} from './mesh-boolean.mjs';
 import {spawnSync} from 'node:child_process';
 import {Vector2,Vector3} from 'three';
@@ -127,7 +127,8 @@ export function editNormals(mesh,op){
   if(selection&&(!selection.size||selection.has(undefined)))throw Error('请选择有效面');
   const weighted=new Map(),axis=op.axis&&new Vector3(...op.axis).normalize();
   if(axis&&!axis.lengthSq())throw Error('法线方向不能为零');
-  if(!axis)for(const face of mesh.faces.values()){
+  const normals=!axis&&weightedEditNormals(mesh);
+  if(!axis&&!normals)for(const face of mesh.faces.values()){
     const n=new Vector3(),a=face[0].p;
     for(let i=1;i+1<face.length;i++)n.add(face[i].p.clone().sub(a).cross(face[i+1].p.clone().sub(a)));
     for(const {id} of face){
@@ -138,7 +139,7 @@ export function editNormals(mesh,op){
   for(const [id,face] of mesh.faces){
     if(selection&&!selection.has(id))continue;
     const next=face.map(c=>{
-      const n=axis?.clone()??weighted.get(c.id).clone().normalize();
+      const n=normals?new Vector3().fromArray(normals,3*c.id):axis?.clone()??weighted.get(c.id).clone().normalize();
       return {...c,n:n.lengthSq()?n:polygonNormal(face)};
     });
     next.sourceTriangles=face.sourceTriangles;mesh.faces.set(id,next);

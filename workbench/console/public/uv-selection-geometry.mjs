@@ -3443,6 +3443,32 @@ export function visitMarkedEdges(mesh,origins,limit,visit){
   return true;
 }
 
+// The returned f64 normals borrow the shared scratch space until the
+// next kernel call. Sparse IDs and oversized polygons use the JS path.
+export function weightedEditNormals(mesh){
+  const n=mesh.nextVertex;
+  if(!kernel?.edit_weighted_normals||mesh.faces.size<64||!Number.isSafeInteger(n)||n<1||n>12*mesh.faces.size)return;
+  const batch=Math.max(4096,Math.min(32768,coordinateCapacity-n*3));
+  const data=coordinates(batch+n*3),ptr=data.byteOffset,normals=data.subarray(batch);
+  normals.fill(0);
+  let k=0;
+  const flush=last=>kernel.edit_weighted_normals(ptr,k,ptr+batch*8,n,last);
+  for(const face of mesh.faces.values()){
+    const size=1+face.length*4;
+    if(size>batch)return;
+    if(k+size>batch){
+      if(!flush(false))return;
+      k=0;
+    }
+    data[k++]=face.length;
+    for(const {id,p} of face){
+      if((id>>>0)!==id)return;
+      data[k++]=id;data[k++]=p.x;data[k++]=p.y;data[k++]=p.z;
+    }
+  }
+  if(flush(true))return normals;
+}
+
 export function editVertexIds(xyz){
   if(!xyz.length||xyz.length%3)throw Error("网格坐标数量无效");
   const count=xyz.length/3;
