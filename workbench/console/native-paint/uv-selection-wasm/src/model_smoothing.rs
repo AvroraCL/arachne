@@ -95,6 +95,30 @@ pub(super) struct Step {
     targets: Vec<Target>,
 }
 
+// Keep ordinary mesh-local IDs directly addressable. Bound the table
+// by the selection, never by imported IDs (which can span all of u32).
+struct Rows {
+    dense: Vec<Option<u32>>,
+    sparse: HashMap<u32, u32>,
+}
+
+impl Rows {
+    fn get(&self, id: u32) -> Option<u32> {
+        match self.dense.get(id as usize) {
+            Some(row) => *row,
+            None => self.sparse.get(&id).copied(),
+        }
+    }
+
+    fn row(&mut self, id: u32, create: impl FnOnce() -> u32) -> u32 {
+        if let Some(slot) = self.dense.get_mut(id as usize) {
+            *slot.get_or_insert_with(create)
+        } else {
+            *self.sparse.entry(id).or_insert_with(create)
+        }
+    }
+}
+
 pub(super) fn plan(
     words: &[u32],
     positions: &[Point],
@@ -112,7 +136,24 @@ pub(super) fn plan(
         return Err("请输入有效的平滑参数并选择至少一个轴");
     }
     let (primitives, selected) = primitives(words, positions, None)?;
-    let mut slots = HashMap::new();
+    let mut slots = Rows {
+        dense: vec![None; selected.len()],
+        sparse: HashMap::new(),
+    };
+    // A partial pick still tests every triangle. Cache its membership
+    // independently of the row table, with a sparse fallback for global IDs.
+    let mut picked = vec![false; positions.len()];
+    for &id in &selected {
+        if let Some(value) = picked.get_mut(id as usize) {
+            *value = true;
+        }
+    }
+    let is_selected = |id: u32| {
+        picked
+            .get(id as usize)
+            .copied()
+            .unwrap_or_else(|| selected.contains(&id))
+    };
     let mut points = Vec::new();
     let mut mask = Vec::new();
     let mut triangles = Vec::new();
@@ -136,16 +177,16 @@ pub(super) fn plan(
                     *table.get(corners[1] as usize).ok_or(INVALID)?,
                     *table.get(corners[2] as usize).ok_or(INVALID)?,
                 ];
-                if !ids.iter().any(|id| selected.contains(id)) {
+                if !ids.iter().any(|&id| is_selected(id)) {
                     continue;
                 }
                 touches_selection = true;
                 let dense = std::array::from_fn(|index| {
                     let id = ids[index];
-                    *slots.entry(id).or_insert_with(|| {
+                    slots.row(id, || {
                         let row = points.len() as u32;
                         points.push(primitive.positions[corners[index] as usize]);
-                        mask.push(u8::from(selected.contains(&id)));
+                        mask.push(u8::from(is_selected(id)));
                         row
                     })
                 });
@@ -155,7 +196,7 @@ pub(super) fn plan(
                 for &[a, b] in boundary {
                     let a = *primitive.ids.get(a as usize).ok_or(INVALID)?;
                     let b = *primitive.ids.get(b as usize).ok_or(INVALID)?;
-                    if a != b && (selected.contains(&a) || selected.contains(&b)) {
+                    if a != b && (is_selected(a) || is_selected(b)) {
                         edges.push([a, b]);
                     }
                 }
@@ -173,7 +214,7 @@ pub(super) fn plan(
         return Ok(step);
     }
     for id in edges.as_flattened_mut() {
-        *id = *slots.get(id).ok_or(INVALID)?;
+        *id = slots.get(*id).ok_or(INVALID)?;
     }
     let settings = Settings {
         factor,
@@ -183,23 +224,23 @@ pub(super) fn plan(
     };
     let smoothed = smooth_model_vertices(&points, &mask, &edges, &triangles, settings)
         .ok_or("平滑会折叠部分面，请减小系数或重复次数")?;
-    let changed: HashMap<_, _> = selected
-        .into_iter()
-        .filter_map(|id| {
-            let row = *slots.get(&id)? as usize;
-            (points[row] != smoothed[row]).then_some((id, smoothed[row]))
-        })
-        .collect();
     for primitive in primitives {
         let mut target = Target {
             mesh: primitive.mesh,
             vertices: Vec::new(),
             positions: Vec::new(),
         };
-        for (row, id) in primitive.ids.iter().enumerate() {
-            if let Some(position) = changed.get(id) {
+        for (row, &id) in primitive.ids.iter().enumerate() {
+            if !is_selected(id) {
+                continue;
+            }
+            let Some(index) = slots.get(id) else {
+                continue;
+            };
+            let index = index as usize;
+            if points[index] != smoothed[index] {
                 target.vertices.push(row as u32);
-                target.positions.extend_from_slice(position);
+                target.positions.extend_from_slice(&smoothed[index]);
             }
         }
         if !target.vertices.is_empty() {
@@ -207,4 +248,34 @@ pub(super) fn plan(
         }
     }
     Ok(step)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dense_and_sparse_ids_share_seam_aliases_without_selecting_neighbors() {
+        let words = [
+            1, 7, 6, 2, 6, 12, // one primitive, two triangular faces
+            0, u32::MAX - 1, 2, 0, 2, 3, // logical IDs, with a split seam
+            1, 3, 2, 6, // cumulative triangle and edge counts
+            0, 1, 2, 3, 4, 5, // triangles
+            0, 1, 1, 2, 2, 0, 3, 4, 4, 5, 5, 3, // boundaries
+            7, 2, 0, 1, // select logical vertices 0 and MAX - 1
+        ];
+        let points = [
+            [0., 0., 0.],
+            [2., 0., 0.],
+            [2., 2., 0.],
+            [0., 0., 0.],
+            [2., 2., 0.],
+            [0., 2., 0.],
+        ];
+        let result = plan(&words, &points, 0.5, 1., 1, false).unwrap();
+        let x = f64::from(2.0f32 / 3.);
+        assert_eq!(result.targets.len(), 1);
+        assert_eq!(result.targets[0].vertices, [0, 1, 3]);
+        assert_eq!(result.targets[0].positions, [x, 0., 0., 1.5, 0., 0., x, 0., 0.]);
+    }
 }
