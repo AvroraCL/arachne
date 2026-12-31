@@ -2,12 +2,11 @@
 
 use crate::file_hash::sha256_reader;
 use crate::glb_header::json_chunk_size;
-use crate::glb_registration::Object;
-use crate::model_binding::bind_steps;
+use crate::model_binding::{bind_parsed, Step};
 use crate::model_state;
-use crate::model_transform::Step;
 use crate::registered_viewport;
 use crate::render_scene_info;
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{value::RawValue, Value};
 use std::collections::BTreeSet;
@@ -103,9 +102,11 @@ struct Modeling<'a> {
     binding: &'a str,
     model_sha256: &'a str,
     steps: Vec<Step>,
+    #[serde(borrow)]
+    native_steps: Option<&'a RawValue>,
 }
 
-fn bound_model(request: Request<'_>) -> Result<Object> {
+fn bound_model(request: Request<'_>) -> Result<Vec<u8>> {
     let raw = request.modeling.get().as_bytes();
     if !model_state::validate(raw, true) {
         return Err(model_state::INVALID.into());
@@ -123,30 +124,38 @@ fn bound_model(request: Request<'_>) -> Result<Object> {
     if sha != state.model_sha256 {
         return Err(model_state::INVALID.into());
     }
-    let topology = if state
-        .steps
-        .iter()
-        .any(|step| step.targets.iter().any(|target| target.mesh.is_some()))
-    {
+    let topology = if state.steps.iter().any(Step::needs_topology) {
         read_topology(folder, &sha)?
     } else {
         Vec::new()
     };
-    let native = bind_steps(raw, &metadata, &topology)?;
-    let mut document: Object = serde_json::from_slice(raw)?;
-    let native: Box<RawValue> = serde_json::from_slice(&native)?;
-    let pending = document.insert("nativeSteps".into(), native).is_none();
-    if pending && !model_state::validate(&serde_json::to_vec(&document)?, false) {
+    let native = bind_parsed(
+        state.steps,
+        Some(state.model_sha256),
+        state.native_steps,
+        &metadata,
+        &topology,
+    )?;
+    // Keep step arrays borrowed, including any extension fields. Validate the
+    // exact bytes we will write instead of serializing the bound history twice.
+    let mut document: IndexMap<String, &RawValue> = serde_json::from_slice(raw)?;
+    let pending = document
+        .insert("nativeSteps".into(), serde_json::from_slice(&native)?)
+        .is_none();
+    let extra = if pending { native.len() + br#","nativeSteps":"#.len() } else { 0 };
+    let mut bytes = Vec::with_capacity(raw.len() + extra);
+    serde_json::to_writer(&mut bytes, &document)?;
+    if pending && !model_state::validate(&bytes, false) {
         return Err(model_state::INVALID.into());
     }
-    Ok(document)
+    Ok(bytes)
 }
 
 pub fn write_bound_model(mut input: impl Read, mut output: impl Write) -> Result<()> {
     let mut bytes = Vec::new();
     input.read_to_end(&mut bytes)?;
     let request = serde_json::from_slice(&bytes).map_err(|_| model_state::INVALID)?;
-    serde_json::to_writer(&mut output, &bound_model(request)?)?;
+    output.write_all(&bound_model(request)?)?;
     output.flush()?;
     Ok(())
 }

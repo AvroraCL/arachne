@@ -7,6 +7,8 @@ import path from 'node:path';
 import {Group,Mesh,BufferAttribute,BufferGeometry,Float32BufferAttribute,InterleavedBuffer,InterleavedBufferAttribute,Matrix4,Vector3,Box3,Color,Path,Shape,Raycaster} from 'three';
 import {applyModelState,captureModelHistory,replayModelVertices} from '../public/paint-model-state.mjs';
 import {nativeModelSteps,validateModelState,modelFingerprint} from '../project-model.mjs';
+import {bindModelFile} from '../model-binding.mjs';
+import {writer} from '../mesh-glb.mjs';
 import {bindingFingerprint} from '../demo-source.mjs';
 import {modelCacheCommand,planProjectViewport,readViewportFiles} from '../project-transaction.mjs';
 import {primitiveTopology} from '../public/paint-model-topology.mjs';
@@ -264,6 +266,33 @@ test('native history keeps first-seen vertex order across split and instanced me
     native[1].targets[0].object='left';
     assert.throws(()=>check(native),/网格目标或共享顶点/);
   }
+});
+test('file binding retains draft fields and rechecks supplied native steps against the registered file',async t=>{
+  const folder=await mkdtemp(path.join(os.tmpdir(),'arachne-model-binding-'));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const file=path.join(folder,'model.glb');
+  const glb={asset:{version:'2.0'},buffers:[{}],bufferViews:[],accessors:[],nodes:[{name:'wing',mesh:0}],
+    scenes:[{nodes:[0]}],meshes:[{primitives:[{attributes:{POSITION:0}}]}]};
+  const out=writer(glb,Buffer.alloc(0));
+  out.attribute([0,0,0,1,0,0,0,1,0],'VEC3',5126);
+  const bytes=out.finish(),sha=createHash('sha256').update(bytes).digest('hex'),binding='b'.repeat(32);
+  await writeFile(file,bytes);
+  await writeFile(path.join(folder,'metadata.json'),JSON.stringify({
+    source_sha256:sha,uv_before:sha,uv_after:sha,uv_unchanged:true
+  }));
+  await writeFile(path.join(folder,'topology.json'),JSON.stringify({
+    modelSha256:sha,primitives:{'0:0':{vertices:[2,0,1]}}
+  }));
+  const source={file,bindingKey:binding,sourceSha256:sha,glbSource:true};
+  const draft={version:1,binding,modelSha256:sha,steps:[{matrix,targets:[{mesh:0,vertices:[2,0]}]}],label:'测试'};
+  const bound=await bindModelFile(source,draft);
+  assert.deepEqual(bound,{...draft,nativeSteps:[{matrix,targets:[{object:'wing',vertices:[1,2]}]}]});
+  assert.deepEqual(await bindModelFile(source,bound),bound);
+  bound.nativeSteps[0].targets[0].vertices.reverse();
+  await assert.rejects(bindModelFile(source,bound),/网格目标或共享顶点/);
+  bytes[bytes.length-1]^=1;
+  await writeFile(file,bytes);
+  await assert.rejects(bindModelFile(source,draft),/绑定/);
 });
 test('project geometry fingerprint invalidates on changes and rejects singular transforms',()=>{
   const state={version:1,binding:'a'.repeat(32),modelSha256:'b'.repeat(64),

@@ -47,11 +47,18 @@ fn same_native_steps(expected: &Value, actual: &Value) -> bool {
 }
 
 #[derive(Deserialize)]
-struct Step {
+pub(crate) struct Step {
     #[serde(rename = "type")]
     kind: Option<String>,
     matrix: Option<[f64; 16]>,
     targets: Vec<Target>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Step {
+    pub(crate) fn needs_topology(&self) -> bool {
+        self.targets.iter().any(|target| target.mesh.is_some())
+    }
 }
 
 #[derive(Deserialize)]
@@ -360,6 +367,22 @@ fn bind<'a>(
 
 pub(crate) fn bind_steps(request: &[u8], model: &[u8], topology: &[u8]) -> Result<Vec<u8>> {
     let request: Request = serde_json::from_slice(request).map_err(|_| INVALID)?;
+    bind_parsed(
+        request.steps,
+        request.model_sha256.as_deref(),
+        request.native_steps,
+        model,
+        topology,
+    )
+}
+
+pub(crate) fn bind_parsed(
+    steps: Vec<Step>,
+    model_sha256: Option<&str>,
+    native_steps: Option<&RawValue>,
+    model: &[u8],
+    topology: &[u8],
+) -> Result<Vec<u8>> {
     let scene: Scene = serde_json::from_slice(model).map_err(|_| INVALID)?;
     let topology: Topology = if topology.is_empty() {
         Topology::default()
@@ -367,19 +390,18 @@ pub(crate) fn bind_steps(request: &[u8], model: &[u8], topology: &[u8]) -> Resul
         serde_json::from_slice(topology).map_err(|_| MISSING_TOPOLOGY)?
     };
     if !topology.primitives.is_empty()
-        && request.model_sha256.is_some()
-        && request.model_sha256 != topology.model_sha256
+        && model_sha256.is_some()
+        && model_sha256 != topology.model_sha256.as_deref()
     {
         return Err(MISSING_TOPOLOGY);
     }
     let surfaces = surfaces(&scene, &topology)?;
     let mut counts = HashMap::new();
-    let steps = request
-        .steps
+    let steps = steps
         .into_iter()
         .map(|step| bind(step, &scene, &surfaces, &mut counts))
         .collect::<Result<Vec<_>>>()?;
-    if let Some(native) = request.native_steps {
+    if let Some(native) = native_steps {
         // Compare one step at a time: the two full JSON trees would otherwise
         // retain two Values per vertex and position component across all steps.
         let actual: Vec<&RawValue> =
