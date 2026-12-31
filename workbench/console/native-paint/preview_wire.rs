@@ -152,9 +152,28 @@ pub unsafe extern "C" fn arachne_encode_brush_tile_v1(
 
 pub(crate) fn encode_brush_tile(
     window: &BrushWindow, mask: Option<&DrawingMask>,
-    mut render: impl FnMut(u8, &mut [[f32; 4]]) -> Result<(), Box<dyn std::error::Error>>,
+    render: impl FnMut(u8, &mut [[f32; 4]]) -> Result<(), Box<dyn std::error::Error>>,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    if window.flags & (ABOVE | BELOW) != 0
+        && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1)
+    {
+        let colors = 1 + (window.flags & (ABOVE | BELOW)).count_ones() as usize;
+        let masks = (window.flags & (MASK | FEATHER)).count_ones() as usize;
+        let raw_bytes = window.side * window.side * (colors * 4 + masks) * std::mem::size_of::<f32>();
+        let mut wire = crate::parallel_deflate::StreamingGzip::new(raw_bytes);
+        write_brush_tile(window, mask, render, &mut wire)?;
+        return Ok(wire.finish()?);
+    }
     let mut wire = GzEncoder::new(Vec::new(), Compression::new(3));
+    write_brush_tile(window, mask, render, &mut wire)?;
+    Ok(wire.finish()?)
+}
+
+fn write_brush_tile(
+    window: &BrushWindow, mask: Option<&DrawingMask>,
+    mut render: impl FnMut(u8, &mut [[f32; 4]]) -> Result<(), Box<dyn std::error::Error>>,
+    mut wire: impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
     wire.write_all(&u32::from(window.flags).to_le_bytes())?;
     let count = window.size * window.size;
     {
@@ -192,7 +211,7 @@ pub(crate) fn encode_brush_tile(
             }
         }
     }
-    Ok(wire.finish()?)
+    Ok(())
 }
 
 #[repr(C)]

@@ -52,18 +52,23 @@ pub(crate) fn compress<'a>(
 
 // Keep only borrowed slices for the part list. Each worker allocates
 // scratch for a single block, even for an incompressible 4K plane.
-fn gzip_blocks<'a>(planes: Vec<&'a mut [u8]>) -> io::Result<Vec<Block<'a>>> {
+fn gzip_blocks<'a>(
+    planes: Vec<&'a mut [u8]>,
+    block: usize,
+    last: bool,
+) -> io::Result<Vec<Block<'a>>> {
     let mut chunks: Vec<_> = planes
         .into_iter()
-        .flat_map(|plane| plane.chunks_mut(BLOCK))
+        .flat_map(|plane| plane.chunks_mut(block))
         .map(|bytes| (bytes, None))
         .collect();
     let count = chunks.len();
-    crate::pixel_bands::for_each_band(&mut chunks, 1, |first, band| {
-        for (local, (bytes, output)) in band.iter_mut().enumerate() {
-            let number = first + local;
-            *output = Some(compress(&[], std::mem::take(bytes), number + 1 == count));
-        }
+    crate::pixel_bands::for_each_task(&mut chunks, 8, |number, (bytes, output)| {
+        *output = Some(compress(
+            &[],
+            std::mem::take(bytes),
+            last && number + 1 == count,
+        ));
     });
     chunks
         .into_iter()
@@ -82,20 +87,93 @@ pub(crate) fn gzip(planes: Vec<&mut [u8]>, output: &mut Vec<u8>) -> io::Result<(
         }
         return stream.finish().map(|_| ());
     }
-    let parts = gzip_blocks(planes)?;
+    let parts = gzip_blocks(planes, BLOCK, true)?;
     let compressed: usize = parts.iter().map(|p| p.body.len() + p.extra.len()).sum();
     output.reserve_exact(compressed + 18);
-    // RFC 1952, DEFLATE, no optional fields, no timestamp, OS unknown.
-    output.extend_from_slice(&[0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]);
+    output.extend_from_slice(HEADER);
     let mut crc = Hasher::new();
+    append(parts, output, &mut crc);
+    trailer(output, crc, size as u32);
+    Ok(())
+}
+
+// RFC 1952, DEFLATE, no optional fields, no timestamp, OS unknown.
+const HEADER: &[u8] = &[0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+
+fn append(parts: Vec<Block<'_>>, output: &mut Vec<u8>, crc: &mut Hasher) {
     for part in parts {
         crc.combine(&part.crc);
         output.extend_from_slice(part.body);
         output.extend_from_slice(&part.extra);
     }
+}
+
+fn trailer(output: &mut Vec<u8>, crc: Hasher, size: u32) {
     output.extend_from_slice(&crc.finalize().to_le_bytes());
-    output.extend_from_slice(&(size as u32).to_le_bytes());
-    Ok(())
+    output.extend_from_slice(&size.to_le_bytes());
+}
+
+/// Staging area for a single gzip member whose source arrives in rows.
+/// Preserve the compositor's reusable canvas rather than retaining all planes.
+pub(crate) struct StreamingGzip {
+    pending: Vec<u8>,
+    output: Vec<u8>,
+    crc: Hasher,
+    size: u32,
+}
+
+// One 256px RGBA float plane, split across up to eight workers.
+const BATCH: usize = 1024 * 1024;
+
+impl StreamingGzip {
+    pub(crate) fn new(raw_bytes: usize) -> Self {
+        // Reserve once, including headroom for incompressible blocks. Growing
+        // this buffer repeatedly while compressing can retain large allocations
+        // in the system allocator between interactive requests.
+        let mut output = Vec::with_capacity(raw_bytes + raw_bytes.div_ceil(BATCH / 8) * 1024 + 32);
+        output.extend_from_slice(HEADER);
+        Self {
+            pending: Vec::with_capacity(BATCH),
+            output,
+            crc: Hasher::new(),
+            size: 0,
+        }
+    }
+
+    fn drain(&mut self, last: bool) -> io::Result<()> {
+        if self.pending.is_empty() {
+            if last {
+                // Empty stream, or flush followed by finish: final empty DEFLATE block.
+                self.output.extend_from_slice(&[3, 0]);
+            }
+            return Ok(());
+        }
+        self.size = self.size.wrapping_add(self.pending.len() as u32);
+        let parts = gzip_blocks(vec![&mut self.pending], BATCH / 8, last)?;
+        append(parts, &mut self.output, &mut self.crc);
+        self.pending.clear();
+        Ok(())
+    }
+
+    pub(crate) fn finish(mut self) -> io::Result<Vec<u8>> {
+        self.drain(true)?;
+        trailer(&mut self.output, self.crc, self.size);
+        Ok(self.output)
+    }
+}
+
+impl Write for StreamingGzip {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.pending.len() == BATCH {
+            self.drain(false)?;
+        }
+        let count = data.len().min(BATCH - self.pending.len());
+        self.pending.extend_from_slice(&data[..count]);
+        Ok(count)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.drain(false)
+    }
 }
 
 #[test]
@@ -130,5 +208,34 @@ fn gzip_preserves_plane_order_crc_and_size() {
             .read_to_end(&mut decoded)
             .unwrap();
         assert!(decoded == expected);
+    }
+}
+
+#[test]
+fn streaming_gzip_handles_short_writes_and_explicit_flushes() {
+    use std::io::Read;
+    for len in [0, 17, BATCH, BATCH * 2 + 31] {
+        let mut seed = 75u32;
+        let raw: Vec<u8> = (0..len)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        for flush in [false, true] {
+            let mut writer = StreamingGzip::new(len);
+            for row in raw.chunks(3863) {
+                writer.write_all(row).unwrap();
+            }
+            if flush {
+                writer.flush().unwrap();
+            }
+            let packed = writer.finish().unwrap();
+            let mut decoded = Vec::new();
+            flate2::read::GzDecoder::new(&packed[..])
+                .read_to_end(&mut decoded)
+                .unwrap();
+            assert!(decoded == raw);
+        }
     }
 }
