@@ -21,6 +21,12 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
   let tab='keys',currentBone,currentShape,currentStrip=0,currentDriver=0,brush,oldClip,oldId,oldTarget;
   let currentClip=0,currentAction=0,oldFrame,currentPose=0,oldPreview;
   let packAudio=true;
+  // Most rig controls depend only on the selected bone and the clip.
+  // Refresh on a seek for animated IK influence or pending local edits.
+  let refreshRig=false;
+  const edited=()=>{refreshRig=true;};
+  panel.addEventListener('input',edited,true);
+  panel.addEventListener('change',edited,true);
   const settings={limit:4,threshold:.01,blend:.10,radius:36,value:1,amount:.015,axis:0,normalize:true,smooth:false,mirror:false};
   const closeBrush=()=>{if(brush){brush.close();brush=null;s.preview();}};
   const visit=key=>{
@@ -228,6 +234,7 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
         save({bones:items.map(o=>o===active?{...o,chain}:o),tracks});
       });
       if(active.chain){
+        refreshRig=true;
         const mixes=active.mixes||{};
         let mix=blendAt(active,s.frame);
         scalar('IK 影响',mix,0,1,.01,v=>{mix=v;});
@@ -548,6 +555,7 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
     row(act('重置光影和后期',()=>set(toonLook(look.head,look.materials))));
   }
   function show(){
+    refreshRig=false;oldFrame=s.frame;
     panel.replaceChildren();
     if(tab==='rig'||tab==='shapes')rig(tab==='shapes');
     if(tab==='nla')nla();
@@ -567,7 +575,9 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
   return {sync(reason){
     if(reason==='sound'){if(tab!=='sound')visit('sound');else show();return;}
     if(oldId!==s.document?.id){oldId=s.document?.id;selectedRig=undefined;currentBone=currentShape=null;currentClip=currentDriver=currentStrip=currentPose=0;}
-    if(oldPreview!==s.posePreview||oldClip!==s.clip||oldTarget!==s.current||brush&&(s.playing||s.exporting)||tab==='rig'&&!brush&&!s.playing&&oldFrame!==s.frame){
+    const seek=tab==='rig'&&!brush&&!s.playing&&oldFrame!==s.frame;
+    if(seek)oldFrame=s.frame;
+    if(oldPreview!==s.posePreview||oldClip!==s.clip||oldTarget!==s.current||brush&&(s.playing||s.exporting)||seek&&refreshRig){
       oldPreview=s.posePreview;oldFrame=s.frame;
       closeBrush();oldClip=s.clip;oldTarget=s.current;
       if(['bone','ik'].includes(oldTarget.kind)){

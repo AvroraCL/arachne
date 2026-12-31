@@ -62,9 +62,14 @@ try{
   const initial=await api(route+'/paint/commands',{revision:doc.revision,operations:[{op:'animation',clip}]});
   await page.reload();await animation();
   await pick('动画目标','bone');await pick('目标名称','b');
-  await page.locator('input[aria-label="当前帧"]').first().evaluate(input=>{
-    input.value='5';input.dispatchEvent(new Event('change'));
-  });
+  const seek=frame=>page.locator('input[aria-label="当前帧"]').first().evaluate((input,n)=>{
+    input.value=n;input.dispatchEvent(new Event('change'));
+  },frame);
+  await page.locator('.motion-tabs button[data-tab="rig"]').first().click();
+  const picker=page.locator('.motion-studio select[aria-label="当前骨骼"]').first();
+  const mounted=await picker.elementHandle();
+  await seek(5);
+  assert.equal(await picker.evaluate((node,old)=>node===old,mounted),true);
   await page.locator('.motion-tabs button[data-tab="nla"]').first().click();
   await pick('库中动作','1');
   await page.getByText('插入动作',{exact:true}).first().click();
@@ -136,7 +141,7 @@ try{
     const tracks=[other,keyed(kind,shape?[.5]:[.1,0,0,0,0,0])];
     if(!shape)tracks.push(keyed('ik',[0,0,1]));
     const channels=shape?{shapes:[{id:object,name:'Dent',object,deltas:{0:[.1,0,0]}}]}
-      :{bones:[{...bones[0],id:object,chain:1}]};
+      :{bones:[{...bones[0],id:object,chain:1,mixes:{1:0,11:1}}]};
     const driver=(sourceKind,kind)=>({kind,target:object,index:0,sourceKind,source:object,sourceIndex:0,expression:'x',muted:false});
     const duplicate={start:1,end:24,fps:24,...channels,tracks,
       actions:tracks.map(track=>({name:track.kind,track})),
@@ -146,6 +151,12 @@ try{
     const revision=await api(route+'/paint/commands',{revision:current.revision,operations:[{op:'animation',clip:duplicate}]});
     await page.reload();await animation();
     await page.locator('.motion-tabs button[data-tab="'+(shape?'shapes':'rig')+'"]').first().click();
+    if(!shape){
+      const mix=page.locator('.motion-studio input[aria-label="IK 影响"]').first();
+      await seek(6);assert.equal(await mix.inputValue(),'0.5');
+      await seek(11);assert.equal(await mix.inputValue(),'1');
+      await seek(1);assert.equal(await mix.inputValue(),'0');
+    }
     page.once('dialog',dialog=>dialog.accept());
     await page.getByText(label,{exact:true}).first().click();
     const after=await until(async()=>{
