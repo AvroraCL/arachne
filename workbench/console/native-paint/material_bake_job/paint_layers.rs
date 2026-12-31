@@ -74,8 +74,7 @@ impl StrokeBatch {
 
     fn flush(&mut self, paint: &mut SparsePaint) -> Result<()> {
         if !self.strokes.is_empty() {
-            paint.replay(self.atlas, &self.strokes)?;
-            self.strokes.clear();
+            paint.flush(self.atlas, &mut self.strokes)?;
             self.samples = 0;
         }
         Ok(())

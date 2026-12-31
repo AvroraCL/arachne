@@ -506,8 +506,7 @@ fn replay(
         let stroke = match edit {
             CoalescedEdit::Stroke(stroke) => stroke,
             edit => {
-                paint.replay(vframe.atlas_len(), &batch)?;
-                batch.clear();
+                paint.flush(vframe.atlas_len(), &mut batch)?;
                 pixels = 0;
                 match edit {
                     CoalescedEdit::Clear(clear) => {
@@ -544,8 +543,7 @@ fn replay(
             }
         };
         if let Some(retouch) = &stroke.retouch {
-            paint.replay(vframe.atlas_len(), &batch)?;
-            batch.clear();
+            paint.flush(vframe.atlas_len(), &mut batch)?;
             pixels = 0;
             if vframe != real_frame {
                 vframe.clip_paint(&mut paint, real_frame);
@@ -564,8 +562,7 @@ fn replay(
         }
         let (mut ids, weights) = if let Some(flood) = &stroke.flood {
             // Sample the source layer at this revision of its history.
-            paint.replay(vframe.atlas_len(), &batch)?;
-            batch.clear();
+            paint.flush(vframe.atlas_len(), &mut batch)?;
             pixels = 0;
             if vframe != real_frame {
                 vframe.clip_paint(&mut paint, real_frame);
@@ -579,8 +576,7 @@ fn replay(
             continue;
         }
         if !vframe.contains(real_frame) {
-            paint.replay(vframe.atlas_len(), &batch)?;
-            batch.clear();
+            paint.flush(vframe.atlas_len(), &mut batch)?;
             pixels = 0;
             if let Some(expanded) = vframe.union(real_frame) {
                 vframe.remap_paint(&mut paint, expanded);
@@ -600,8 +596,7 @@ fn replay(
             // A blend stroke needs the accumulated backdrop, including earlier
             // strokes in the same batch. Sparse color channels are premultiplied.
             let atlas = vframe.atlas_len();
-            paint.replay(atlas, &batch)?;
-            batch.clear();
+            paint.flush(atlas, &mut batch)?;
             pixels = 0;
             if !stroke.preserve_alpha {
                 paint.expand(atlas, &[&ids])?;
@@ -649,12 +644,11 @@ fn replay(
             preserve_alpha: stroke.preserve_alpha,
         });
         if batch.len() == 128 || pixels >= BATCH_PIXELS {
-            paint.replay(vframe.atlas_len(), &batch)?;
-            batch.clear();
+            paint.flush(vframe.atlas_len(), &mut batch)?;
             pixels = 0;
         }
     }
-    paint.replay(vframe.atlas_len(), &batch)?;
+    paint.flush(vframe.atlas_len(), &mut batch)?;
     if let Some(color) = &paint.channels[0] {
         if let Some(bounds) = &mut layer.measure {
             bounds.extend_virtual(vframe, &paint.ids, &color.alpha);

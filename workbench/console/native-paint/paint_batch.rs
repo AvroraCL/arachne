@@ -343,6 +343,33 @@ impl SparsePaint {
         Ok(())
     }
 
+    /// Consume a complete batch, retaining its outer allocation for the next flush.
+    pub(crate) fn flush(
+        &mut self, atlas: usize, batch: &mut Vec<PaintSamples>,
+    ) -> Result<(), &'static str> {
+        // A first UV stroke already provides an ordered table. Check the
+        // same bounds as paint_union and keep unordered or repeated IDs on
+        // the standard replay path.
+        if let [stroke] = batch.as_mut_slice() {
+            let ids = &stroke.ids;
+            if self.ids.is_empty()
+                && self.channels.iter().all(Option::is_none)
+                && !stroke.preserve_alpha
+                && ids.first().is_some_and(|&id| id >= 0)
+                && ids.last().is_some_and(|&id| (id as usize) < atlas)
+                && ids.windows(2).all(|pair| pair[0] < pair[1])
+            {
+                self.ids = std::mem::take(&mut stroke.ids);
+                self.apply_stroke(stroke, true);
+                batch.clear();
+                return Ok(());
+            }
+        }
+        self.replay(atlas, batch)?;
+        batch.clear();
+        Ok(())
+    }
+
     pub(crate) fn replay(
         &mut self,
         atlas: usize,
@@ -358,44 +385,48 @@ impl SparsePaint {
             return Ok(());
         }
         for stroke in strokes.iter().filter(|stroke| !stroke.ids.is_empty()) {
-            let mut active: Vec<_> = self
-                .channels
-                .iter_mut()
-                .zip(stroke.ink)
-                .zip(COMPONENTS)
-                .filter_map(|((channel, ink), components)| {
-                    let ink = ink?;
-                    let channel = channel
-                        .get_or_insert_with(|| PaintChannel::zeros(self.ids.len(), components));
-                    Some((
-                        ChannelView {
-                            alpha: &mut channel.alpha,
-                            values: &mut channel.values,
-                            components,
-                        },
-                        ink,
-                    ))
-                })
-                .collect();
-            // A stroke covering the entire sparse table needs no slot lookup.
-            // Replay each channel as one contiguous slice, in stroke order.
-            if stroke.ids == self.ids {
-                for (channel, ink) in &mut active {
-                    if channel.components == 3 {
-                        channel.apply_all::<3>(stroke, *ink);
-                    } else {
-                        channel.apply_all::<1>(stroke, *ink);
-                    }
-                }
-                continue;
-            }
-            apply_sparse_weights(&stroke.ids, &self.ids, &stroke.weights, |slot, weight| {
-                for (channel, ink) in &mut active {
-                    channel.apply32(slot, weight, stroke.erase, stroke.preserve_alpha, *ink);
-                }
-            });
+            self.apply_stroke(stroke, stroke.ids == self.ids);
         }
         Ok(())
+    }
+
+    fn apply_stroke(&mut self, stroke: &PaintSamples, all_rows: bool) {
+        let mut active: Vec<_> = self
+            .channels
+            .iter_mut()
+            .zip(stroke.ink)
+            .zip(COMPONENTS)
+            .filter_map(|((channel, ink), components)| {
+                let ink = ink?;
+                let channel = channel
+                    .get_or_insert_with(|| PaintChannel::zeros(self.ids.len(), components));
+                Some((
+                    ChannelView {
+                        alpha: &mut channel.alpha,
+                        values: &mut channel.values,
+                        components,
+                    },
+                    ink,
+                ))
+            })
+            .collect();
+        // A stroke covering the entire sparse table needs no slot lookup.
+        // Replay each channel as one contiguous slice, in stroke order.
+        if all_rows {
+            for (channel, ink) in &mut active {
+                if channel.components == 3 {
+                    channel.apply_all::<3>(stroke, *ink);
+                } else {
+                    channel.apply_all::<1>(stroke, *ink);
+                }
+            }
+            return;
+        }
+        apply_sparse_weights(&stroke.ids, &self.ids, &stroke.weights, |slot, weight| {
+            for (channel, ink) in &mut active {
+                channel.apply32(slot, weight, stroke.erase, stroke.preserve_alpha, *ink);
+            }
+        });
     }
 }
 
@@ -586,6 +617,40 @@ fn full_strokes_match_sparse_updates_for_every_channel() {
             for (x, y) in a.values.iter().zip(&b.values).chain(a.alpha.iter().zip(&b.alpha)) {
                 assert_eq!(x.to_bits(), y.to_bits());
             }
+        }
+    }
+}
+
+#[test]
+fn flushing_an_ordered_first_stroke_transfers_only_valid_unique_ids() {
+    let ordered = vec![0, 2, 4, 19];
+    for (ids, preserve, moved) in [
+        (ordered.clone(), false, true),
+        (ordered, true, false),
+        (vec![0, 2, 2, 19], false, false),
+        (vec![0, 3, 2, 19], false, false),
+        (vec![0, 2, 3, 20], false, false),
+        (vec![0, -1, 3, 19], false, false),
+    ] {
+        let stroke = || PaintSamples {
+            ids: ids.clone(),
+            weights: vec![0.0, 0.25, 0.51, 1.0],
+            ink: [Some(Ink { values: [0.75, 0.25, 0.41], wide: true }); CHANNELS],
+            erase: false,
+            preserve_alpha: preserve,
+        };
+        let mut batch = vec![stroke()];
+        let original = batch[0].ids.as_ptr();
+        let mut paint = SparsePaint::default();
+        let mut reference = SparsePaint::default();
+        let result = paint.flush(20, &mut batch);
+        assert_eq!(result, reference.replay(20, &[stroke()]));
+        assert_eq!(result.is_ok(), batch.is_empty());
+        assert_eq!(paint.ids.as_ptr() == original, moved);
+        assert_eq!(paint.ids, reference.ids);
+        for (a, b) in paint.channels.iter().zip(&reference.channels) {
+            assert_eq!(a.as_ref().map(|c| &c.alpha), b.as_ref().map(|c| &c.alpha));
+            assert_eq!(a.as_ref().map(|c| &c.values), b.as_ref().map(|c| &c.values));
         }
     }
 }
