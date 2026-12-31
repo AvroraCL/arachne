@@ -11,7 +11,10 @@ pub(super) fn conflict(actual: u64) -> Error {
 }
 
 pub(super) fn call(root: &Path, action: &str, args: impl serde::Serialize) -> Result<Value, Error> {
-    let result = storage_value(root, action, args).map_err(Error::io)?;
+    checked(storage_value(root, action, args).map_err(Error::io)?)
+}
+
+fn checked(result: Value) -> Result<Value, Error> {
     if let Some(actual) = result["conflict"].as_u64() {
         return Err(conflict(actual));
     }
@@ -51,14 +54,14 @@ pub(super) fn commit_draft(
     let layout = offline_layout(&workspace()?)?;
     let limit = history_limit(data).map_err(Error::io)?;
     let options = json!({"layout": layout, "draft": true, "limit": limit});
-    let commit = (
-        options,
+    let saved = checked(arachne_project_transaction::commit_revision(
+        &data.join("projects").join(id),
+        &options,
         revision,
         document,
-        timestamp()?,
-        json!({"summary":summary}),
-    );
-    let saved = call(&data.join("projects").join(id), "history", (4, commit))?;
+        &timestamp()?,
+        &json!({"summary":summary}),
+    ).map_err(Error::io)?)?;
     saved["revision"]
         .as_u64()
         .ok_or_else(|| Error::new("storage", "缺少保存后的修订号"))

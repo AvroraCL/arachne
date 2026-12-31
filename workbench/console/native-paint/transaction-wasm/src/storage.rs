@@ -78,6 +78,26 @@ pub fn storage_reply<T: serde::de::DeserializeOwned>(
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+/// The CLI already has the edited project as validated JSON. Keep it borrowed
+/// while running exactly the same revision, history and recovery logic as the
+/// workbench, without building a second request containing the entire project.
+pub fn commit_revision(
+    root: &Path,
+    options: &serde_json::Value,
+    expected: u64,
+    document: &RawValue,
+    updated: &str,
+    operation: &serde_json::Value,
+) -> io::Result<serde_json::Value> {
+    let metadata = serde_json::to_vec(&(options, updated, operation))?;
+    let bytes = call_in(root, "history", || {
+        Ok(history::commit_borrowed(&metadata, expected, document))
+    })
+    .map_err(|error| io::Error::other(error.message))?
+    .ok_or_else(|| io::Error::other("工程存储返回了无效结果"))?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
 /// Match the workbench retention policy. A corrupt preference must not prune snapshots.
 pub fn history_limit(data: &Path) -> io::Result<u64> {
     let profile = storage_value(data, "load-settings", serde_json::Value::Null)?;

@@ -604,9 +604,10 @@ pub fn execute(
     ).map_err(Error::io)?;
     drop(source_doc);
     let options = json!({"layout":layout,"limit":limit,"draft":draft});
-    let result = storage_value(&folder, "history", (
-        4, (options, revision, edited, updated, json!({"summary":summary})),
-    )).map_err(Error::io)?;
+    let result = arachne_project_transaction::commit_revision(
+        &folder, &options, revision, &edited, updated, &json!({"summary":summary}),
+    ).map_err(Error::io)?;
+    drop(edited);
     if result.get("conflict").is_some() {
         return Err(Error::new("conflict", "工程修订已变化").with(result));
     }

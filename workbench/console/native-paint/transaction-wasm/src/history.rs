@@ -465,6 +465,21 @@ fn commit(bytes: &[u8]) -> Option<Vec<u8>> {
         &RawValue,
         BTreeMap<&str, &RawValue>,
     ) = serde_json::from_slice(bytes).ok()?;
+    commit_fields(options, expected, after, time, operation)
+}
+
+pub(crate) fn commit_borrowed(metadata: &[u8], expected: u64, after: &RawValue) -> Option<Vec<u8>> {
+    let (options, time, operation) = serde_json::from_slice(metadata).ok()?;
+    commit_fields(options, expected, after, time, operation)
+}
+
+fn commit_fields<'a>(
+    options: Options,
+    expected: u64,
+    after: &RawValue,
+    time: &'a RawValue,
+    operation: BTreeMap<&'a str, &'a RawValue>,
+) -> Option<Vec<u8>> {
     let previous = match read_working() {
         Ok(previous) => previous,
         Err(error) => return Some(error.response()),
@@ -502,6 +517,9 @@ fn commit(bytes: &[u8]) -> Option<Vec<u8>> {
     if let Some(start) = options.weld_start {
         index.undo.last_mut()?.weld_start = Some(start);
     }
+    // The undo snapshot now owns everything it needs. Release the working
+    // bytes before staging another full document alongside the history index.
+    drop(previous);
     let log = (actual + 1, serde_json::from_str(time.get()).ok()?, operation);
     publish_revision(&options, document, &index, [log], false, options.draft)
 }

@@ -287,3 +287,50 @@ fn management_uses_explicit_id_and_checks_revision_before_recycling() {
     assert_eq!(output.status.code(), Some(2));
     assert!(path.is_file());
 }
+
+#[test]
+fn borrowed_revision_matches_the_wire_commit_and_history() {
+    use arachne_project_transaction::{commit_revision, storage_value};
+    let updated = "2026-12-17T10:04:14.273Z";
+    let operation = json!({"summary": "绘制 新图层"});
+    let mut edited = project(2);
+    edited["paint"]["layers"] = json!([{"id":"L1","values":{"roughness":0.375}}]);
+    let raw = serde_json::value::to_raw_value(&edited).unwrap();
+    for draft in [false, true] {
+        let run = |borrow: bool| {
+            let s = Store::new();
+            let folder = s.folder();
+            fs::write(folder.join("project.json"), project(1).to_string()).unwrap();
+            fs::write(folder.join("history.json"), br#"{"undo":[],"redo":[]}"#).unwrap();
+            let layout =
+                json!({"windows":cfg!(windows),"workspace":s.0,"cwd":s.0,"roots":[],"files":{}});
+            let options = json!({"layout":layout,"draft":draft});
+            let commit = || {
+                if borrow {
+                    commit_revision(&folder, &options, 1, &raw, updated, &operation)
+                } else {
+                    storage_value(
+                        &folder,
+                        "history",
+                        (4, (&options, 1, &raw, updated, &operation)),
+                    )
+                }
+                .unwrap()
+            };
+            assert_eq!(commit()["revision"], 2);
+            assert_eq!(commit(), json!({"conflict":2}));
+            let output = if draft {
+                "project-draft.json"
+            } else {
+                "project.json"
+            };
+            assert_eq!(s.read(output)["paint"], edited["paint"]);
+            let files = [output, "history.json", "operations.jsonl"]
+                .map(|file| fs::read(folder.join(file)).unwrap());
+            assert_eq!(s.run(&["undo"], 0)["revision"], 3);
+            assert_eq!(s.read("project-draft.json")["paint"], project(1)["paint"]);
+            files
+        };
+        assert_eq!(run(true), run(false));
+    }
+}
