@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {nativeInput,renderNativeFrame} from '../native-trace.mjs';
+import {capacity} from '../public/uv-selection-geometry.mjs';
 import {pathTraceOptions} from '../render-options.mjs';
 
 const settings=pathTraceOptions({width:512,height:384,samples:32});
@@ -15,6 +16,7 @@ test('native renderer keeps the frozen camera and bindings, normalizes legacy li
   assert.deepEqual(frame.settings.camera,input.settings.camera);
   assert.deepEqual(frame.lighting.lights.map(l=>l.kind),['sun','point','area','spot']);
   assert.deepEqual(frame.display,[1,1,1]);
+  assert.equal(frame.referenceMemoryMiB,capacity.memoryMiB);
   assert.deepEqual(frame.textureSets,input.textureSets);
 });
 
