@@ -1337,6 +1337,41 @@ pub(crate) fn sample_affine_region(
     let rows = output.len() / columns.len();
     let sparse = indices.is_some();
     let mut used = 0;
+    // Plain placement, scaling and mirroring use the same pair of horizontal
+    // taps on every row. Keep the exact affine rounding and sparse ID order.
+    if b == 0.0 && d == 0.0 && rows >= 4 {
+        if let Some(ids) = indices.as_deref_mut() {
+            let u = |x: usize| affine_multiply_add(a, x as f64 + 0.5, b * 0.5) + c;
+            let span = affine_row_span(out_width, 0.0..width as f64, u);
+            let first = span.start.max(columns.start);
+            let taps = (first..span.end.min(columns.end))
+                .map(|x| affine_axis(u(x), width)).collect::<Vec<_>>();
+            if taps.is_empty() { return 0; }
+            for row in bottom_start..bottom_start + rows {
+                let y = (out_height - 1 - row) as f64 + 0.5;
+                let v = affine_multiply_add(d, 0.5, e * y) + f;
+                if !(0.0..height as f64).contains(&v) { continue; }
+                let (top, bottom, dy) = affine_axis(v, height);
+                let line = |y| {
+                    let start = (y - top_offset) * stride;
+                    &image[start..start + stride]
+                };
+                let (hi, lo) = (line(top), line(bottom));
+                for (i, &(left, right, dx)) in taps.iter().enumerate() {
+                    let (l, r) = (left - left_offset, right - left_offset);
+                    let (p00, p01, p10, p11) = (hi[l], hi[r], lo[l], lo[r]);
+                    let sample = |c: usize| affine_channel([p00[c], p01[c], p10[c], p11[c]], dx, dy);
+                    let alpha = sample(3);
+                    if alpha > 0.0 {
+                        ids[used].write((row * out_width + first + i) as isize);
+                        output[used].write([sample(0), sample(1), sample(2), alpha]);
+                        used += 1;
+                    }
+                }
+            }
+            return used;
+        }
+    }
     for row in 0..rows {
         let bottom_row = bottom_start + row;
         let y = (out_height - 1 - bottom_row) as f64 + 0.5;
@@ -1381,6 +1416,35 @@ pub(crate) fn sample_affine_region(
         used
     } else {
         output.len()
+    }
+}
+
+#[test]
+fn scaled_sparse_bands_match_single_rows_in_a_cropped_source() {
+    let source: Vec<_> = (0..17 * 11)
+        .map(|i| {
+            let c = i as f32 / 191.;
+            [c, c * c, 1. - c, if i % 9 < 4 { 0. } else { c }]
+        })
+        .collect();
+    for (a, c) in [(1.125, 2.), (-1.125, 20.)] {
+        for (e, f) in [(1.125, 1.25), (-1.125, 13.625)] {
+            let sample = |start: usize, rows: usize| {
+                let mut pixels = vec![MaybeUninit::uninit(); 14 * rows];
+                let mut ids = vec![MaybeUninit::uninit(); pixels.len()];
+                let used = sample_affine_region(
+                    &source, [29, 21], [3, 2, 17], [a, -0., c, 0., e, f],
+                    [16, 11], 1..15, start, &mut pixels, Some(&mut ids),
+                );
+                // The sampler initializes both returned prefixes.
+                (0..used).map(|i| unsafe {
+                    (ids[i].assume_init(), pixels[i].assume_init().map(f32::to_bits))
+                }).collect::<Vec<_>>()
+            };
+            let rows: Vec<_> = (1..10).flat_map(|row| sample(row, 1)).collect();
+            assert!(!rows.is_empty());
+            assert_eq!(sample(1, 9), rows);
+        }
     }
 }
 
