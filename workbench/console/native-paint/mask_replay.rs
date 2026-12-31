@@ -170,6 +170,93 @@ impl MaskPixels {
     }
 }
 
+// On an unchanged surface, every writable texel of a face receives the
+// same ordered sequence of region fills. Blend once per face, then expand
+// only the final coverage into the atlas. Point strokes and historical
+// surfaces still require the per-texel history below.
+pub(crate) struct RegionHistory {
+    identity: FaceIndices,
+    coverage: Coverage,
+}
+
+impl RegionHistory {
+    pub(crate) fn new(faces: usize) -> Self {
+        Self {
+            identity: FaceIndices::Narrow((0..faces as i32).collect()),
+            coverage: Coverage::zeros(faces),
+        }
+    }
+
+    pub(crate) fn append(&mut self, region: &RegionFill<'_>) {
+        debug_assert!(region.permitted.is_none());
+        // A one-to-one face map shares both the selection rules and the
+        // exact f32 opacity calculation with ordinary atlas replay.
+        let FaceIndices::Narrow(indices) = &self.identity else { unreachable!() };
+        let ids = if region.groups.is_none() {
+            &indices[region.face..=region.face]
+        } else {
+            indices.as_slice()
+        };
+        region.apply_registered(
+            &mut self.coverage.alpha, &mut self.coverage.value, ids, &self.identity,
+        );
+    }
+
+    pub(crate) fn finish(self, ids: &[i32], owners: &FaceIndices) -> MaskPixels {
+        let rows = ids.iter().filter_map(|&id| {
+            let face = owners.get(id as usize)? as usize;
+            let alpha = *self.coverage.alpha.get(face)?;
+            (alpha != 0.).then_some((id, face))
+        });
+        let count = rows.clone().count();
+        let mut output = MaskPixels {
+            ids: Vec::with_capacity(count),
+            coverage: Coverage {
+                alpha: Vec::with_capacity(count),
+                value: Vec::with_capacity(count),
+            },
+        };
+        for (id, face) in rows {
+            output.ids.push(id);
+            output.coverage.alpha.push(self.coverage.alpha[face]);
+            output.coverage.value.push(self.coverage.value[face]);
+        }
+        output
+    }
+}
+
+#[test]
+fn region_history_matches_overlapping_atlas_fills_in_authored_order() {
+    let ids = [0, 1, 3, 4, 5, 7, 9, 10];
+    let owners = [3, 4, 3, 2, 1, 0, -1, 2, 1, 0, 4];
+    let groups = [2, 2, 2, 3, 4];
+    let objects = [0, 1, 0, 0, 1];
+    for owners in [
+        FaceIndices::Narrow(owners.to_vec()),
+        FaceIndices::Wide(owners.map(i64::from).to_vec()),
+    ] {
+        let mut faces = RegionHistory::new(groups.len());
+        let mut atlas = MaskHistory::new(11);
+        for i in 0..21 {
+            let fill = RegionFill {
+                face: i % 4,
+                groups: (i % 3 != 0).then_some(groups.as_slice()),
+                objects: (i % 3 == 1).then_some(objects.as_slice()),
+                permitted: None,
+                opacity: (i % 7) as f32 / 7.,
+                ink: (i % 5) as f32 / 5.,
+            };
+            faces.append(&fill);
+            atlas.append_region(&fill, &ids, &owners);
+        }
+        let expected = atlas.finish().unwrap();
+        let actual = faces.finish(&ids, &owners);
+        assert_eq!(actual.ids, expected.ids);
+        assert_eq!(actual.coverage.alpha, expected.coverage.alpha);
+        assert_eq!(actual.coverage.value, expected.coverage.value);
+    }
+}
+
 struct StrokeSamples {
     ids: Vec<i32>,
     weights: Vec<f32>,

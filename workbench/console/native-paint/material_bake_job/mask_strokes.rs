@@ -330,6 +330,15 @@ pub(super) fn replay(
     surfaces: &mut MaskSurfaces<'_>,
     changes: &[(usize, Arc<Lookup>)],
 ) -> Result<MaskPixels> {
+    if changes.is_empty() {
+        let regions = strokes.iter().map(|stroke| match &stroke.geometry {
+            StrokeGeometry::Region(region) => Some((region, stroke.value)),
+            _ => None,
+        });
+        if let Some(pixels) = surfaces.local_regions(regions, atlas)? {
+            return Ok(pixels);
+        }
+    }
     let mut history = MaskHistory::new(atlas.allowed.len());
     let full = if changes.is_empty() {
         Vec::new()

@@ -2,7 +2,7 @@
 
 use super::mask_brush::{BrushIndex, BrushScratch, BrushStroke, BrushSurface};
 use super::{Result, SurfaceSource};
-use crate::mask_replay::MaskHistory;
+use crate::mask_replay::{MaskHistory, MaskPixels, RegionHistory};
 use crate::material_atlas::{MaterialAtlas, Positions};
 use crate::material_mesh::MaterialMesh;
 use crate::mesh_pick::{face_components, pick_registered_face, RegionFill};
@@ -167,6 +167,33 @@ impl<'a> MaskSurfaces<'a> {
             brush: None,
         });
         Ok(())
+    }
+
+    pub(super) fn local_regions<'s>(
+        &mut self,
+        strokes: impl ExactSizeIterator<Item = Option<(&'s RegionStroke, f32)>> + Clone,
+        atlas: &MaterialAtlas,
+    ) -> Result<Option<MaskPixels>> {
+        let Some(mesh) = self.mesh else { return Ok(None) };
+        // Two passes over the owners are only worthwhile for repeated fills
+        // where a face table is substantially smaller than the atlas.
+        if strokes.len() < 4 || !strokes.clone().all(|entry| {
+            entry.is_some_and(|(region, _)| region.surface_binding.as_deref()
+                .is_none_or(|key| key == self.current))
+        }) {
+            return Ok(None);
+        }
+        let Ok(surface) = atlas.geometry() else { return Ok(None) };
+        if mesh.target.len() > surface.ids.len() / 2 {
+            return Ok(None);
+        }
+        let mut history = RegionHistory::new(mesh.target.len());
+        for (stroke, ink) in strokes.flatten() {
+            if let Some(region) = self.topology.selection(mesh, stroke, ink, None)? {
+                history.append(&region);
+            }
+        }
+        Ok(Some(history.finish(&surface.ids, &atlas.owner)))
     }
 
     pub(super) fn append_region(
