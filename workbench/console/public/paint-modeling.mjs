@@ -1795,13 +1795,19 @@ export function createPaintModeling(report, project = {}) {
       session.snap(point?.clone().sub(gesture.base??gesture.center));
     }
     const delta=session.result(),state=session.describe();
+    const key=[state.orientation,state.axis,state.exclude].join(':');
+    // The pointer guide lives in the DOM. A fixed numeric or snapped delta
+    // can update its guide and HUD without uploading or drawing the mesh.
+    if(delta&&mode==='edit'&&!gesture.duplicate&&!gesture.snapper&&!gesture.captured.proportional&&
+      gesture.guideKey===key&&gesture.delta.equals(delta)){
+      notify();return;
+    }
     if(delta){
       if(recordedGesture&&mode==='object'&&!gesture.duplicate)traceTransform(gesture,identity.elements,delta.elements);
       gesture.delta=delta;
       if(gesture.duplicate)gesture.duplicate.preview.update(delta);
       else{apply(gesture.captured,delta);updateHelpers();}
     }
-    const key=[state.orientation,state.axis,state.exclude].join(':');
     if(gesture.guideKey!==key){
       for(const guide of gesture.guides){guide.removeFromParent();guide.geometry.dispose();guide.material.dispose();}
       gesture.guideKey=key;gesture.guides=[];

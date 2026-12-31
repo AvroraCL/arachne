@@ -22,6 +22,7 @@ await withUVBrowser(async({base,project,page,a,until})=>{
       }
       return render.call(this,renderer,...args);
     };
+    window.positionVersion=()=>target?.geometry.attributes.position.version;
     window.editSnapshot=async()=>{
       if(!target)return;
       const {geometry:g,userData:{original}}=target;
@@ -36,7 +37,14 @@ await withUVBrowser(async({base,project,page,a,until})=>{
     await until(()=>page.evaluate(()=>window.editSnapshot()),'等待网格绘制');
     return page.evaluate(()=>window.editSnapshot());
   };
-  const a1=await edit('g','x','0','.','0','1','Enter');
+  await keys('g','x','0','.','0','1');
+  await until(()=>page.evaluate(()=>window.editSnapshot()),'等待数值预览');
+  const version=await page.evaluate(()=>window.positionVersion());
+  const guide=page.locator('.model-motion-guide .tether').first(),before=await guide.getAttribute('d');
+  await canvas.hover({position:{x:120,y:110}});
+  await until(async()=>await guide.getAttribute('d')!==before,'移动数值预览辅助线');
+  assert.equal(await page.evaluate(()=>window.positionVersion()),version);
+  const a1=await edit('Enter');
   const a2=await edit('g','y','0','.','0','1','Enter');
   assert.equal(a1.id,a2.id);assert.notDeepEqual(a1.positions,a2.positions);
   assert.deepEqual(await edit('Control+z'),a1);
