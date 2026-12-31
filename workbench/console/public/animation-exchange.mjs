@@ -15,7 +15,7 @@ const unwrap=(angle,prev)=>prev===undefined?angle:angle+360*Math.round((prev-ang
 function continuousAngles(x,y,z,previous){
   x/=RAD;y/=RAD;z/=RAD;
   if(!previous?.length)return [x,y,z];
-  const [a,b,c]=previous.slice(-3);
+  const a=previous.at(-3),b=previous.at(-2),c=previous.at(-1);
   const near=(u,v,w)=>[unwrap(u,a),unwrap(v,b),unwrap(w,c)];
   const primary=near(x,y,z);
   if(Math.abs(Math.abs(y)-90)<1e-6){
@@ -155,27 +155,52 @@ async function gltf(rows,rig,ranges,firstTimes,bake){
 // children have been emitted. Store translations in FBX's default centimetres.
 function fbx(rows,times,rig){
   const encoder=new TextEncoder(),chunks=[];
-  let offset=0,serial=0;
-  function put(bytes){chunks.push(bytes);offset+=bytes.byteLength;}
+  // Group the many tiny property and node records. A header can outlive
+  // its current block, so keep that block writable until all children close.
+  const blockSize=128*1024;
+  let offset=0,serial=0,block=new Uint8Array(blockSize),start=0,used=0;
+  function flush(){
+    if(used>start)chunks.push(block.subarray(start,used));
+    start=used;
+  }
+  function reserve(n){
+    if(used+n>blockSize){flush();block=new Uint8Array(blockSize);start=used=0;}
+    const at=used;used+=n;offset+=n;
+    return at;
+  }
+  function put(bytes){
+    if(bytes.byteLength>=blockSize){
+      flush();chunks.push(bytes);offset+=bytes.byteLength;
+      return;
+    }
+    const at=reserve(bytes.byteLength);
+    block.set(bytes instanceof Uint8Array?bytes:new Uint8Array(bytes.buffer,bytes.byteOffset,bytes.byteLength),at);
+  }
+  function byte(value){
+    const at=reserve(1);
+    block[at]=value;
+  }
   const u32=n=>new Uint32Array([n]),long=n=>new BigInt64Array([BigInt(n)]),real=n=>new Float64Array([n]);
   function field(v){
-    if(v.array){put(Uint8Array.of(100));put(new Uint32Array([v.array.length,0,v.array.byteLength]));put(v.array);return;}
+    if(v.array){byte(100);put(new Uint32Array([v.array.length,0,v.array.byteLength]));put(v.array);return;}
     const str=typeof v==='string';
     const type=str?'S':v instanceof Uint32Array?'I':v instanceof BigInt64Array?'L':
       v instanceof Float64Array?'D':v instanceof Float32Array?'f':v instanceof Int32Array?'i':'l';
-    put(Uint8Array.of(type.charCodeAt(0)));
+    byte(type.charCodeAt(0));
     if(str){const b=encoder.encode(v);put(u32(b.length));put(b);return;}
     if(type===type.toLowerCase())put(new Uint32Array([v.length,0,v.byteLength]));
     put(type==='l'?v.data:v);
   }
+  const tags=new Map();
   function node(name,args,children){
-    const tag=encoder.encode(name),header=new Uint32Array(3);
-    put(header);put(Uint8Array.of(tag.length));put(tag);
-    const start=offset;
+    if(!tags.has(name))tags.set(name,encoder.encode(name));
+    const tag=tags.get(name),at=reserve(12),header=new DataView(block.buffer,at,12);
+    byte(tag.length);put(tag);
+    const fields=offset;
     for(const arg of args)field(arg);
-    header[1]=args.length;header[2]=offset-start;
+    header.setUint32(4,args.length,true);header.setUint32(8,offset-fields,true);
     if(children){children();put(new Uint8Array(13));}
-    header[0]=offset;
+    header.setUint32(0,offset,true);
   }
   const prop=(name,type,sub,flags,...values)=>node('P',[name,type,sub,flags,...values]);
   const links=[];
@@ -208,11 +233,16 @@ function fbx(rows,times,rig){
     }));
     const layer=object('AnimationLayer','Base','',()=>node('Version',[u32(100)]));
     link(layer,stack);
-    const models=new Map();
+    const models=new Map(),rotation=new T.Quaternion(),euler=new T.Euler();
+    const component=(values,axis)=>{
+      const result=new Float32Array(times.length);
+      for(let i=0;i<result.length;i++)result[i]=values[i*3+axis];
+      return result;
+    };
     for(const r of rows){
       const angles=[];
       for(let i=0;i<r.rotation.length;i+=4){
-        const e=new T.Euler().setFromQuaternion(new T.Quaternion().fromArray(r.rotation,i),'ZYX');
+        const e=euler.setFromQuaternion(rotation.fromArray(r.rotation,i),'ZYX');
         angles.push(...continuousAngles(e.x,e.y,e.z,angles));
       }
       const parts=[['T','Translation',r.translation.map(x=>100*x)],['R','Rotation',angles],['S','Scaling',r.scale]];
@@ -237,7 +267,7 @@ function fbx(rows,times,rig){
           const curve=object('AnimationCurve','','',()=>{
             node('Default',[real(values[i])]);node('KeyVer',[u32(4008)]);
             node('KeyTime',[{data:ticks,length:ticks.length,byteLength:ticks.byteLength}]);
-            node('KeyValueFloat',[Float32Array.from(times,(_,j)=>values[j*3+i])]);
+            node('KeyValueFloat',[component(values,i)]);
             node('KeyAttrFlags',[Int32Array.of(4)]);
             node('KeyAttrDataFloat',[Float32Array.of(0,0,0,0)]);
             node('KeyAttrRefCount',[Int32Array.of(times.length)]);
@@ -326,6 +356,7 @@ function fbx(rows,times,rig){
   put(Uint8Array.of(250,188,171,9,208,200,212,102,177,118,251,131,28,247,38,126));
   put(new Uint8Array(16-offset%16));put(u32(0));put(u32(7400));put(new Uint8Array(120));
   put(Uint8Array.of(248,90,140,106,222,245,217,126,236,233,12,227,117,143,41,11));
+  flush();
   return new Blob(chunks,{type:'application/octet-stream'});
 }
 

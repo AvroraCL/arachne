@@ -418,3 +418,21 @@ test('graph drags match authored curves for dense rows, constrained tracks and f
   assert.throws(()=>graphTrackCurves(rig,track,[0],851,[2,1]),/曲线显示范围/);
   compare(track);
 });
+
+test('FBX node offsets survive multiple output blocks and large shared key times',async()=>{
+  const {FBXLoader}=await import('three/addons/loaders/FBXLoader.js');
+  // The Int64 time array exceeds a block, even before the key values.
+  const end=16385;
+  const keys=[key(1,0,0,0,0,0,0,1,1,1),key(end,4,0,0,0,0,0,1,1,1)];
+  const file=await writeMotion({start:1,end,fps:24,tracks:[{kind:'object',target:'Carrier',keys}]},'fbx');
+  const {animations}=new FBXLoader().parse(await file.arrayBuffer(),'');
+  const {tracks}=animations[0];
+  assert.deepEqual(tracks.map(t=>t.name),['Carrier.position','Carrier.quaternion','Carrier.scale']);
+  for(const t of tracks){
+    assert.equal(t.times.length,end);
+    assert.equal(t.times.at(-1),Math.fround((end-1)/24));
+  }
+  assert.equal(tracks[0].values[8192*3],200);
+  assert.equal(tracks[0].values.at(-3),400);
+  assert.deepEqual([...tracks[2].values.slice(-3)],[1,1,1]);
+});
