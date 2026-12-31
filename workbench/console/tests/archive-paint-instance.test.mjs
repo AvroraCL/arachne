@@ -21,3 +21,19 @@ test('only well-formed instance identifiers are accepted, with unknown attribute
   }
   assert.throws(()=>restore({instanceId:'valid',unknown:true}),/不支持的属性/);
 });
+
+test('only an archive-verified sky reference survives the editor handoff',async()=>{
+  const {worldDefaults}=await import('../public/lighting-state.mjs');
+  const {renderLightingDefaults}=await import('../public/render-lighting.mjs');
+  const hash='ab'.repeat(32),token={rgbe:hash};
+  const source=patch=>({layers:[],renderLighting:{
+    ...renderLightingDefaults,world:{...worldDefaults,sky:'hdr',hdr:token,...patch}
+  }});
+  const restored=restoreArchivedPaint(source({}),hash);
+  assert.deepEqual(restored.renderLighting.world.hdr,token);
+  assert.throws(()=>restoreArchivedPaint(source({})));
+  assert.throws(()=>restoreArchivedPaint(source({}),'0'.repeat(64)));
+  assert.throws(()=>restoreArchivedPaint(source({hdr:{...token,extra:true}}),hash));
+  assert.throws(()=>restoreArchivedPaint(source({fog:3}),hash));
+  assert.throws(()=>restoreArchivedPaint({layers:[]},hash));
+});

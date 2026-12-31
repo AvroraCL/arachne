@@ -290,14 +290,15 @@ fn normalized_state(
     catalog: &Catalog,
     restoring: bool,
     bookmarks: fn(&Value) -> Result<Value>,
+    checked_panorama: Option<&str>,
 ) -> Result<Object> {
     let mut checked = Object::new();
     for (_, field, _) in FIELDS {
         if let Some(value) = state.shift_remove(field) {
-            let normalized = if field == "renderBookmarks" {
-                bookmarks(&value)?
-            } else {
-                normalize(field, value, catalog)?
+            let normalized = match (field, checked_panorama) {
+                ("renderBookmarks", _) => bookmarks(&value)?,
+                ("renderLighting", Some(hash)) => checked_archive_lighting(value, hash)?,
+                _ => normalize(field, value, catalog)?,
             };
             if !(restoring && field == "renderVisibility" && normalized.as_object().is_some_and(Map::is_empty)) {
                 checked.insert(field.into(), normalized);
@@ -312,8 +313,27 @@ fn normalized_state(
     Ok(checked)
 }
 
-pub(super) fn normalize_archive(state: Object, catalog: &Catalog) -> Result<Object> {
-    normalized_state(state, catalog, true, render_bookmarks::checked_saved_bookmarks)
+// Only the native archive reader may retain a checked RGBE panorama.
+// Validate all other lighting values as usual, and pass the reference back
+// unchanged so the native writer can verify both it and the staged bytes.
+fn checked_archive_lighting(mut value: Value, hash: &str) -> Result<Value> {
+    const BAD: &str = "工程包全景图引用不一致";
+    if hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(BAD.into());
+    }
+    let reference = value.get_mut("world").and_then(Value::as_object_mut)
+        .and_then(|world| world.remove("hdr"))
+        .filter(|token| *token == json!({"rgbe": hash})).ok_or(BAD)?;
+    let mut checked = render_lighting::check_settings(value, true)?;
+    checked["world"]["hdr"] = reference;
+    Ok(checked)
+}
+
+pub(super) fn normalize_archive(state: Object, catalog: &Catalog, panorama: Option<&str>) -> Result<Object> {
+    if panorama.is_some() && !state.contains_key("renderLighting") {
+        return Err("缺少工程包全景图设置".into());
+    }
+    normalized_state(state, catalog, true, render_bookmarks::checked_saved_bookmarks, panorama)
 }
 
 impl Request {
@@ -351,7 +371,7 @@ impl Request {
             } => edit(state, command, retained_panorama, visibility, catalog),
             Self::Normalize { state, restoring, validate_only } => {
                 let checked = normalized_state(
-                    state, catalog, restoring, render_bookmarks::checked_bookmarks,
+                    state, catalog, restoring, render_bookmarks::checked_bookmarks, None,
                 )?;
                 // Validation has the same failure conditions as normalization.
                 // Avoid serializing a full clip and panorama back across WASM.

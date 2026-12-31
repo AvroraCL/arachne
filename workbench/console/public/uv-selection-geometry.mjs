@@ -2179,7 +2179,7 @@ export const validateSelectionTransform=(value,image=false)=>
   projectJSON('validate_selection_edit',{action:'transform',value,image});
 export const validateSavedMaterialSelection=value=>
   projectJSON('validate_selection_edit',{action:'storedMaterial',value});
-export const prepareArchivedPaint=(paint,catalog)=>projectJSON('restore_archived_paint',{paint,catalog});
+export const prepareArchivedPaint=(paint,catalog,checkedPanorama)=>projectJSON('restore_archived_paint',{paint,catalog,checkedPanorama});
 export const validateSelectionSample=value=>
   projectJSON('validate_selection_edit',{action:'sample',value});
 

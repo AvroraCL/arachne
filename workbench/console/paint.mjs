@@ -2579,13 +2579,13 @@ export async function inspectPaint(archive){
 }
 export async function restorePaint(archive,scratch){
   const folder=path.join(scratch,'editable');
-  const {manifest,source,hasRegistration,checkedAnimation}=JSON.parse(await runPaintToolJson(
+  const {manifest,source,hasRegistration,checkedMedia}=JSON.parse(await runPaintToolJson(
     ['prepare-archive-restore',archive,folder,path.dirname(projectDir(nativeDemoProjectId))],'无法读取涂装 ZIP',{
-      input:{layout:workspacePathLayout(),preferred:[nativeDemoProjectId,demoProjectId],nativeAnimation:true},
+      input:{layout:workspacePathLayout(),preferred:[nativeDemoProjectId,demoProjectId],nativeMedia:true},
       maxBuffer:buffers.MAX_STRING_LENGTH
     }));
   const {geometry}=manifest;
-  const paint=restoreArchivedPaint(manifest.paint);
+  const paint=restoreArchivedPaint(manifest.paint,checkedMedia?.panorama);
   // Also check the Web/WASM hand-off, including archives made before inventories.
   for(const [key,label] of [['renderViewLayers','视图层'],['assetLinks','工程引用'],['sceneCollections','集合'],['objectNames','物体名称'],['objectShading','物体着色'],['textureSets','纹理集'],
       ['materials','材质'],['sourceMaterials','源材质'],['layers','材质图层'],['materialGraph','材质节点'],['uvTransfers','UV 对应表']]){
@@ -2609,10 +2609,10 @@ export async function restorePaint(archive,scratch){
     if(manifest.modeling)doc.modeling=manifest.modeling;
     if(manifest.composition)doc.composition=manifest.composition;
     return forkProject(source.id,doc,manifest.name,{
-      // Large clips stay in the private restore directory between the two
+      // Large clips and 4K skies stay in the private directory between the two
       // native steps. Their digest must match before publishing the copy.
-      restoredPaintSource:checkedAnimation||manifest.composition||Object.keys(assets).length?folder:undefined,
-      restoreCheck:{geometry,scene,glbSource,checkedAnimation}
+      restoredPaintSource:checkedMedia||manifest.composition||Object.keys(assets).length?folder:undefined,
+      restoreCheck:{geometry,scene,glbSource,checkedMedia}
     });
   };
   if(source)return restore(source);

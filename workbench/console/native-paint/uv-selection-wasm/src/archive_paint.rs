@@ -159,8 +159,10 @@ pub(super) fn restore(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> {
         #[serde(borrow)]
         paint: Fields<'a>,
         catalog: Catalog,
+        #[serde(rename = "checkedPanorama")]
+        checked_panorama: Option<String>,
     }
-    let Request { paint, catalog } = serde_json::from_slice(bytes).map_err(|_| ATTRIBUTES)?;
+    let Request { paint, catalog, checked_panorama } = serde_json::from_slice(bytes).map_err(|_| ATTRIBUTES)?;
     check(&paint)?;
 
     let mut render = serde_json::Map::new();
@@ -170,7 +172,7 @@ pub(super) fn restore(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> {
             render.insert(field.into(), value);
         }
     }
-    let render = render_project::normalize_archive(render, &catalog)?;
+    let render = render_project::normalize_archive(render, &catalog, checked_panorama.as_deref())?;
     let rendered: IndexMap<_, _> = render
         .into_iter()
         .map(|(name, value)| serde_json::value::to_raw_value(&value).map(|raw| (name, raw)))

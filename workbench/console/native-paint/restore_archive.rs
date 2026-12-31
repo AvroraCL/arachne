@@ -444,27 +444,11 @@ fn unpack_assets<'a>(
     Ok(index)
 }
 
-const CHECKED_ANIMATION: &str = "checked-animation.json";
-const CLIP_LIMIT: u64 = 64 * MIB;
-
-fn stage_animation(folder: &Path, raw: &RawValue) -> Result<Option<String>> {
-    if raw.get().len() < 512 * 1024 {
-        return Ok(None);
-    }
-    let Some(clip) = crate::animation::Clip::prepare_archive(raw) else {
-        return Ok(None);
-    };
-    let bytes = clip.get().as_bytes();
-    if bytes.len() as u64 > CLIP_LIMIT {
-        return Ok(None);
-    }
-    File::create_new(folder.join(CHECKED_ANIMATION))?.write_all(bytes)?;
-    Ok(Some(digest_hex(Sha256::digest(bytes))))
-}
+mod media;
 
 struct Restored {
     manifest: Box<RawValue>,
-    checked_animation: Option<String>,
+    checked_media: Option<media::CheckedMedia>,
 }
 
 fn restore_manifest(
@@ -475,19 +459,14 @@ fn restore_manifest(
     // Borrow nested paint, stroke and model records without rewriting their order.
     let manifest: Fields<'_> = serde_json::from_slice(original)?;
     let mut paint: Fields<'_> = serde_json::from_str(manifest["paint"].get())?;
-    // Only take the clip out of the usual editor validation path after
-    // native Clip::prepare has successfully validated it in full.
-    let checked_animation = match staging.zip(paint.get("animation")) {
-        Some((folder, raw)) => stage_animation(folder, raw)?,
+    let checked_media = match staging {
+        Some(folder) => media::stage(folder, &mut paint, panorama)?,
         None => None,
     };
-    if checked_animation.is_some() {
-        paint.shift_remove("animation");
-    }
     let lighting;
-    if let Some(bytes) = panorama {
-        lighting = archive_panorama::embed(paint["renderLighting"],bytes)?;
-        paint.insert("renderLighting".into(),&lighting);
+    if let (Some(bytes), None) = (panorama, staging) {
+        lighting = archive_panorama::embed(paint["renderLighting"], bytes)?;
+        paint.insert("renderLighting".into(), &lighting);
     }
     let original_assets: Fields<'_> = serde_json::from_str(paint["assets"].get())?;
     let checked: IndexMap<_, _> = original_assets.keys().map(|id| (id, &assets[id.as_str()])).collect();
@@ -505,12 +484,12 @@ fn restore_manifest(
         let field = if key == "paint" { Field::Paint(&paint) } else { Field::Raw(raw) };
         (key, field)
     }).collect();
-    Ok(Restored { manifest: to_raw_value(&document)?, checked_animation })
+    Ok(Restored { manifest: to_raw_value(&document)?, checked_media })
 }
 
-fn unpack_checked(archive: &Path, output: &Path, native_animation: bool) -> Result<Restored> {
+fn unpack_checked(archive: &Path, output: &Path, native_media: bool) -> Result<Restored> {
     check_archive(archive, output, Some(output), |_, bytes, sky, assets| {
-        restore_manifest(bytes, sky, assets, native_animation.then_some(output))
+        restore_manifest(bytes, sky, assets, native_media.then_some(output))
     })
 }
 
@@ -701,8 +680,8 @@ pub fn prepare(
     struct Request {
         layout: Box<RawValue>,
         preferred: Vec<String>,
-        #[serde(default, rename = "nativeAnimation")]
-        native_animation: bool,
+        #[serde(default, rename = "nativeMedia")]
+        native_media: bool,
     }
     #[derive(Deserialize)]
     struct Manifest { geometry: ArchiveGeometry }
@@ -713,16 +692,16 @@ pub fn prepare(
         source: Option<Box<RawValue>>,
         has_registration: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
-        checked_animation: Option<String>,
+        checked_media: Option<media::CheckedMedia>,
     }
 
-    let Request { layout, preferred, native_animation } = serde_json::from_reader(input)?;
+    let Request { layout, preferred, native_media } = serde_json::from_reader(input)?;
     fs::create_dir(staging)?;
-    let Restored { manifest, checked_animation } = unpack_checked(archive, staging, native_animation)?;
+    let Restored { manifest, checked_media } = unpack_checked(archive, staging, native_media)?;
     let Manifest { geometry } = serde_json::from_str(manifest.get())?;
     let source = find_archive_project(projects, &layout, &preferred, &geometry)?;
     let has_registration = staging.join("registration").is_dir();
-    serde_json::to_writer(&mut output, &Prepared { manifest, source, has_registration, checked_animation })?;
+    serde_json::to_writer(&mut output, &Prepared { manifest, source, has_registration, checked_media })?;
     output.flush()?;
     Ok(())
 }
@@ -745,7 +724,7 @@ pub(crate) struct SnapshotCheck {
     geometry: Value,
     scene: Option<RegisteredScene>,
     glb_source: Option<PathBuf>,
-    checked_animation: Option<String>,
+    checked_media: Option<media::CheckedMedia>,
 }
 
 #[derive(Deserialize)]
@@ -756,31 +735,12 @@ struct RegisteredScene {
     source_materials: crate::RegisteredSourceMaterials,
 }
 
-// The private staging path comes from the host. Never follow a filename
-// supplied by the archive or accept a different clip after validation.
-fn restore_animation(
-    paint: &mut Box<RawValue>, staging: &Path, expected: &str,
-) -> Result<()> {
-    const CHANGED: &str = "恢复期间动画数据发生变化，请重新打开工程包";
-    let path = staging.join(CHECKED_ANIMATION);
-    let meta = fs::symlink_metadata(&path)?;
-    require(meta.is_file() && meta.len() <= CLIP_LIMIT, CHANGED)?;
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    File::open(path)?.take(CLIP_LIMIT + 1).read_to_end(&mut bytes)?;
-    require(bytes.len() as u64 == meta.len() && digest_hex(Sha256::digest(&bytes)) == expected, CHANGED)?;
-    let clip: &RawValue = serde_json::from_slice(&bytes)?;
-    let mut fields: IndexMap<String, &RawValue> = serde_json::from_str(paint.get())?;
-    require(fields.insert("animation".into(), clip).is_none(), CHANGED)?;
-    *paint = to_raw_value(&fields)?;
-    Ok(())
-}
-
 impl SnapshotCheck {
     pub(crate) fn attach_media(
         &self, snapshot: &mut IndexMap<String, Box<RawValue>>, staging: Option<&Path>,
     ) -> Result<()> {
-        if let Some(hash) = &self.checked_animation {
-            restore_animation(snapshot.get_mut("paint").ok_or(INVALID)?, staging.ok_or(INVALID)?, hash)?;
+        if let Some(media) = &self.checked_media {
+            media.attach(snapshot.get_mut("paint").ok_or(INVALID)?, staging.ok_or(INVALID)?)?;
         }
         Ok(())
     }
@@ -886,45 +846,6 @@ mod tests {
 
     fn unpack(archive: &Path, output: &Path) -> Result<Box<RawValue>> {
         Ok(unpack_checked(archive, output, false)?.manifest)
-    }
-
-    #[test]
-    fn dense_clip_roundtrip_matches_editor_and_refuses_tampered_data() {
-        let stage = std::env::temp_dir().join(format!("clip-{}", uuid::Uuid::new_v4()));
-        fs::create_dir(&stage).unwrap();
-        let clip = json!({
-            "start":1,"end":25,"fps":24,"tracks":[
-                {"kind":"opacity","target":"a","keys":[{"frame":1,"values":[0.5],"interpolation":"linear"}]}
-            ],
-            "toon":{"enabled":true,"bands":3,"shadow":0.33,"lightAngle":15,"outline":0.3,
-                "distanceFade":0.25,"face":0.8,"hair":1,"eye":1,"rim":1,"bloom":0.3,"aperture":0.1,
-                "focus":1,"fringe":0.1,"head":"head","materials":{}}
-        });
-        let expected = json!(crate::animation::Clip::read(clip.clone()).unwrap());
-        let input = |value: &Value| {
-            // Keep this fixture cheap while forcing the large-payload path.
-            let padded = value.to_string().replacen('{', &format!("{{{}", " ".repeat(512 * 1024)), 1);
-            [r#"{"paint":{"assets":{},"animation":"#, &padded, "}}"].concat()
-        };
-        let original = input(&clip);
-        let legacy = restore_manifest(original.as_bytes(), None, &BTreeMap::new(), None).unwrap();
-        assert!(legacy.checked_animation.is_none() && legacy.manifest.get().contains("animation"));
-        let restore = |s: &str| restore_manifest(s.as_bytes(), None, &BTreeMap::new(), Some(&stage)).unwrap();
-        let invalid = restore(&input(&json!({"start":0})));
-        assert!(invalid.checked_animation.is_none() && invalid.manifest.get().contains("animation"));
-        let prepared = restore(&original);
-        assert!(!prepared.manifest.get().contains("animation"));
-        let hash = prepared.checked_animation.unwrap();
-        let mut paint = to_raw_value(&json!({"layers":[]})).unwrap();
-        restore_animation(&mut paint, &stage, &hash).unwrap();
-        let view: Value = serde_json::from_str(paint.get()).unwrap();
-        assert_eq!(view, json!({"layers":[],"animation":expected}));
-        assert!(restore_animation(&mut paint, &stage, &hash).is_err());
-        fs::write(stage.join(CHECKED_ANIMATION), b"{}").unwrap();
-        let mut empty = to_raw_value(&json!({})).unwrap();
-        assert!(restore_animation(&mut empty, &stage, &hash).is_err());
-        assert_eq!(empty.get(), "{}");
-        fs::remove_dir_all(stage).unwrap();
     }
 
     #[test]

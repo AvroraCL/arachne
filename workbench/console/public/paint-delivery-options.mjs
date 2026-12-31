@@ -204,7 +204,7 @@ export function normalizeProjectRender(paint,restoring=false){
   return result;
 }
 
-export const restoreArchivedPaint=paint=>prepareArchivedPaint(paint,renderOptionsCatalog);
+export const restoreArchivedPaint=(paint,checkedPanorama)=>prepareArchivedPaint(paint,renderOptionsCatalog,checkedPanorama);
 
 // Full snapshots are for normalization and archive restore. Mirror the state
 // dependencies in render_project::edit here, before encoding a large timeline
