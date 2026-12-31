@@ -111,8 +111,9 @@ function deform(mesh,offset,items,settings,gpu){
     slot?.geometry.dispose();
     const geometry=base.clone();
     markSkinned(geometry);
+    // A closure here also retains the first skin after rebinding this mesh.
     slot={base,geometry,attributes,index:base.index,indexVersion:base.index?.version,
-      versions:attributes.map(a=>a.data?.version??a.version),dispose:()=>geometry.dispose()};
+      versions:attributes.map(a=>a.data?.version??a.version),dispose:geometry.dispose.bind(geometry)};
     cached.set(mesh,slot);
     base.addEventListener('dispose',slot.dispose);
   }

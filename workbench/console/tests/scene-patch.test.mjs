@@ -74,6 +74,12 @@ test('sparse skin agrees with dense weights, including split mesh offsets and re
   assert.deepEqual(evaluate([a,b,c,...extra]),evaluate([a,b,c]));
   assert.deepEqual(evaluate([joint(1,{2:1}),b,...extra]),evaluate([joint(1,{2:1}),b]));
   assert.notDeepEqual(expected,evaluate([]));
+  const deformed=withSkin(root,[a,b],()=>root.children[0].geometry);
+  let disposals=0;
+  deformed.addEventListener('dispose',()=>disposals++);
+  evaluate([c]);
+  root.children[0].geometry.dispose();
+  assert.equal(disposals,1);
 });
 
 test('first world patch initializes editor defaults without embedding HDR in inspection',()=>{

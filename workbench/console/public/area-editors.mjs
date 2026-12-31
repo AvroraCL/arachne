@@ -4084,7 +4084,9 @@ function createSceneEditor(ctx,animation){
     const bookmarkCameras=showCamera?bookmarks.filter(entry=>passesExtraFilter(cameraSelected(entry.id))&&(cameraQuery||textMatches(entry.name,query))):[];
     const lightQuery=matchesLightType(query);
     const customLights=opts.showObjects&&opts.showLights?lights.filter(light=>passesExtraFilter(lightSelected(light.id),light)&&(lightQuery||textMatches(light.name,query))):[];
-    const rigs=skeletons(),bones=paint?.animation?.bones||[];
+    // Row callbacks can outlive an undo or a rig edit. Never retain the
+    // previous skeleton's skin weights through the outliner.
+    const rigs=skeletons(),bones=rigs.length?(paint?.animation?.bones||[]).map(({id,name,parent,armature})=>({id,name,parent,armature})):[];
     const selectedRig=bones.find(b=>b.id===animation.joint)?.armature;
     const shownRigs=opts.showObjects?rigs.filter(r=>passesExtraFilter(selectedRig===r.id)&&
       (!query||textMatches(r.name,query)||textMatches('骨架',query)||textMatches('armature',query)||
