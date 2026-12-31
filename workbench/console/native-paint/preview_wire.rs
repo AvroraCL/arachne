@@ -53,10 +53,19 @@ fn response_buffer(response: Vec<u8>, length: &mut usize) -> *mut u8 {
     Box::into_raw(response.into_boxed_slice()).cast::<u8>()
 }
 
+// Native local windows contain one marker byte and at most a 2048² RGBA
+// crop. The reader already allocates the complete frame. Sending it directly
+// avoids serial compression and a second allocation to inflate it in Node.
+// Keep the original path for Windows pipes and full-frame fallbacks.
+fn raw_local_window(bytes: &[u8]) -> bool {
+    cfg!(unix) && bytes.len() <= 1 + 2048 * 2048 * 4
+        && bytes.len() % 4 == 1 && bytes.first() == Some(&b'W')
+}
+
 pub(crate) fn write_live_reply(
     output: &mut impl Write, id: u64, bytes: &[u8], error: bool, window: bool,
 ) -> std::io::Result<()> {
-    let packed = if window && !error && bytes.len() <= LIVE_REPLY_LIMIT {
+    let packed = if window && !error && bytes.len() <= LIVE_REPLY_LIMIT && !raw_local_window(bytes) {
         compress_window(bytes)
     } else {
         None
@@ -264,4 +273,30 @@ pub unsafe extern "C" fn arachne_encode_preview_windows_v1(
         }
         response_buffer(response, length)
     }
+}
+
+#[test]
+fn local_window_keeps_framing_and_bounded_transport() {
+    let mut window = vec![0; 1 + 512 * 512 * 4];
+    window[0] = b'W';
+    let mut reply = Vec::new();
+    write_live_reply(&mut reply, 71, &window, false, true).unwrap();
+    if cfg!(unix) {
+        assert_eq!(reply[..12], live_header(71, RAW, window.len()));
+        assert!(reply[12..] == window);
+    } else {
+        assert_eq!(reply[..12], live_header(71, DEFLATED, reply.len() - 12));
+    }
+    window.resize(1 + 2048 * 2048 * 4, 0);
+    assert_eq!(raw_local_window(&window), cfg!(unix));
+    window.extend_from_slice(&[0; 4]);
+    assert!(!raw_local_window(&window));
+    window.truncate(512 * 512 * 4);
+    reply.clear();
+    write_live_reply(&mut reply, 72, &window, false, true).unwrap();
+    assert_eq!(reply[..12], live_header(72, DEFLATED, reply.len() - 12));
+    reply.clear();
+    write_live_reply(&mut reply, 73, b"Whoops", true, true).unwrap();
+    assert_eq!(reply[..12], live_header(73, ERROR, 6));
+    assert_eq!(&reply[12..], b"Whoops");
 }
