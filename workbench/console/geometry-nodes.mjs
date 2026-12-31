@@ -4,6 +4,29 @@ import {markerCopies} from './mesh-operators.mjs';
 import {worldMatrix,triangles,nodeParents} from './mesh-glb.mjs';
 import {capacity,geometryNodes} from './public/uv-selection-geometry.mjs';
 
+// Use the same face order for both scatter solvers. Only density fields
+// need the original corners. Legacy placement consumes xyz without UVs.
+export function appendScatterTriangles(result,mesh,matrix,{pivot,uv,corners}){
+  const p=new Vector3();
+  function point(c){
+    p.copy(c.p).applyMatrix4(matrix);
+    if(pivot)p.sub(pivot);
+    return uv?[p.x,p.y,p.z,c.uv.x,c.uv.y]:[p.x,p.y,p.z];
+  }
+  for(const face of mesh.faces.values()){
+    if(face.length===3&&!face.sourceTriangles){
+      result.push([point(face[0]),point(face[1]),point(face[2])]);
+      corners?.push(face);
+      continue;
+    }
+    const points=face.map(point);
+    for(const [a,b,c] of face.sourceTriangles??triangles(face)){
+      result.push([points[a],points[b],points[c]]);
+      corners?.push([face[a],face[b],face[c]]);
+    }
+  }
+}
+
 export function planInstances(inputs,op,{doc,part,primitiveCount,hidden}){
   const bounds=new Box3(),world=worldMatrix(doc,op.node),inverse=world.clone().invert();
   let faces=0;
@@ -18,10 +41,7 @@ export function planInstances(inputs,op,{doc,part,primitiveCount,hidden}){
       throw Error('请选择另一个可见物体作为散布表面');
     const target=worldMatrix(doc,op.cutter);
     for(let i=0;i<primitiveCount(op.cutter);i++){
-      for(const face of part(op.cutter,i).faces.values()){
-        const points=face.map(c=>c.p.clone().applyMatrix4(target).sub(pivot).toArray());
-        for(const tri of triangles(face))surface.push(tri.map(k=>points[k]));
-      }
+      appendScatterTriangles(surface,part(op.cutter,i),target,{pivot});
     }
   }
   const rows=geometryNodes({nodes:op.graph,triangles:surface,budget:op.shared?capacity.faces:Math.floor(capacity.faces/Math.max(1,faces))});

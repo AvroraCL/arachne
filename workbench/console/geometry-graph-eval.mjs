@@ -4,11 +4,11 @@ import {evaluatePath,followCurve,sweep} from './geometry-curves.mjs';
 import {Box3,Euler,Matrix3,Matrix4,Quaternion,Vector3} from 'three';
 import {fieldCode,graphPlan,types} from './public/geometry-graph.mjs';
 import {capacity,geometryGraph,geometryNodes} from './public/uv-selection-geometry.mjs';
-import {polygonNormal,triangles,worldMatrix} from './mesh-glb.mjs';
+import {polygonNormal,worldMatrix} from './mesh-glb.mjs';
 import {editMesh,markerCopies} from './mesh-operators.mjs';
 import {editNormals,subdivideSlots} from './mesh-refinement.mjs';
 import {booleanMesh,combinePrimitives} from './mesh-boolean.mjs';
-import {realizeInstances} from './geometry-nodes.mjs';
+import {appendScatterTriangles,realizeInstances} from './geometry-nodes.mjs';
 
 const up=new Vector3(0,1,0),identity=new Matrix4(),deg=Math.PI/180;
 const base=meshes=>({meshes,matrices:[identity]});
@@ -82,17 +82,6 @@ function snapshot(g,relative){
     }
   }
   return {vertices,polygons};
-}
-function surface(parts,matrix,corners){
-  const result=[];
-  for(const mesh of parts)for(const face of mesh.faces.values()){
-    const points=face.map(c=>[...c.p.clone().applyMatrix4(matrix).toArray(),c.uv.x,c.uv.y]);
-    for(const tri of triangles(face)){
-      result.push(tri.map(k=>points[k]));
-      corners?.push(tri.map(k=>face[k]));
-    }
-  }
-  return result;
 }
 function placement([x,y,z,turn,size]){
   return new Matrix4().makeRotationY(turn).scale(new Vector3().setScalar(size)).setPosition(x,y,z);
@@ -187,11 +176,13 @@ export async function evaluateGraph(inputs,op,ctx,initial){
       if(n.type==='scatter'){
         const {parts,matrix}=external();
         const code=fieldCode(plan,field),corners=code.some(x=>x.type==='named')?[]:null;
-        const tris=surface(parts,relative.clone().multiply(matrix),corners);
         // Legacy scatter sequences sample once per input instance, in order.
-        if(ms.length>1&&!n.align&&!field&&!n.minDistance){
+        const legacy=ms.length>1&&!n.align&&!field&&!n.minDistance;
+        const tris=[],target=relative.clone().multiply(matrix);
+        for(const mesh of parts)appendScatterTriangles(tris,mesh,target,{uv:!legacy,corners});
+        if(legacy){
           const rows=geometryNodes({nodes:[{type:'scatter',seed:n.seed,count:n.count*ms.length}],
-            budget:n.count*ms.length,triangles:tris.map(t=>t.map(p=>p.slice(0,3)))});
+            budget:n.count*ms.length,triangles:tris});
           return {meshes:g.meshes,matrices:rows.map((r,i)=>placement(r).multiply(ms[Math.floor(i/n.count)]))};
         }
         const {rows,samples}=geometryGraph({op:'scatter',triangles:tris,count:n.count,seed:n.seed,
