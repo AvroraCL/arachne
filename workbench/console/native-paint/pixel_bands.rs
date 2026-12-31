@@ -1,6 +1,6 @@
 //! Schedule bounded work on disjoint pixel bands or independent output files.
 
-fn worker_count(limit: usize) -> usize {
+pub(crate) fn worker_count(limit: usize) -> usize {
     if limit <= 1 || cfg!(target_arch = "wasm32") {
         1
     } else {

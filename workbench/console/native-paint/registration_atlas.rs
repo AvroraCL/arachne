@@ -156,10 +156,70 @@ pub(crate) fn rasterize_grid<const STEP: usize>(
     points: &[Triangle], uv: &[UvTriangle], flags: &[u8], selection: &[i32], side: usize,
     baseline: Option<[Vec<u8>; 2]>,
 ) -> Result<Option<Atlas>, &'static str> {
+    // Each band traverses the face list once. Limit repeat work on dense
+    // meshes, and keep small preview grids on the calling thread.
+    let min_band = selection.len().saturating_mul(8).max(256 * 1024);
+    let budget = side.saturating_mul(side) / min_band;
+    let workers = if budget > 1 && !selection.is_empty() {
+        crate::pixel_bands::worker_count(budget.min(crate::pixel_bands::bake_limit()))
+    } else {
+        1
+    };
+    draw_grid::<STEP>(points, uv, flags, selection, side, baseline, workers)
+}
+
+fn draw_grid<const STEP: usize>(
+    points: &[Triangle],
+    uv: &[UvTriangle],
+    flags: &[u8],
+    selection: &[i32],
+    side: usize,
+    baseline: Option<[Vec<u8>; 2]>,
+    workers: usize,
+) -> Result<Option<Atlas>, &'static str> {
     let mut atlas = Atlas::blank(side, baseline);
-    let mut raster = Raster { size: side, first_row: 0, owner: &mut atlas.owner, xyz: &mut atlas.xyz,
-        protected: &mut atlas.protected, collision: &mut atlas.collision };
-    match raster.draw::<STEP>(points, uv, flags, selection) {
+    if atlas.protected.len() != atlas.owner.len() || atlas.collision.len() != atlas.owner.len() {
+        return Err("原 UV 保护区与烘焙分辨率不一致");
+    }
+    let status = if workers <= 1 {
+        let mut raster = Raster {
+            size: side,
+            first_row: 0,
+            owner: &mut atlas.owner,
+            xyz: &mut atlas.xyz,
+            protected: &mut atlas.protected,
+            collision: &mut atlas.collision,
+        };
+        raster.draw::<STEP>(points, uv, flags, selection)
+    } else {
+        // Preserve face order for first ownership, protection and collisions.
+        // Workers share no writable texels even when a UV triangle wraps.
+        let stride = side.div_ceil(workers) * side;
+        let mut bands: Vec<_> = atlas
+            .owner
+            .chunks_mut(stride)
+            .zip(atlas.xyz.chunks_mut(stride))
+            .zip(atlas.protected.chunks_mut(stride))
+            .zip(atlas.collision.chunks_mut(stride))
+            .enumerate()
+            .map(|(i, (((owner, xyz), protected), collision))| {
+                let raster = Raster {
+                    size: side,
+                    first_row: i * stride / side,
+                    owner,
+                    xyz,
+                    protected,
+                    collision,
+                };
+                (raster, 0)
+            })
+            .collect();
+        crate::pixel_bands::for_each_task(&mut bands, workers, |_, (raster, result)| {
+            *result = raster.draw::<STEP>(points, uv, flags, selection);
+        });
+        bands.iter().map(|(_, status)| *status).max().unwrap_or(0)
+    };
+    match status {
         0 => Ok(None),
         1 => Ok(Some(atlas)),
         3 => Err("单个三角面跨越超过 256 个 UV 周期，请先细分该面"),
@@ -281,6 +341,60 @@ mod tests {
         }
         assert!(rasterize_grid::<16>(&points,&uv,&flags,&[2],16,None).unwrap().is_none());
         assert!(rasterize_grid::<8>(&points,&uv,&flags,&[10],32,None).is_err());
+    }
+
+    #[test]
+    fn split_rows_keep_first_owner_wraps_and_baseline_flags() {
+        let plane = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let points = [plane, plane.map(|[x, y, _]| [x, y, 0.1]), plane];
+        let uv = [
+            [[0.2, 0.95], [1.15, 0.07], [0.98, 0.39]],
+            [[-0.12, -0.4], [0.9, 0.9], [0.04, 1.23]],
+            [[0., 0.], [1., 0.], [1., 1.]],
+        ];
+        let side = 131;
+        let mask = |step| {
+            (0..side * side)
+                .map(|i| (i % step == 0) as u8)
+                .collect::<Vec<_>>()
+        };
+        let make = |n| {
+            draw_grid::<4>(
+                &points,
+                &uv,
+                &[1, 0, 0],
+                &[2, 1, 0, 2],
+                side,
+                Some([mask(5), mask(13)]),
+                n,
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let reference = make(1);
+        for workers in [2, 3, 8] {
+            let result = make(workers);
+            assert_eq!(reference.owner, result.owner);
+            assert_eq!(reference.protected, result.protected);
+            assert_eq!(reference.collision, result.collision);
+            assert_eq!(reference.xyz, result.xyz);
+        }
+        assert!(draw_grid::<1>(&points, &uv, &[0; 3], &[], side, None, 3)
+            .unwrap()
+            .is_none());
+        assert!(draw_grid::<1>(&points, &uv, &[0; 3], &[0, -1], side, None, 3).is_err());
+        let huge = [[[0., 0.], [1e6, 0.], [0., 1.]]];
+        assert!(draw_grid::<1>(&points, &huge, &[0], &[0], side, None, 3).is_err());
+        assert!(draw_grid::<1>(
+            &points,
+            &uv,
+            &[0; 3],
+            &[1],
+            side,
+            Some([vec![0], vec![0]]),
+            3
+        )
+        .is_err());
     }
 
     #[test]
