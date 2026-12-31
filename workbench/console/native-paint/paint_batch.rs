@@ -289,13 +289,36 @@ impl SparsePaint {
             for (channel, components) in self.channels.iter_mut().zip(COMPONENTS) {
                 if let Some(previous) = channel {
                     let mut next = PaintChannel::zeros(expanded.len(), components);
+                    // A small addition leaves most old rows in consecutive runs.
+                    // Copy each run together, even across gaps in atlas IDs.
+                    // Keep point copies for large interleaved selections.
                     let mut to = 0;
-                    for (from, &id) in self.ids.iter().enumerate() {
-                        to = lower_bound(&expanded, id, to);
-                        next.alpha[to] = previous.alpha[from];
-                        next.values[to * components..(to + 1) * components].copy_from_slice(
-                            &previous.values[from * components..(from + 1) * components],
-                        );
+                    if expanded.len() - self.ids.len() <= self.ids.len() / 4 {
+                        let mut from = 0;
+                        while from < self.ids.len() {
+                            to = lower_bound(&expanded, self.ids[from], to);
+                            let count = 1 + self.ids[from + 1..].iter()
+                                .zip(&expanded[to + 1..])
+                                .take_while(|(a, b)| a == b)
+                                .count();
+                            next.alpha[to..to + count].copy_from_slice(&previous.alpha[from..from + count]);
+                            next.values[to * components..(to + count) * components].copy_from_slice(
+                                &previous.values[from * components..(from + count) * components],
+                            );
+                            from += count;
+                            to += count;
+                        }
+                    } else {
+                        for (from, &id) in self.ids.iter().enumerate() {
+                            if expanded[to] != id {
+                                to = lower_bound(&expanded, id, to + 1);
+                            }
+                            next.alpha[to] = previous.alpha[from];
+                            next.values[to * components..(to + 1) * components].copy_from_slice(
+                                &previous.values[from * components..(from + 1) * components],
+                            );
+                            to += 1;
+                        }
                     }
                     *previous = next;
                 }
@@ -464,6 +487,41 @@ pub unsafe extern "C" fn arachne_apply_paint_replay_v1(
             apply!(f64, apply64);
         } else {
             apply!(f32, apply32);
+        }
+    }
+}
+
+#[test]
+fn expanded_paint_preserves_gapped_rows_and_initializes_inserted_pixels() {
+    let initial: Vec<_> = (0..128).map(|i| 3 * i + 2).collect();
+    for additions in [
+        vec![0, 190, 192, 384, 190, 255, 127, 129],
+        (0..32).map(|i| i * 12).collect(),
+        (0..128).map(|i| i * 3).rev().collect(),
+    ] {
+        let mut paint = SparsePaint {
+            ids: initial.clone(),
+            channels: COMPONENTS.map(|n| Some(PaintChannel {
+                alpha: initial.iter().map(|&id| id as f32 * 0.001).collect(),
+                values: (0..initial.len() * n).map(|i| (i + 1) as f32 * 0.002).collect(),
+            })),
+        };
+        paint.expand(512, &[&additions]).unwrap();
+        let mut expected = initial.clone();
+        expected.extend(additions);
+        expected.sort_unstable();
+        expected.dedup();
+        assert_eq!(paint.ids, expected);
+        for (channel, n) in paint.channels.into_iter().zip(COMPONENTS) {
+            let channel = channel.unwrap();
+            for (to, &id) in expected.iter().enumerate() {
+                let from = initial.binary_search(&id).ok();
+                assert_eq!(channel.alpha[to], from.map_or(0., |_| id as f32 * 0.001));
+                for c in 0..n {
+                    let value = from.map_or(0., |i| (n * i + c + 1) as f32 * 0.002);
+                    assert_eq!(channel.values[to * n + c], value);
+                }
+            }
         }
     }
 }
