@@ -930,6 +930,14 @@ impl Layer {
             }
         }
         if let Some(graph) = &self.graph {
+            // The blender leaves zero-coverage fill texels untouched. Keep
+            // position and document validation on the normal path, and
+            // always evaluate a partially covered tile with its full halo.
+            if !graph.needs_positions() && fills.iter().all(|fill| fill.document.is_none())
+                && weights.iter().all(|&weight| weight == 0.0)
+            {
+                return Ok(());
+            }
             let transferred = self.layout.image.as_ref()
                 .map(|map| (0..tile.uv.len()).map(|i|map.uv(tile.start+i).unwrap_or([0.;2])).collect::<Vec<_>>());
             let uv = transferred.as_deref().unwrap_or(tile.uv);
@@ -2454,6 +2462,38 @@ fn anchor_views_keep_the_source_backdrop_out_of_the_selected_layer() {
             let rows = stack.bake_rows::<LIVE_STRIDE>(side, Some(&scene), false, 128..129).unwrap();
             assert_eq!(rows.maps[128][..3], [expected; 3], "{blend}: {inspecting}");
             if !inspecting { assert_eq!(rows.maps[128][4], 26); }
+        }
+    }
+}
+
+#[test]
+fn empty_fill_mask_skips_the_graph_but_partial_opacity_still_blends() {
+    use serde_json::json;
+    let graph = json!({"nodes":[
+        {"id":"p","type":"pbr","params":{"color":"#ff0000"},"inputs":{}},
+        {"id":"o","type":"output","params":{},"inputs":{"surface":{"node":"p","port":"surface"}}}
+    ]});
+    let tile = TileCoordinates {
+        side: 256, grid: true, uv: &[[0., 0.]; 4], ids: &[0, 1, 2, 3],
+        texels: &[0, 1, 2, 3], surface: None, start: 0, filter_band: None,
+        mask_coordinates: RefCell::default(), anchors: RefCell::default(), below: RefCell::default(),
+    };
+    for base in [0., 0.25, 1.] {
+        let paint = json!({"base":{"color":"#000000"},"layers":[{
+            "kind":"fill","id":"a","materialId":"red","visible":true,"opacity":1.,
+            "channels":{"color":true},"maskEnabled":true,"maskBase":base
+        }]});
+        let stack = Stack::prepare(
+            serde_json::from_value(paint).unwrap(), &IndexMap::new(), None,
+            HashMap::from([("red".to_owned(), graph.clone())]), DocumentRasters::default(),
+            StackOptions { side: 256, current: "original", inspect: None, isolated: None }, None,
+        ).unwrap();
+        let mut output = [[0.; 14]; 4];
+        let mut scratch = [[-1.; 14]; 4];
+        stack.tile(&tile, &mut output, &mut scratch, &mut []).unwrap();
+        assert_eq!(scratch == [[-1.; 14]; 4], base == 0.);
+        for pixel in output {
+            assert_eq!(pixel[..3], [base as f32, 0., 0.]);
         }
     }
 }
