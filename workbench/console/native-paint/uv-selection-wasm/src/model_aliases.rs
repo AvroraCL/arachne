@@ -12,6 +12,36 @@ pub(super) fn first_visit(seen: &mut [u32], offset: u32) -> bool {
     first
 }
 
+/// Return the first occurrence of each mesh-local vertex. A dense face or
+/// edge selection can contain the same row many times before UV expansion.
+/// # Safety
+/// `rows` holds `count` writable indices. Sparse inputs are left unchanged.
+/// A dense input containing an invalid row returns usize::MAX.
+#[no_mangle]
+pub unsafe extern "C" fn compact_model_vertex_picks(
+    rows: *mut u32,
+    count: usize,
+    vertices: usize,
+) -> usize {
+    if count <= vertices || vertices == 0 {
+        return count;
+    }
+    let rows = unsafe { std::slice::from_raw_parts_mut(rows, count) };
+    let mut seen = vec![0; vertices.div_ceil(32)];
+    let mut used = 0;
+    for i in 0..rows.len() {
+        let index = rows[i];
+        if index as usize >= vertices {
+            return usize::MAX;
+        }
+        if first_visit(&mut seen, index) {
+            rows[used] = index;
+            used += 1;
+        }
+    }
+    used
+}
+
 struct Part {
     mesh: u32,
     start: u32,
@@ -196,6 +226,22 @@ pub unsafe extern "C" fn close_model_aliases(index: *mut ModelAliases) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dense_vertex_picks_keep_first_visit_across_bitmap_words() {
+        let mut rows = [32u32; 40];
+        rows[..7].copy_from_slice(&[32, 31, 32, 0, 31, 33, 2]);
+        let compact = |rows: &mut [u32]| unsafe {
+            compact_model_vertex_picks(rows.as_mut_ptr(), rows.len(), 34)
+        };
+        let mut sparse = [2, 2, 0];
+        assert_eq!(compact(&mut sparse), 3);
+        assert_eq!(sparse, [2, 2, 0]);
+        let used = compact(&mut rows);
+        assert_eq!(&rows[..used], &[32, 31, 0, 33, 2]);
+        rows[39] = 34;
+        assert_eq!(compact(&mut rows), usize::MAX);
+    }
 
     #[test]
     fn overlapping_local_welds_and_material_aliases_keep_first_hit_order() {

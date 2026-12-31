@@ -583,7 +583,7 @@ export function createPaintModeling(report, project = {}) {
       if(kind==='bounds')return modelPivotPoint([...selectedObjects].map(node=>node.getWorldPosition(new THREE.Vector3())),kind);
       return objectOriginCenter(selectedObjects);
     }
-    const entries=kind==='active'?[selected.last()]:selected.runs();
+    const entries=kind==='active'?[selected.last()]:selected.vertexRuns();
     return new THREE.Vector3(...modelEditPivotGeometry(entries,mesh=>({
       world:mesh.matrixWorld,position:mesh.geometry.attributes.position,sources:meshTopology(mesh)?.vertices,
       weld:()=>welded(mesh),meshId:mesh.id,ownerId:ownerOf(mesh).id,

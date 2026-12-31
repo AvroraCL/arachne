@@ -1134,6 +1134,24 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind,me
     return state.runs=groups;
   }
 
+  function vertexRuns(){
+    const state=snapshot??={};
+    if(state.vertices)return state.vertices;
+    const entries=runs();
+    if(!meshes||!kernel?.compact_model_vertex_picks)return entries;
+    // Keep complete triangle and edge indices for drawing. Only the pivot
+    // and alias queries can omit later visits to the same local row.
+    return state.vertices=entries.map(entry=>{
+      const {mesh,indices}=entry,count=mesh.geometry?.attributes.position.count;
+      if(!count||indices.length<=count)return entry;
+      const at=coordinates(Math.ceil(indices.length/2)).byteOffset;
+      new Uint32Array(kernel.memory.buffer,at,indices.length).set(indices);
+      const used=kernel.compact_model_vertex_picks(at,indices.length,count);
+      if(used<0||used>count)throw Error('选区顶点编号超出范围');
+      return {mesh,indices:new Uint32Array(kernel.memory.buffer,at,used).slice()};
+    });
+  }
+
   return {
     get size(){return handle&&kernel.model_edit_selection_size(handle);},
     packed(){return currentRows()?.slice()??null;},
@@ -1143,14 +1161,14 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind,me
       const state=snapshot??={};
       return state.key??=String(kernel.model_edit_selection_key(handle));
     },
-    runs,
+    runs,vertexRuns,
     values(){return resolved().items.values();},
     last(){return resolved().items.at(-1);},
     targets(){
       // Each selection mutation replaces the snapshot, even when swapping
       // UV seam representatives leaves the authored selection key unchanged.
       const state=snapshot??={};
-      const targets=state.targets??=resolveTargets(runs());
+      const targets=state.targets??=resolveTargets(vertexRuns());
       return targets.map(({mesh,vertices})=>({mesh,vertices:vertices.slice()}));
     },
     clear(){reset(0);},
