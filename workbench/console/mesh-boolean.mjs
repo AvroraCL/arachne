@@ -1,3 +1,4 @@
+import {weldModelPositions} from './public/uv-selection-geometry.mjs';
 import {surfaceGeometry} from './mesh-refinement.mjs';
 import {plan} from './mesh-quad-plan.mjs';
 import Module from 'manifold-3d';
@@ -10,25 +11,39 @@ import {paintToolsExecutable} from './paint-tools.mjs';
 
 let kernel;
 export function combinePrimitives(parts){
-  const faces=new Map(),slots=new Map(),seams=new Map(),bindings=[];
-  let nextVertex=0;
+  // Record the first position of each local ID once, in corner order.
+  const positions=[],bindings=[];
+  for(const part of parts){
+    const local=new Map();
+    for(const face of part.faces.values())for(const {id,p} of face)if(!local.has(id)){
+      local.set(id,positions.length/3);
+      positions.push(p.x,p.y,p.z);
+    }
+    bindings.push({ids:new Map(),local});
+  }
+  // Preserve double precision, including small offsets on imported seams.
+  const aliases=weldModelPositions({array:positions,count:positions.length/3,itemSize:3});
+  const faces=new Map(),slots=new Map();
+  let start=0,nextVertex=0;
   for(const [slot,part] of parts.entries()){
-    const local=new Map(),added=new Map();
-    const ids=new Map();
-    bindings.push({ids,local});
+    const {local,ids}=bindings[slot];
+    // Equal positions in the first primitive containing them stay distinct.
+    // The last of those IDs is the seam representative for later primitives.
+    // Rust always points to the first row. Reuse that row only after reading it.
+    for(const [id,row] of local){
+      const first=aliases[row];
+      if(first<start)local.set(id,aliases[first]);
+      else{
+        aliases[first]=nextVertex;
+        local.set(id,nextVertex++);
+      }
+    }
+    start+=local.size;
     for(const [source,face] of part.faces){
       const id=faces.size;slots.set(id,slot);ids.set(source,id);
-      const merged=face.map(c=>{
-        const key=c.p.toArray().join(',');
-        if(!local.has(c.id)){
-          const vertex=seams.get(key)??nextVertex++;
-          local.set(c.id,vertex);added.set(key,vertex);
-        }
-        return {...c,id:local.get(c.id)};
-      });
+      const merged=face.map(c=>({...c,id:local.get(c.id)}));
       merged.sourceTriangles=face.sourceTriangles;faces.set(id,merged);
     }
-    for(const [key,id] of added)seams.set(key,id);
   }
   return {faces,slots,bindings,nextVertex,nextFace:faces.size};
 }

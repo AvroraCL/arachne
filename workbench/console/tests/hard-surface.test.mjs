@@ -18,6 +18,21 @@ function volume(mesh){
   return v;
 }
 function near(actual,wanted){assert.ok(Math.abs(actual-wanted)<1e-5,`${actual} != ${wanted}`);}
+test('跨材质合并保留同位置的独立顶点，并用首个材质中最后一个源编号连接后续接缝',()=>{
+  const corner=(id,x)=>({id,p:new Vector3(x,0,0)});
+  const piece=face=>({faces:new Map([[12,face]])});
+  const parts=[
+    piece([corner(42,-0),corner(81,0),corner(73,1)]),
+    piece([corner(0,0),corner(1,0),corner(2,1+Number.EPSILON)]),
+    piece([corner(2,-0),corner(3,1),corner(4,1+Number.EPSILON)])
+  ];
+  const merged=combinePrimitives(parts);
+  assert.equal(merged.nextVertex,4);
+  assert.deepEqual([...merged.faces.values()].map(f=>f.map(c=>c.id)),[[0,1,2],[1,1,3],[1,2,3]]);
+  assert.deepEqual(merged.bindings.map(b=>[...b.local.values()]),[[0,1,2],[1,1,3],[1,2,3]]);
+  assert.deepEqual([...merged.slots.values()],[0,1,2]);
+  assert.equal(parts[0].faces.get(12)[0].id,42);
+});
 test('10 mm 区域挤出保留未选面 UV、材质和接缝连接；零距离拒绝',async()=>{
   const bytes=cube(),before=part(bytes),op={type:'extrude',mm:10,triangles:[0,1]};
   const result=await edit(bytes,op),after=part(result.bytes);
