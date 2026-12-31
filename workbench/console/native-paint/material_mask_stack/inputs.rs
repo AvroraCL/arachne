@@ -117,6 +117,7 @@ pub(super) fn id_field(
 ) -> Option<Vec<f32>> {
     let picked = crate::id_selection::Selection::new(colors, tolerance).ok()?;
     let (bytes, [w, h]) = image.bytes();
+    let pixels = crate::sampling::GraphImage { bytes, width: w, height: h };
     let side = scene.atlas_count.isqrt();
     Some(
         ids.iter()
@@ -124,8 +125,7 @@ pub(super) fn id_field(
                 let [u, v] = uv(id as usize, side);
                 let x = ((u * w as f64) as usize).min(w - 1);
                 let y = ((v * h as f64) as usize).min(h - 1);
-                let at = 4 * (x + w * y);
-                f32::from(picked.mask(bytes[at..at + 4].try_into().unwrap())) / 255.
+                f32::from(picked.mask(pixels.texel(x + w * y))) / 255.
             })
             .collect(),
     )

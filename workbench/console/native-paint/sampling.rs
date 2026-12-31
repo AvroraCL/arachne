@@ -1838,8 +1838,8 @@ pub unsafe extern "C" fn arachne_sample_graph_texture_v2(
     unsafe { image.sample(uv, srgb, output) }
 }
 
-// Native graph images may keep opaque grayscale texels in their original
-// single-channel layout. External graph descriptors always supply RGBA.
+// Native graph images can keep opaque grayscale or RGB texels in their
+// original layout. External graph descriptors always supply RGBA.
 #[derive(Clone, Copy)]
 pub(crate) struct GraphImage<'a> {
     pub(crate) bytes: &'a [u8],
@@ -1847,7 +1847,21 @@ pub(crate) struct GraphImage<'a> {
     pub(crate) height: usize,
 }
 
+fn graph_texel<const N: usize>(pixel: &[u8; N]) -> [u8; 4] {
+    match pixel.as_slice() {
+        &[gray] => [gray, gray, gray, 255],
+        &[r, g, b] => [r, g, b, 255],
+        &[r, g, b, a] => [r, g, b, a],
+        _ => unreachable!(),
+    }
+}
+
 impl GraphImage<'_> {
+    fn channels(&self) -> usize {
+        let area = self.width * self.height;
+        if self.bytes.len() == area { 1 } else if self.bytes.len() == area * 3 { 3 } else { 4 }
+    }
+
     // A power-of-two atlas has exactly representable texel centers. For
     // an integral image-to-atlas ratio, the half-texel shift lands on a
     // single image texel (odd ratio) or four equal taps (even ratio).
@@ -1861,12 +1875,23 @@ impl GraphImage<'_> {
         {
             return None;
         }
+        Some(match self.channels() {
+            1 => self.grid_samples::<1>(side, indices, srgb),
+            3 => self.grid_samples::<3>(side, indices, srgb),
+            _ => self.grid_samples::<4>(side, indices, srgb),
+        })
+    }
+
+    fn grid_samples<const N: usize>(
+        &self, side: usize, indices: &[i64], srgb: bool,
+    ) -> Vec<[f64; 5]> {
+        let pixels = self.bytes.as_chunks::<N>().0;
         let step = self.width / side;
         let shift = side.trailing_zeros();
         let mask = side - 1;
         let color = texture_decode_table(srgb);
         let decode = |index| {
-            let [r, g, b, a] = self.texel(index);
+            let [r, g, b, a] = graph_texel(&pixels[index]);
             [color[r as usize], color[g as usize], color[b as usize], LINEAR_BYTES[a as usize]].map(f64::from)
         };
         let read = |&index: &i64| {
@@ -1889,15 +1914,14 @@ impl GraphImage<'_> {
             };
             [r, g, b, a, linear_luminance64([r, g, b])]
         };
-        Some(indices.iter().map(read).collect())
+        indices.iter().map(read).collect()
     }
 
     pub(crate) fn texel(&self, index: usize) -> [u8; 4] {
-        if self.bytes.len() == self.width * self.height {
-            let gray = self.bytes[index];
-            [gray, gray, gray, 255]
-        } else {
-            self.bytes.as_chunks::<4>().0[index]
+        match self.channels() {
+            1 => graph_texel(&self.bytes.as_chunks::<1>().0[index]),
+            3 => graph_texel(&self.bytes.as_chunks::<3>().0[index]),
+            _ => self.bytes.as_chunks::<4>().0[index],
         }
     }
 
@@ -1907,24 +1931,22 @@ impl GraphImage<'_> {
         &self, uv: &GraphSamples, srgb: bool, output: &mut [MaybeUninit<[f64; 5]>],
     ) -> bool {
         let (width, height) = (self.width, self.height);
-        if self.bytes.len() == width * height {
-            let read = |y: usize, x: usize| {
-                let gray = self.bytes[y * width + x];
-                [gray, gray, gray, 255]
-            };
-            unsafe { sample_graph_texture(read, width, height, uv, srgb, output) }
-        } else {
-            let rgba = self.bytes.as_chunks::<4>().0;
-            let read = |y: usize, x: usize| rgba[y * width + x];
-            unsafe { sample_graph_texture(read, width, height, uv, srgb, output) }
+        unsafe {
+            match self.channels() {
+                1 => sample_graph_texture::<1>(self.bytes, width, height, uv, srgb, output),
+                3 => sample_graph_texture::<3>(self.bytes, width, height, uv, srgb, output),
+                _ => sample_graph_texture::<4>(self.bytes, width, height, uv, srgb, output),
+            }
         }
     }
 }
 
-unsafe fn sample_graph_texture(
-    read: impl Fn(usize, usize) -> [u8; 4], width: usize, height: usize,
+unsafe fn sample_graph_texture<const N: usize>(
+    bytes: &[u8], width: usize, height: usize,
     uv: &GraphSamples, srgb: bool, output: &mut [MaybeUninit<[f64; 5]>],
 ) -> bool {
+    let pixels = bytes.as_chunks::<N>().0;
+    let read = |y: usize, x: usize| graph_texel(&pixels[y * width + x]);
     let color = texture_decode_table(srgb);
     let finish = |[r, g, b, a]: [f64; 4]| [r, g, b, a, linear_luminance64([r, g, b])];
     macro_rules! sample {
@@ -1945,7 +1967,7 @@ unsafe fn sample_graph_texture(
 #[test]
 fn aligned_graph_samples_match_center_uvs_for_partial_reversed_and_repeated_tiles() {
     for edge in [8, 16, 24, 32, 128] {
-        for channels in [1, 4] {
+        for channels in [1, 3, 4] {
             let pixels: Vec<_> = (0..edge * edge * channels)
                 .map(|i| (i * 73 + (i / edge) * 11) as u8).collect();
             let image = GraphImage { bytes: &pixels, width: edge, height: edge };
@@ -1974,11 +1996,19 @@ fn aligned_graph_samples_match_center_uvs_for_partial_reversed_and_repeated_tile
 }
 
 #[test]
-fn graph_gray_is_identical_to_expanded_rgba_at_wrapped_texel_boundaries() {
+fn compact_graph_images_match_expanded_rgba_at_wrapped_texel_boundaries() {
     let pixels: Vec<_> = (0..35).map(|n| (n * 17) as u8).collect();
     let rgba: Vec<_> = pixels.iter().map(|&v| [v, v, v, 255]).collect();
     let gray = GraphImage { bytes: &pixels, width: 7, height: 5 };
     let full = GraphImage { bytes: rgba.as_flattened(), ..gray };
+    let rgb: Vec<_> = pixels.iter().map(|&v| [v, 255 - v, v / 2]).collect();
+    let opaque: Vec<_> = rgb.iter().map(|&[r, g, b]| [r, g, b, 255]).collect();
+    let compact = GraphImage { bytes: rgb.as_flattened(), ..gray };
+    let expanded = GraphImage { bytes: opaque.as_flattened(), ..gray };
+    for i in 0..pixels.len() {
+        assert_eq!(gray.texel(i), full.texel(i));
+        assert_eq!(compact.texel(i), expanded.texel(i));
+    }
     let uv = [[0., 0.], [1., 1.], [1.22, -0.47], [0.315, 0.475], [-50.125, 7.99]];
     let narrow = uv.map(|v| v.map(|f| f as f32));
     for (data, kind, step) in [
@@ -1997,6 +2027,7 @@ fn graph_gray_is_identical_to_expanded_rgba_at_wrapped_texel_boundaries() {
                 rows.map(|p| unsafe { p.assume_init() }.map(f64::to_bits))
             };
             assert_eq!(sample(gray), sample(full));
+            assert_eq!(sample(compact), sample(expanded));
         }
     }
 }

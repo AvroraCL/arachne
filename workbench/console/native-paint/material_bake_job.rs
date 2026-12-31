@@ -1476,10 +1476,11 @@ impl Stack {
                 plan.effects,
                 entry["maskStrokeOrder"] == "after",
             )?;
-            mask_plan.bind_images(|asset,rgba| {
+            mask_plan.bind_images(|asset,color_id| {
                 let file = assets.get(asset).ok_or("蒙版效果引用的图片不存在")?;
-                // Never downsample a categorical ID image before comparing its bytes.
-                if rgba { cache.bake_image(file.clone(),4) }
+                // ID masks need the same exact, full-resolution texels as a
+                // data texture. Reuse its decode even for compact RGB images.
+                if color_id { cache.bake_graph_image(file.clone(), "", preview.as_deref_mut()) }
                 else if let Some(p) = preview.as_deref_mut() { p.preview_image(file.clone(),1) }
                 else { cache.bake_image(file.clone(),1) }
             })?;
@@ -1646,6 +1647,7 @@ impl Stack {
                 layer.layout = layouts.remove(&layer.id).unwrap_or_default();
             }
         }
+        cache.finish_preview(preview);
         Ok(Self {
             layers,
             fills,

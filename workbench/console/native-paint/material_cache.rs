@@ -59,7 +59,7 @@ impl MaterialImage {
         self.atlas_sampled.then(|| self.pixels.bytes())
     }
 
-    fn read(file: File, key: &Key) -> Result<Self> {
+    fn read(file: File, key: &Key, preview: bool) -> Result<Self> {
         if let Some(side) = key.atlas_side {
             let (size, pixels, atlas_sampled) =
                 crate::material_raster::read_atlas_mask(BufReader::new(file), side)?;
@@ -68,7 +68,7 @@ impl MaterialImage {
         let reader = BufReader::new(file);
         let (size, pixels) = match key.layout {
             Layout::Channels(n) => read_material(reader, n, key.edge, &key.profile)?,
-            Layout::Graph => crate::material_raster::read_graph_image(reader, &key.profile)?,
+            Layout::Graph => crate::material_raster::read_graph_image(reader, &key.profile, preview)?,
         };
         Ok(Self {
             size,
@@ -167,6 +167,43 @@ impl MaterialImageCache {
         true
     }
 
+    // Validate using the same open file we decode. A rename over the path
+    // cannot put the pixels of one version under another version's stamp.
+    fn take_verified(&mut self, key: &Key) -> Result<Entry> {
+        let file = File::open(&key.file)?;
+        let stamp = file_stamp(&file)?;
+        if let Some(entry) = self.entries.shift_remove(key) {
+            self.bytes -= entry.resident_bytes;
+            if entry.stamp.as_ref() == Some(&stamp) {
+                return Ok(entry);
+            }
+        }
+        let image = Arc::new(MaterialImage::read(file, key, true)?);
+        let resident_bytes = image.pixels.bytes().len();
+        Ok(Entry { image, stamp: Some(stamp), resident_bytes })
+    }
+
+    fn retain_preview(&mut self, key: Key, entry: Entry) {
+        let Policy::Preview { max_entries, keep_active } = self.policy else { unreachable!() };
+        if self.reserve_preview(entry.resident_bytes, max_entries, keep_active) {
+            self.bytes += entry.resident_bytes;
+            self.entries.insert(key, entry);
+        }
+    }
+
+    // The graph loads first, but retaining two large maps immediately
+    // can evict every small layer mask on every frame. Admit the verified
+    // graph images only once all active layer dependencies are pinned.
+    pub(crate) fn finish_preview(self, preview: Option<&mut Self>) {
+        let Some(preview) = preview else { return };
+        for (mut key, entry) in self.entries {
+            if entry.stamp.is_some() {
+                key.layout = Layout::Graph;
+                preview.retain_preview(key, entry);
+            }
+        }
+    }
+
     fn load(
         &mut self,
         key: Key,
@@ -174,38 +211,15 @@ impl MaterialImageCache {
         spill: bool,
     ) -> Result<Arc<MaterialImage>> {
         match self.policy {
-            Policy::Preview { max_entries, keep_active } => {
-                // Derive the stamp from the same open file we decode. A rename
-                // over the path cannot cause pixels from a different version
-                // to be cached under the old stamp.
-                let file = File::open(&key.file)?;
-                let stamp = file_stamp(&file)?;
-                if let Some(entry) = self.entries.shift_remove(&key) {
-                    if entry.stamp.as_ref() == Some(&stamp) {
-                        let image = Arc::clone(&entry.image);
-                        self.entries.insert(key, entry);
-                        return Ok(image);
-                    }
-                    self.bytes -= entry.resident_bytes;
-                }
-                let image = Arc::new(MaterialImage::read(file, &key)?);
-                let bytes = image.pixels.bytes().len();
-                if self.reserve_preview(bytes, max_entries, keep_active) {
-                    self.entries.insert(
-                        key,
-                        Entry {
-                            image: Arc::clone(&image),
-                            stamp: Some(stamp),
-                            resident_bytes: bytes,
-                        },
-                    );
-                    self.bytes += bytes;
-                }
+            Policy::Preview { .. } => {
+                let entry = self.take_verified(&key)?;
+                let image = Arc::clone(&entry.image);
+                self.retain_preview(key, entry);
                 Ok(image)
             }
             Policy::Job => {
-                // A full-color node and an RGBA decal can share one decode
-                // in either load order. Grayscale is private to graph nodes.
+                // A full-size RGBA node and decal can share one decode
+                // in either load order. Compact layouts stay private to graph nodes.
                 let mut key = key;
                 if matches!(key.layout, Layout::Graph) {
                     key.layout = Layout::Channels(4);
@@ -217,10 +231,13 @@ impl MaterialImageCache {
                 if let Some(entry) = self.entries.get(&key) {
                     return Ok(Arc::clone(&entry.image));
                 }
-                let mut image = if let Some(preview) = preview {
-                    preview.load(key.clone(), None, false)?
-                } else {
-                    Arc::new(MaterialImage::read(File::open(&key.file)?, &key)?)
+                let (mut image, mut stamp) = match preview {
+                    Some(cache) if key.layout == Layout::Graph => {
+                        let entry = cache.take_verified(&key)?;
+                        (entry.image, entry.stamp)
+                    }
+                    Some(cache) => (cache.load(key.clone(), None, false)?, None),
+                    None => (Arc::new(MaterialImage::read(File::open(&key.file)?, &key, false)?), None),
                 };
                 let mut bytes = image.pixels.bytes().len();
                 if matches!(key.layout, Layout::Graph) && bytes == image.size[0] * image.size[1] * 4 {
@@ -231,13 +248,14 @@ impl MaterialImageCache {
                         return Err("材质图像超过本次合成的内存预算".into());
                     }
                     image = Arc::new(image.spill()?);
+                    stamp = None;
                     bytes = 0;
                 }
                 self.entries.insert(
                     key,
                     Entry {
                         image: Arc::clone(&image),
-                        stamp: None,
+                        stamp,
                         resident_bytes: bytes,
                     },
                 );
@@ -332,7 +350,7 @@ pub unsafe extern "C" fn arachne_load_material_image_v1(
         let image = if let Some(cache) = unsafe { cache.as_mut() } {
             cache.load(key, unsafe { preview.as_mut() }, spill)?
         } else {
-            Arc::new(MaterialImage::read(File::open(&key.file)?, &key)?)
+            Arc::new(MaterialImage::read(File::open(&key.file)?, &key, false)?)
         };
         *output = ImageView {
             size: image.size,
@@ -368,6 +386,55 @@ mod tests {
         });
         cache.bytes += bytes;
         image
+    }
+
+    #[test]
+    fn preview_admits_graph_images_after_the_active_layer_masks() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("arachne-texture-group-{}", std::process::id()));
+        std::fs::create_dir(&dir)?;
+        let files = [dir.join("a.png"), dir.join("b.png")];
+        for (i, path) in files.iter().enumerate() {
+            let mut encoder = png::Encoder::new(File::create_new(path)?, 2, 2);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.write_header()?.write_image_data(&[i as u8; 12])?;
+        }
+        let mut preview = MaterialImageCache::preview_cache();
+        preview.budget = 24;
+        let mut frame = || -> Result<_> {
+            let mut job = MaterialImageCache::bake_cache();
+            let first = job.bake_graph_image(files[0].clone(), "", Some(&mut preview))?;
+            let second = job.bake_graph_image(files[1].clone(), "", Some(&mut preview))?;
+            let id_mask = job.bake_graph_image(files[0].clone(), "", Some(&mut preview))?;
+            assert!(Arc::ptr_eq(&first, &id_mask));
+            let mask = preview.preview_image(files[0].clone(), 1)?;
+            assert_eq!(job.bytes, 24);
+            job.finish_preview(Some(&mut preview));
+            assert_eq!((preview.bytes, preview.entries.len()), (16, 2));
+            Ok((first, second, mask))
+        };
+        let (a, b, mask) = frame()?;
+        let (a2, b2, mask2) = frame()?;
+        assert!(Arc::ptr_eq(&a, &a2));
+        assert!(!Arc::ptr_eq(&b, &b2));
+        assert!(Arc::ptr_eq(&mask, &mask2));
+        // Invalid replacements cannot keep the old entry or its byte charge.
+        std::fs::write(&files[0], b"incomplete")?;
+        let mut failed = MaterialImageCache::bake_cache();
+        assert!(failed.bake_graph_image(files[0].clone(), "", Some(&mut preview)).is_err());
+        assert_eq!(preview.bytes, 4);
+        assert!(preview.preview_image(files[0].clone(), 1).is_err());
+        assert_eq!(preview.bytes, 0);
+
+        // A spilled job image must never become a zero-cost resident.
+        let mut large = MaterialImageCache::bake_cache();
+        large.budget = 8;
+        let mapped = large.bake_graph_image(files[1].clone(), "", Some(&mut preview))?;
+        large.finish_preview(Some(&mut preview));
+        assert_eq!(mapped.bytes().0, &[1; 12]);
+        assert!(preview.entries.is_empty());
+        for path in files { std::fs::remove_file(path)?; }
+        std::fs::remove_dir(dir)?;
+        Ok(())
     }
 
     #[test]

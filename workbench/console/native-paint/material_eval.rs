@@ -745,7 +745,7 @@ impl BakeGraph {
             .iter()
             .map(|image| {
                 let (pixels, [width, height]) = image.bytes();
-                debug_assert!(pixels.len() == width * height || pixels.len() == width * height * 4);
+                debug_assert!([1, 3, 4].iter().any(|&n| pixels.len() == width * height * n));
                 GraphImage { bytes: pixels, width, height }
             })
             .collect();
