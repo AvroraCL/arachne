@@ -669,13 +669,13 @@ export function createPaintModeling(report, project = {}) {
       .map(m=>({mesh:m.userData.modelingMesh,topology:meshTopology(m)}));
     const action=event.ctrlKey||event.metaKey?'ring':'loop';
     const seed={a:ids[first],b:ids[second],toggle:event.shiftKey};
-    const oldSize=selected.size;
+    const oldSize=selected.size,previous=object;
     if(!selected.neighborhood(parts,owner.id,kind,action,false,seed)){
       error=kind==='face'?'请选择相连四边面上的边':'需要完整的网格拓扑才能选择循环边';
       notify();return true;
     }
     if(!seed.toggle||selected.size>=oldSize){element=kind;object=owner;}
-    error='';selectionVersion++;updateSelection();
+    error='';selectionVersion++;updateSelection({elementsOnly:previous===object});
     return true;
   }
   function pick(event, contextMenu=false) {
@@ -683,6 +683,9 @@ export function createPaintModeling(report, project = {}) {
     // TransformControls can grab a tap over a nearby part before its handle moves.
     const handleTap=mode==='object'&&gizmo.dragging&&gesture&&!gesture.keyboard&&!gesture.moved;
     if ((gesture||gizmo.dragging)&&!handleTap) return;
+    // Within one edit owner, picking only changes the highlighted rows.
+    // Changing the active owner must refresh the origin and outline as well.
+    const previous=object;
     const view=hitAt(event,mode==='edit'&&element!=='face');
     const {hit,cursor,camera,width,height}=view;
     if(wireObjects.size&&(mode==='object'||mode==='edit'&&(kinds().has('edge')||kinds().has('vertex')))){
@@ -701,7 +704,7 @@ export function createPaintModeling(report, project = {}) {
           const [a,b]=indices,ids=mesh.userData.wire.vertices;
           selected.pick(mesh.userData.modelingMesh,member.id,indices.length-1,a,b,ids[a],
             ids[a]<0?welded(mesh)[a]:undefined,ids[b],ids[b]<0?welded(mesh)[b]:undefined);
-          error='';selectionVersion++;updateSelection();
+          error='';selectionVersion++;updateSelection({elementsOnly:previous===object});
         }
         return true;
       }
@@ -722,7 +725,7 @@ export function createPaintModeling(report, project = {}) {
         selectedObjects.clear();
       }
       selected.clear();
-      updateSelection();
+      updateSelection({elementsOnly:true});
       return;
     }
     error='';
@@ -763,7 +766,7 @@ export function createPaintModeling(report, project = {}) {
         }
       }
     }
-    updateSelection();
+    updateSelection({elementsOnly:previous===object});
   }
 
   function applyElements(mesh,filter,action,kind=element){
