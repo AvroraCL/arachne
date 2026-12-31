@@ -267,14 +267,29 @@ impl PaintChannel {
 
 impl SparsePaint {
     pub(crate) fn clear(&mut self, coverage: impl Fn(i32) -> f32) {
-        let mut to = 0;
-        for from in 0..self.ids.len() {
+        // Most selections affect a small band of the sorted pixel table.
+        // The outer rows need neither per-channel arithmetic nor individual
+        // moves. Keep the existing loop for arbitrary masks within that band.
+        let Some(first) = self.ids.iter().position(|&id| coverage(id) != 0.0) else {
+            return;
+        };
+        let mut end = self.ids.len();
+        while end > first + 1 && coverage(self.ids[end - 1]) == 0.0 {
+            end -= 1;
+        }
+        let mut to = first;
+        for from in first..end {
             let id = self.ids[from];
             let remainder = 1.0 - coverage(id);
             if remainder == 0.0 {
                 continue;
             }
-            self.ids[to] = id;
+            if to != from {
+                self.ids[to] = id;
+            } else if remainder == 1.0 {
+                to += 1;
+                continue;
+            }
             for (channel, components) in self.channels.iter_mut().zip(COMPONENTS) {
                 if let Some(channel) = channel {
                     channel.alpha[to] = channel.alpha[from] * remainder;
@@ -286,6 +301,16 @@ impl SparsePaint {
             }
             to += 1;
         }
+        if to != end && end != self.ids.len() {
+            self.ids.copy_within(end.., to);
+            for (channel, n) in self.channels.iter_mut().zip(COMPONENTS) {
+                if let Some(channel) = channel {
+                    channel.alpha.copy_within(end.., to);
+                    channel.values.copy_within(end * n.., to * n);
+                }
+            }
+        }
+        to += self.ids.len() - end;
         self.ids.truncate(to);
         for (channel, components) in self.channels.iter_mut().zip(COMPONENTS) {
             if let Some(channel) = channel {
@@ -651,6 +676,42 @@ fn flushing_an_ordered_first_stroke_transfers_only_valid_unique_ids() {
         for (a, b) in paint.channels.iter().zip(&reference.channels) {
             assert_eq!(a.as_ref().map(|c| &c.alpha), b.as_ref().map(|c| &c.alpha));
             assert_eq!(a.as_ref().map(|c| &c.values), b.as_ref().map(|c| &c.values));
+        }
+    }
+}
+
+#[test]
+fn clearing_sparse_rows_preserves_the_unaffected_prefix_and_suffix() {
+    let before: Vec<i32> = (0..85).map(|i| i * 3 + 1).collect();
+    for range in [0..0, 0..1, 84..85, 5..24, 4..78, 0..85] {
+        let mut paint = SparsePaint {
+            ids: before.clone(),
+            channels: COMPONENTS.map(|n| Some(PaintChannel {
+                alpha: before.iter().map(|&id| id as f32 * 0.002).collect(),
+                values: (0..before.len() * n).map(|i| (i + 1) as f32 * 0.003).collect(),
+            })),
+        };
+        let coverage = |id: i32| {
+            let row = (id / 3) as usize;
+            if !range.contains(&row) { 0.0 }
+            else if row % 5 == 3 { 0.41 }
+            else { 1.0 }
+        };
+        paint.clear(coverage);
+        let kept: Vec<_> = before.iter().copied().filter(|&id| coverage(id) < 1.0).collect();
+        assert_eq!(paint.ids, kept);
+        for (channel, n) in paint.channels.into_iter().zip(COMPONENTS) {
+            let channel = channel.unwrap();
+            assert_eq!(channel.alpha.len(), kept.len());
+            assert_eq!(channel.values.len(), kept.len() * n);
+            for (i, &id) in kept.iter().enumerate() {
+                let factor = 1.0 - coverage(id);
+                assert_eq!(channel.alpha[i], (id as f32 * 0.002) * factor);
+                for c in 0..n {
+                    let value = ((id / 3) as usize * n + c + 1) as f32 * 0.003;
+                    assert_eq!(channel.values[i * n + c], value * factor);
+                }
+            }
         }
     }
 }
