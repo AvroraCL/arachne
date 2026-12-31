@@ -263,7 +263,7 @@ fn trace(
     encoder.write_header()?.write_image_data(&rgb)?;
     std::fs::File::create_new(output)?.write_all(&bytes)?;
     Ok(
-        json!({"textureMs":texture_ms,"maps":atlas.count,"atlasBytes":atlas.words.len()*4,"camera":studio.view,"backend":backend,"traversal":used,"triangles":triangles.len(),"samples":samples,"setupMs":ready,"renderMs":rendered-ready,"totalMs":start.elapsed().as_millis(),"preview":output,"scope":if files.is_null(){"registration-only"}else{"project"}}),
+        json!({"textureMs":texture_ms,"canvasMaps":atlas.canvas_maps,"maps":atlas.count,"atlasBytes":atlas.words.len()*4,"camera":studio.view,"backend":backend,"traversal":used,"triangles":triangles.len(),"samples":samples,"setupMs":ready,"renderMs":rendered-ready,"totalMs":start.elapsed().as_millis(),"preview":output,"scope":if files.is_null(){"registration-only"}else{"project"}}),
     )
 }
 

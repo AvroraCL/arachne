@@ -32,7 +32,7 @@ struct Request {
 #[derive(Serialize)]
 pub(super) struct Plan {
     atlas: [u64; 2],
-    layers: Vec<[u64; 2]>,
+    pub(super) layers: Vec<[u64; 2]>,
     reduced: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     offsets: Option<Vec<[u64; 3]>>,

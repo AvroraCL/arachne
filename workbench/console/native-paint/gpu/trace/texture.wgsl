@@ -21,6 +21,14 @@ fn sampleMap(base:u32,uv:vec2f,srgb:bool)->vec3f{
     return mix(mix(texel(base,size,pixel,srgb),texel(base,size,pixel+vec2i(1,0),srgb),t.x),
                mix(texel(base,size,pixel+vec2i(0,1),srgb),texel(base,size,pixel+vec2i(1,1),srgb),t.x),t.y);
 }
+// Only tagged scalar bindings marked by the reference planner pass through
+// the workbench canvas transfer. Color, tangent-space normals and AO stay raw.
+fn scalarMap(bindingAddress:u32,uv:vec2f,component:u32)->f32{
+    let v=sampleMap(bindingAddress&0x7fffffffu,uv,false)[component];
+    if((bindingAddress&0x80000000u)==0u){return v;}
+    let encoded=select(1.055*pow(v,1./2.4)-0.055,12.92*v,v<=0.0031308);
+    return round(saturate(encoded)*255.)/255.;
+}
 fn materialMaps(t:Triangle,bary:vec2f,original:Surface)->Surface{
     var s=original;
     let slot=u32(t.color.w);
@@ -29,8 +37,8 @@ fn materialMaps(t:Triangle,bary:vec2f,original:Surface)->Surface{
     let ac=t.uv2.xy-t.uv01.xy;
     let uv=t.uv01.xy+ab*bary.x+ac*bary.y;
     if(atlas[slot]!=0u){s.base=sampleMap(atlas[slot],uv,true);}
-    if(atlas[slot+1u]!=0u){s.metal=sampleMap(atlas[slot+1u],uv,false).b;}
-    if(atlas[slot+2u]!=0u){s.rough=sampleMap(atlas[slot+2u],uv,false).g;}
+    if(atlas[slot+1u]!=0u){s.metal=scalarMap(atlas[slot+1u],uv,2u);}
+    if(atlas[slot+2u]!=0u){s.rough=scalarMap(atlas[slot+2u],uv,1u);}
     if(atlas[slot+3u]!=0u){s.emission=sampleMap(atlas[slot+3u],uv,true);}
     let det=ab.x*ac.y-ab.y*ac.x;
     if(atlas[slot+4u]!=0u&&abs(det)>1e-12){

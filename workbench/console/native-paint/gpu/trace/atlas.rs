@@ -3,6 +3,13 @@
 use super::*;
 use std::collections::HashMap;
 
+#[allow(dead_code)]
+#[path = "../../uv-selection-wasm/src/render_texture_atlas.rs"]
+mod planner;
+
+// Only material bindings use this bit. Page tags inside a texture are local
+// to the page table. MAX is far below the high bit of an atlas address.
+const CANVAS_TRANSFER: u32 = 1 << 31;
 const SIDE: usize = 8;
 const MAX: usize = 128 * 1024 * 1024 / 4;
 const CHANNELS: [&str; 6] = ["color", "metallic", "roughness", "emission", "normal", "ao"];
@@ -10,11 +17,40 @@ pub(super) struct Atlas {
     pub words: Vec<u32>,
     pub slots: HashMap<String, usize>,
     pub count: usize,
+    pub canvas_maps: usize,
     project: bool,
 }
 
-fn decode(path: &str) -> Result<Vec<u32>> {
-    pack(crate::document_png::open_raster(path)?)
+fn decode(path: &str) -> Result<(Vec<u32>, bool)> {
+    let reader = crate::document_png::open_raster(path)?;
+    let info = reader.info();
+    let linear = info.srgb.is_none() && info.gama_chunk.is_some_and(|g| g.into_scaled() == 100_000);
+    Ok((pack(reader)?, linear))
+}
+
+// The workbench's resizeTexture draws tagged linear PNGs through a
+// color-managed canvas only for reduced layers. Match its material response
+// without reducing native resolution or changing any source pixels.
+fn canvas_transfers(input: &Value, sizes: &[[u32; 2]], linear: &[bool]) -> Result<Vec<bool>> {
+    let Some(memory) = input["referenceMemoryMiB"].as_u64() else {
+        return Ok(vec![false; sizes.len()]);
+    };
+    if !linear.contains(&true) {
+        return Ok(vec![false; sizes.len()]);
+    }
+    let settings = &input["settings"];
+    let plan = planner::process(&serde_json::to_vec(&json!({
+        "sizes": sizes,
+        "limits": {"pack":true,"maxEdge":8192,"maxLayers":sizes.len(),
+            "width":settings["width"],"height":settings["height"],
+            "software":false,"memoryMiB":memory}
+    }))?)?;
+    Ok(sizes
+        .iter()
+        .zip(plan.layers)
+        .zip(linear)
+        .map(|((size, layer), tagged)| *tagged && size.map(u64::from) != layer)
+        .collect())
 }
 
 fn pack<R: std::io::BufRead + std::io::Seek>(mut reader: png::Reader<R>) -> Result<Vec<u32>> {
@@ -143,7 +179,11 @@ impl Atlas {
                     paths.push(path);
                     paths.len() - 1
                 });
-                binds.push((base + c, idx));
+                binds.push((
+                    base + c,
+                    idx,
+                    matches!(key.as_str(), "roughness" | "metallic"),
+                ));
             }
             Ok(())
         };
@@ -156,6 +196,8 @@ impl Atlas {
             }
         }
         let mut offsets = Vec::new();
+        let mut sizes = Vec::new();
+        let mut linear = Vec::new();
         let parallel = std::thread::available_parallelism()
             .map_or(1, |n| n.get())
             .min(4);
@@ -166,23 +208,32 @@ impl Atlas {
                     .map(|p| scope.spawn(move || decode(p).map_err(|e| e.to_string())))
                     .collect();
                 for job in jobs {
-                    let map = job.join().map_err(|_| "texture worker failed")??;
+                    let (map, tagged) = job.join().map_err(|_| "texture worker failed")??;
                     if words.len() + map.len() > MAX {
                         return Err("纹理页超出 128 MiB，请使用默认渲染器".into());
                     }
+                    sizes.push([map[0], map[1]]);
+                    linear.push(tagged);
                     offsets.push(words.len() as u32);
                     words.extend(map);
                 }
                 Ok(())
             })?;
         }
-        for (address, index) in binds {
+        let transfer = canvas_transfers(input, &sizes, &linear)?;
+        let mut canvas_maps = 0;
+        for (address, index, scalar) in binds {
             words[address] = offsets[index];
+            if scalar && transfer[index] {
+                canvas_maps += 1;
+                words[address] |= CANVAS_TRANSFER;
+            }
         }
         Ok(Self {
             words,
             slots,
             count: offsets.len(),
+            canvas_maps,
             project: !files.is_null(),
         })
     }
@@ -244,4 +295,31 @@ fn project_requires_coverage_of_embedded_channels() {
         .is_err());
     let preview = Atlas::new(&Value::Null, &Value::Null).unwrap();
     assert!(preview.check_material(&mat, 0).is_ok());
+}
+
+#[test]
+fn transfer_follows_reference_resize_and_png_tag() {
+    let mut input = json!({"settings":{"width":512,"height":384},"referenceMemoryMiB":6144});
+    let sizes = [
+        [4096, 4096],
+        [4096, 4096],
+        [64, 64],
+        [4096, 4096],
+        [4096, 4096],
+    ];
+    let tagged = [true, false, true, true, true];
+    assert_eq!(
+        canvas_transfers(&input, &sizes, &tagged).unwrap(),
+        [true, false, false, true, true]
+    );
+    input["referenceMemoryMiB"] = json!(24576);
+    assert_eq!(
+        canvas_transfers(&input, &sizes, &tagged).unwrap(),
+        [false; 5]
+    );
+    input["referenceMemoryMiB"] = Value::Null;
+    assert_eq!(
+        canvas_transfers(&input, &[[4096, 4096]; 25], &[true; 25]).unwrap(),
+        [false; 25]
+    );
 }

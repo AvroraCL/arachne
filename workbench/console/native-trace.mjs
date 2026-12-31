@@ -4,6 +4,7 @@ import {execFile} from 'node:child_process';
 import {paintToolsExecutable} from './paint-tools.mjs';
 import {sha256File} from './file-fingerprint.mjs';
 import {displayParameters,renderAppearanceDefaults} from './public/render-appearance.mjs';
+import {capacity} from './public/uv-selection-geometry.mjs';
 import {resolvedLightKind} from './public/render-lighting.mjs';
 
 export function nativeInput(input){
@@ -25,7 +26,7 @@ export function nativeInput(input){
   if(unsupported.length)throw Error('原生路径暂不支持'+unsupported.join('、')+'，请去掉 --native 使用默认渲染器');
   const display=Array.from(displayParameters(appearance??renderAppearanceDefaults));
   const lights=lighting?.lights?.map(light=>({...light,kind:resolvedLightKind(light)}));
-  return {...input,settings:{...s,maxBounces:Math.max(1,s.maxBounces)},display,lighting:lights?{...lighting,lights}:lighting};
+  return {...input,referenceMemoryMiB:capacity.memoryMiB,settings:{...s,maxBounces:Math.max(1,s.maxBounces)},display,lighting:lights?{...lighting,lights}:lighting};
 }
 
 export async function renderNativeFrame(input,files,{signal,pngFile,onSample}){
@@ -41,9 +42,9 @@ export async function renderNativeFrame(input,files,{signal,pngFile,onSample}){
     task.stdin.on('error',()=>{});
     task.stdin.end(request);
   });
-  const {backend,traversal,atlasBytes,textureMs,renderMs,totalMs,maps:uploads,camera,samples}=report;
+  const {backend,traversal,canvasMaps,atlasBytes,textureMs,renderMs,totalMs,maps:uploads,camera,samples}=report;
   const sha256=await sha256File(pngFile,{signal});
   onSample?.(samples);
   return {camera,samples,oidn:false,stagedPng:{sha256},
-    textureSampling:{backend,traversal,atlasBytes,textureMs,renderMs,totalMs,uploads,reduced:false}};
+    textureSampling:{backend,traversal,canvasMaps,atlasBytes,textureMs,renderMs,totalMs,uploads,reduced:false}};
 }
