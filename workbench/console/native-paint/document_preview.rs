@@ -19,7 +19,6 @@ use crate::selection_request::{
     EdgeViewOptions, PreviewRequest,
 };
 use crate::uv_selection::SelectionShape;
-use flate2::{write::GzEncoder, Compression};
 use serde::Deserialize;
 use std::fs::File;
 use std::io::{BufRead, BufWriter, Read, Write};
@@ -238,16 +237,14 @@ fn render_move_tiles(config: MoveTiles, output: &mut Vec<u8>) -> Result<()> {
         let [first, second] = jobs.map(|job| job.join().map_err(|_| "无法生成移动图层预览"));
         Ok([first?, second?])
     })?;
-    let tiles = pairs.into_iter().flatten().collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut tiles = pairs.into_iter().flatten().collect::<std::result::Result<Vec<_>, _>>()?;
     if tiles.iter().any(Vec::is_empty) {
         return Ok(());
     }
-    let mut stream = GzEncoder::new(output, Compression::new(3));
-    for tile in tiles {
-        // The move packet already carries tile dimensions in the request.
-        stream.write_all(&tile[1..])?;
-    }
-    stream.finish()?;
+    // The move packet already carries tile dimensions in the request.
+    // Both render workers have joined, so compression can reuse the cores.
+    let planes = tiles.iter_mut().map(|tile| &mut tile[1..]).collect();
+    crate::parallel_deflate::gzip(planes, output)?;
     Ok(())
 }
 

@@ -3,8 +3,8 @@
 //! non-final block ends with a byte-aligned sync flush, so a standard decoder
 //! can continue with the next independent dictionary.
 use super::CacheResult;
+use crate::parallel_deflate::{compress, Block, BLOCK};
 use crc32fast::Hasher;
-use flate2::{write::DeflateEncoder, Compression};
 use std::{
     collections::VecDeque,
     io::{self, Read, Seek, Write},
@@ -12,40 +12,7 @@ use std::{
 };
 use zip::{read::read_zipfile_from_stream, ZipWriter};
 
-const BLOCK: usize = 512 * 1024;
 pub(super) const MIN_SIZE: usize = 8 * BLOCK;
-
-struct Block<'a> {
-    body: &'a [u8],
-    extra: Vec<u8>,
-    crc: Hasher,
-}
-
-fn compress<'a>(header: &[u8], input: &'a mut [u8], last: bool) -> io::Result<Block<'a>> {
-    let mut crc = Hasher::new();
-    crc.update(header);
-    crc.update(input);
-    let mut encoder =
-        DeflateEncoder::new(Vec::with_capacity(input.len() + 1024), Compression::new(3));
-    encoder.write_all(header)?;
-    encoder.write_all(input)?;
-    let bytes = if last {
-        encoder.finish()?
-    } else {
-        encoder.flush()?;
-        // Discard the final marker generated when this encoder is dropped.
-        std::mem::take(encoder.get_mut())
-    };
-    // Return the compressed bytes in the space just vacated by the input.
-    // Random data can grow slightly, especially the block carrying the NPY header.
-    let used = bytes.len().min(input.len());
-    input[..used].copy_from_slice(&bytes[..used]);
-    Ok(Block {
-        body: &input[..used],
-        extra: bytes[used..].to_vec(),
-        crc,
-    })
-}
 
 fn blocks<'a>(header: &[u8], data: &'a mut [u8], workers: usize) -> io::Result<Vec<Block<'a>>> {
     let count = data.len().div_ceil(BLOCK);
