@@ -549,6 +549,7 @@ impl AuthoredMask {
         gaussian_box(self.feather * self.grid[1] as f64 / 4096.0)
     }
 
+    #[cfg(test)]
     pub(crate) fn read<T>(
         &self,
         strokes: &[AuthoredMaskSource],
