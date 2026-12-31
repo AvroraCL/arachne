@@ -347,7 +347,8 @@ async function verifyTextureCommands(doc,route){
       assert.deepEqual((await json(route)).paint,edited);
     }
     assert.equal(await notice.isVisible(),false);assert.deepEqual(errors,[]);
-    const follow=page.getByRole('button',{name:'跟随智能体',exact:true});
+    // The accessible name also reports the live connection and follow state.
+    const follow=page.getByRole('button',{name:/^跟随智能体(?: · .+)?$/});
     const modeling=page.locator('[data-area-mode=modeling]'),material=page.locator('[data-area-mode=material]');
     assert.equal(await follow.getAttribute('aria-pressed'),'false');
     await modeling.click();
