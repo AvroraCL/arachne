@@ -47,27 +47,42 @@ fn load(dir: &Path) -> Result<(Vec<u8>, VmdParsedAnimation)> {
 }
 
 // Keep the animation in one representation from sampling to the JSON writer.
-// Only retained keys allocate a values buffer, never the interior of a hold.
+// Each channel has a fixed width. Keep its values inline to avoid one allocation
+// per key, and encode the constant interpolation without storing a string.
 #[derive(Serialize)]
-struct Key {
+#[serde(rename_all = "lowercase")]
+enum Interpolation {
+    Linear,
+}
+
+#[derive(Serialize)]
+struct Key<const N: usize> {
     frame: usize,
-    interpolation: &'static str,
+    interpolation: Interpolation,
     #[serde(serialize_with = "super::samples")]
-    values: Box<[f32]>,
+    values: [f32; N],
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Keys {
+    Bone(Vec<Key<6>>),
+    Shape(Vec<Key<1>>),
+    Camera(Vec<Key<12>>),
 }
 
 #[derive(Serialize)]
 pub(super) struct Track {
-    keys: Vec<Key>,
+    keys: Keys,
     kind: &'static str,
     target: String,
 }
 
 // Collapse only flat spans. Preserve the end of each hold before the next move.
 #[derive(Default)]
-struct Curve(Vec<Key>);
-impl Curve {
-    fn push<const N: usize>(
+struct Curve<const N: usize>(Vec<Key<N>>);
+impl<const N: usize> Curve<N> {
+    fn push(
         &mut self,
         frame: usize,
         mut v: [f32; N],
@@ -83,7 +98,7 @@ impl Curve {
                     v[k] += 360. * ((last.values[k] - v[k]) / 360.).round();
                 }
             }
-            if len >= 2 && *last.values == v && *self.0[len - 2].values == v {
+            if len >= 2 && last.values == v && self.0[len - 2].values == v {
                 self.0[len - 1].frame = frame;
                 return Ok(());
             }
@@ -94,12 +109,17 @@ impl Curve {
         }
         self.0.push(Key {
             frame,
-            interpolation: "linear",
-            values: Box::new(v),
+            interpolation: Interpolation::Linear,
+            values: v,
         });
         Ok(())
     }
-    fn finish(self, kind: &'static str, target: String, tracks: &mut Vec<Track>) {
+    fn finish(
+        self,
+        target: String,
+        pack: impl FnOnce(Vec<Key<N>>) -> Keys,
+        tracks: &mut Vec<Track>,
+    ) {
         if self
             .0
             .iter()
@@ -107,11 +127,13 @@ impl Curve {
         {
             return;
         }
-        tracks.push(Track {
-            keys: self.0,
-            kind,
-            target,
-        });
+        let keys = pack(self.0);
+        let kind = match &keys {
+            Keys::Bone(_) => "bone",
+            Keys::Shape(_) => "shape",
+            Keys::Camera(_) => "camera",
+        };
+        tracks.push(Track { keys, kind, target });
     }
 }
 // load() already performed a stable sort, and the bake visits frames in
@@ -201,7 +223,8 @@ pub(super) fn sample(
     } else {
         None
     };
-    let mut curves: Vec<Curve> = (0..n + slots.len()).map(|_| Curve::default()).collect();
+    let mut bones = (0..n).map(|_| Curve::default()).collect::<Vec<_>>();
+    let mut shapes = slots.iter().map(|_| Curve::default()).collect::<Vec<_>>();
     let mut view = Curve::default();
     let mut camera_keys = motion.camera_frames.as_slice();
     let mut count = 0;
@@ -249,28 +272,27 @@ pub(super) fn sample(
                     *a = 0.;
                 }
             }
-            curves[i].push(frame, v, &mut count)?;
+            bones[i].push(frame, v, &mut count)?;
         }
         for (i, &slot) in slots.iter().enumerate() {
             let w = *runtime
                 .morph_weights()
                 .get(slot)
                 .ok_or("PMX 表情索引不匹配")?;
-            curves[n + i].push(frame, [w.clamp(0., 1.)], &mut count)?;
+            shapes[i].push(frame, [w.clamp(0., 1.)], &mut count)?;
         }
         if let Some(c) = sample_camera(&mut camera_keys, step as u32) {
             view.push(frame, camera(c), &mut count)?
         }
     }
     let mut tracks = vec![];
-    for (i, curve) in curves.into_iter().enumerate() {
-        if i < n {
-            curve.finish("bone", format!("mmd-{i}"), &mut tracks)
-        } else {
-            curve.finish("shape", format!("face-{}", slots[i - n]), &mut tracks)
-        }
+    for (i, curve) in bones.into_iter().enumerate() {
+        curve.finish(format!("mmd-{i}"), Keys::Bone, &mut tracks);
     }
-    view.finish("camera", "view".into(), &mut tracks);
+    for (slot, curve) in slots.iter().zip(shapes) {
+        curve.finish(format!("face-{slot}"), Keys::Shape, &mut tracks);
+    }
+    view.finish("view".into(), Keys::Camera, &mut tracks);
     let matches = |kind: &str| tracks.iter().filter(|v| v.kind == kind).count();
     let report = json!({"frames":end,"sourceFrames":max+1,"bones":n,"ik":arena.ik_count(),"morphs":slots.len(),
  "rigidBodies":model.rigid_bodies.len(),"joints":model.joints.len(),"physics":physics.is_some(),
@@ -302,10 +324,10 @@ mod tests {
         for frame in 1..=100 {
             curve.push(frame, [0.1], &mut n).unwrap();
         }
-        curve.finish("shape", "face-1".into(), &mut tracks);
+        curve.finish("face-1".into(), Keys::Shape, &mut tracks);
         let mut neutral = Curve::default();
         neutral.push(1, [0.; 6], &mut n).unwrap();
-        neutral.finish("bone", "mmd-1".into(), &mut tracks);
+        neutral.finish("mmd-1".into(), Keys::Bone, &mut tracks);
         assert_eq!(
             serde_json::to_value(tracks).unwrap(),
             json!([{
@@ -315,6 +337,33 @@ mod tests {
                 ]
             }])
         );
+    }
+    #[test]
+    fn all_channel_widths_keep_linear_keys_and_share_the_import_budget() {
+        let mut bone = Curve::default();
+        let mut shape = Curve::default();
+        let mut camera = Curve::default();
+        let mut count = crate::capacity::KEYS - 3;
+        let mut tracks = Vec::new();
+        bone.push(1, [0.1; 6], &mut count).unwrap();
+        shape.push(1, [0.2], &mut count).unwrap();
+        camera.push(1, [0.3; 12], &mut count).unwrap();
+        assert!(bone.push(2, [0.4; 6], &mut count).is_err());
+        bone.finish("mmd-2".into(), Keys::Bone, &mut tracks);
+        shape.finish("face-4".into(), Keys::Shape, &mut tracks);
+        camera.finish("view".into(), Keys::Camera, &mut tracks);
+        for (track, (kind, target, values)) in tracks.iter().zip([
+            ("bone", "mmd-2", vec![0.1f32; 6]),
+            ("shape", "face-4", vec![0.2; 1]),
+            ("camera", "view", vec![0.3; 12]),
+        ]) {
+            assert_eq!(
+                serde_json::to_value(track).unwrap(),
+                json!({"kind":kind,"target":target,"keys":[{
+                    "frame":1,"interpolation":"linear","values":values
+                }]})
+            );
+        }
     }
     #[test]
     fn advancing_camera_matches_the_full_sampler_at_cuts_holds_and_duplicate_keys() {
