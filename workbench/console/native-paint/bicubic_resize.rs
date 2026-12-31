@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 #[path = "resize_windows.rs"]
 mod weights;
-pub(crate) use weights::{windows, Kernel, Window};
+pub(crate) use weights::{axis, windows, Kernel, Window};
 use std::mem::MaybeUninit;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -234,19 +234,26 @@ pub(crate) struct SampleFilter {
 
 impl SampleFilter {
     pub(crate) fn new(frame: &PreviewFrame, region: [usize; 4]) -> Option<Self> {
+        if region[2] > 101 || region[3] > 101 {
+            return None;
+        }
+        Self::with_kernel(frame, region, Kernel::Bicubic)
+    }
+
+    fn with_kernel(frame: &PreviewFrame, region: [usize; 4], kernel: Kernel) -> Option<Self> {
         let mut bounds = region;
         let mut axis = |i: usize| {
             let length = frame.shape[i];
             let output = frame.target[i];
             let (start, end) = (frame.region[i], frame.region[i + 2]);
             let (first, count) = (region[i], region[i + 2]);
-            if !(1..=101).contains(&count) || first.saturating_add(count) > output {
+            if count == 0 || first.saturating_add(count) > output {
                 return None;
             }
             if length == output && start == 0. && end == length as f32 {
                 return Some(Vec::new());
             }
-            let mut windows: Vec<_> = weights::axis(length, output, start, end, Kernel::Bicubic, fixed)
+            let mut windows: Vec<_> = weights::axis(length, output, start, end, kernel, fixed)
                 .skip(first).take(count).collect();
             let origin = windows.first()?.start;
             let last = windows.last()?;
@@ -460,25 +467,14 @@ fn square_blocks<const N: usize, const F: usize>(
     out
 }
 
-/// Reduce a material preview with the same aspect and straight-alpha
-/// conventions used when opening that artwork in the workbench.
-pub(crate) fn bilinear_thumbnail<const N: usize>(
-    mut pixels: Vec<Pixel<N>>, shape: [usize; 2], target: [usize; 2],
+fn thumbnail_factors([w, h]: [usize; 2], [x, y]: [usize; 2]) -> [usize; 2] {
+    [(w / x / 2).max(1), (h / y / 2).max(1)]
+}
+
+fn reduce_thumbnail<const N: usize>(
+    mut pixels: Vec<Pixel<N>>, shape: [usize; 2], [fx, fy]: [usize; 2],
 ) -> Vec<Pixel<N>> {
-    if shape == target {
-        return pixels;
-    }
-    if N == 4 {
-        for pixel in &mut pixels {
-            *pixel = premultiply(*pixel);
-        }
-    }
     let [width, height] = shape;
-    // A large reduction first averages source blocks, including partial
-    // blocks at the right and bottom. The final filter uses the original
-    // bounds divided by the block dimensions, including fractional edges.
-    let fx = (width / target[0] / 2).max(1);
-    let fy = (height / target[1] / 2).max(1);
     let reduced = [width.div_ceil(fx), height.div_ceil(fy)];
     if fx == fy && matches!(fx, 2 | 4) && width % fx == 0 && height % fy == 0 {
         pixels = if fx == 2 {
@@ -507,6 +503,63 @@ pub(crate) fn bilinear_thumbnail<const N: usize>(
         }
         pixels = blocks;
     }
+    pixels
+}
+
+// Crops of data channels must use the full image's block alignment,
+// fractional filter extent and pass order. Read only contributing texels.
+pub(crate) fn bilinear_crop<const N: usize>(
+    [width, height]: [usize; 2], target: [usize; 2],
+    [left, top, right, bottom]: [usize; 4], pixel: impl Fn(usize, usize) -> Pixel<N>,
+) -> Vec<Pixel<N>> {
+    let [fx, fy] = thumbnail_factors([width, height], target);
+    let frame = PreviewFrame {
+        origin: [0, 0],
+        shape: [width.div_ceil(fx), height.div_ceil(fy)],
+        target,
+        region: [0., 0., width as f32 / fx as f32, height as f32 / fy as f32],
+        resize: true,
+    };
+    let crop = [left, top, right - left, bottom - top];
+    let filter = SampleFilter::with_kernel(&frame, crop, Kernel::Bilinear)
+        .expect("nonempty crop inside the output image");
+    let [x, y, w, h] = filter.bounds;
+    let [start_x, start_y] = [x * fx, y * fy];
+    let end_x = ((x + w) * fx).min(width);
+    let end_y = ((y + h) * fy).min(height);
+    let shape = [end_x - start_x, end_y - start_y];
+    let mut src = Vec::with_capacity(shape[0] * shape[1]);
+    for j in start_y..end_y {
+        src.extend((start_x..end_x).map(|i| pixel(i, j)));
+    }
+    let reduced = reduce_thumbnail(src, shape, [fx, fy]);
+    let mut out = vec![[0; N]; crop[2] * crop[3]];
+    let [xs, ys] = &filter.axes;
+    passes(|j, row| row.copy_from_slice(&reduced[j * w..(j + 1) * w]),
+        w, filter.size, xs, ys, filter.y_first, |i, value| out[i] = value);
+    out
+}
+
+/// Reduce a material preview with the same aspect and straight-alpha
+/// conventions used when opening that artwork in the workbench.
+pub(crate) fn bilinear_thumbnail<const N: usize>(
+    mut pixels: Vec<Pixel<N>>, shape: [usize; 2], target: [usize; 2],
+) -> Vec<Pixel<N>> {
+    if shape == target {
+        return pixels;
+    }
+    if N == 4 {
+        for pixel in &mut pixels {
+            *pixel = premultiply(*pixel);
+        }
+    }
+    let [width, height] = shape;
+    // A large reduction first averages source blocks, including partial
+    // blocks at the right and bottom. The final filter uses the original
+    // bounds divided by the block dimensions, including fractional edges.
+    let [fx, fy] = thumbnail_factors([width, height], target);
+    let reduced = [width.div_ceil(fx), height.div_ceil(fy)];
+    pixels = reduce_thumbnail(pixels, shape, [fx, fy]);
     // Partial blocks still require the exact fractional extent below.
     if can_half(reduced, target) && width % fx == 0 && height % fy == 0 {
         return half_rows(target, |y, row| {

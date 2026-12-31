@@ -36,10 +36,19 @@ impl ChannelPng {
 
     pub fn append(&self, pixels: &[[u8; LIVE_STRIDE]], out: &mut Vec<u8>) {
         let start = self.source.live_start;
-        for pixel in pixels {
-            out.extend_from_slice(&pixel[start..start + self.source.samples]);
-            if let Some(alpha) = self.alpha {
-                out.push(pixel[alpha]);
+        if self.source.samples == 1 {
+            out.extend(pixels.iter().map(|p| p[start]));
+        } else if let Some(alpha) = self.alpha {
+            let len = out.len();
+            out.resize(len + 4 * pixels.len(), 0);
+            for (dst, p) in out[len..].as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
+                *dst = [p[start], p[start + 1], p[start + 2], p[alpha]];
+            }
+        } else {
+            let len = out.len();
+            out.resize(len + 3 * pixels.len(), 0);
+            for (dst, p) in out[len..].as_chunks_mut::<3>().0.iter_mut().zip(pixels) {
+                *dst = [p[start], p[start + 1], p[start + 2]];
             }
         }
     }
@@ -89,12 +98,13 @@ fn resized_color_png(
     [left, top, right, bottom]: [u32; 4],
     map: &ChannelPng,
 ) -> Result<Vec<u8>> {
-    use crate::bicubic_resize::{windows, Kernel};
+    use crate::bicubic_resize::{axis, Kernel};
     use crate::color_pixels::{unit_byte, ColorEncoding, DecodeRgba, LINEAR_BYTES, SRGB_BYTES};
-    let axis = |size| windows(side, size, 0., side as f32, Kernel::Bilinear, |v| v as f32);
-    let xs = axis(w);
-    let ys = axis(h);
-    let xs = &xs[left as usize..right as usize];
+    let weights = |size, start: u32, end: u32| {
+        axis(side, size, 0., side as f32, Kernel::Bilinear, |v| v as f32)
+            .skip(start as usize).take((end - start) as usize)
+    };
+    let xs: Vec<_> = weights(w, left, right).collect();
     let decode = DecodeRgba {
         color: &SRGB_BYTES,
         alpha: &LINEAR_BYTES,
@@ -110,11 +120,11 @@ fn resized_color_png(
         let mut row = vec![[0.; 4]; xs.len()];
         let mut output = vec![[0; 4]; xs.len()];
         let mut bytes = Vec::with_capacity(xs.len() * stride);
-        for y in &ys[top as usize..bottom as usize] {
+        for y in weights(h, top, bottom) {
             row.fill([0.; 4]);
             for (sy, wy) in (y.start..).zip(&y.weights) {
                 let source = &pixels[sy * side..];
-                for (acc, x) in row.iter_mut().zip(xs) {
+                for (acc, x) in row.iter_mut().zip(&xs) {
                     for (p, wx) in source[x.start..].iter().zip(&x.weights) {
                         let weight = wx * wy;
                         if alpha_only {
@@ -135,8 +145,13 @@ fn resized_color_png(
                 bytes.extend(row.iter().map(|p| unit_byte(p[3])));
             } else {
                 encode.write(&row, &mut output, |dst, rgba| *dst = rgba);
-                for pixel in &output {
-                    bytes.extend_from_slice(&pixel[..stride]);
+                if stride == 4 {
+                    bytes.extend_from_slice(output.as_flattened());
+                } else {
+                    bytes.resize(output.len() * 3, 0);
+                    for (dst, &[r, g, b, _]) in bytes.as_chunks_mut::<3>().0.iter_mut().zip(&output) {
+                        *dst = [r, g, b];
+                    }
                 }
             }
             stream.write_all(&bytes)?;
@@ -144,6 +159,31 @@ fn resized_color_png(
         Ok(())
     })?;
     Ok(png)
+}
+
+fn data_crop<const N: usize>(
+    pixels: &[[u8; LIVE_STRIDE]], side: usize, offset: usize, target: [usize; 2], crop: [u32; 4],
+) -> Vec<[u8; N]> {
+    let rect = crop.map(|x| x as usize);
+    let [left, top, right, bottom] = rect;
+    let width = right - left;
+    let height = bottom - top;
+    let extract = |p: &[u8; LIVE_STRIDE]| std::array::from_fn(|k| p[offset + k]);
+    // For large crops the full-size thumbnail has faster half-scale passes.
+    if width * height * 2 <= target[0] * target[1] {
+        return crate::bicubic_resize::bilinear_crop([side; 2], target, rect,
+            |x, y| extract(&pixels[y * side + x]));
+    }
+    let src = pixels.iter().map(extract).collect();
+    let mut result = crate::bicubic_resize::bilinear_thumbnail(src, [side; 2], target);
+    if [width, height] != target {
+        for y in top..bottom {
+            let start = y * target[0] + left;
+            result.copy_within(start..start + width, (y - top) * width);
+        }
+        result.truncate(width * height);
+    }
+    result
 }
 
 /// Keep UV coverage when changing aspect. A crop is expressed in output pixels.
@@ -179,11 +219,7 @@ pub fn preview_sized_png(
     }
     let data = match map.format {
         ColorType::Rgb => {
-            let src = pixels
-                .iter()
-                .map(|p| [p[offset], p[offset + 1], p[offset + 2]])
-                .collect();
-            let mut result = crate::bicubic_resize::bilinear_thumbnail(src, [n; 2], target);
+            let mut result = data_crop::<3>(pixels, n, offset, target, crop);
             if channel == "normal" {
                 for p in &mut result {
                     let [x, y, z] = p.map(|c| f32::from(c) * 2. - 255.);
@@ -197,19 +233,13 @@ pub fn preview_sized_png(
             }
             result.into_flattened()
         }
-        _ => {
-            let src = pixels.iter().map(|p| [p[offset]]).collect();
-            crate::bicubic_resize::bilinear_thumbnail(src, [n; 2], target).into_flattened()
-        }
+        _ => data_crop::<1>(pixels, n, offset, target, crop).into_flattened(),
     };
     let stride = map.format.samples();
     let mut png = Vec::new();
     encode_scanlines(map.info(right - left, bottom - top), &mut png, |stream| {
-        for y in top..bottom {
-            let start = y as usize * target[0];
-            stream.write_all(
-                &data[(start + left as usize) * stride..(start + right as usize) * stride],
-            )?;
+        for row in data.chunks_exact((right - left) as usize * stride) {
+            stream.write_all(row)?;
         }
         Ok(())
     })?;
@@ -330,4 +360,34 @@ fn resized_color_crop_matches_the_full_preview_and_the_standalone_alpha() {
     assert_eq!(color, full[(3 * 77 + 11) * 4..(3 * 77 + 34) * 4]);
     let alpha: Vec<_> = color.chunks_exact(4).map(|pixel| pixel[3]).collect();
     assert_eq!(alpha, sample("alpha", crop));
+}
+
+#[test]
+fn data_and_color_crops_keep_full_filter_coordinates() {
+    let mut seed = 31u32;
+    let pixels: Vec<_> = (0..256 * 256 * LIVE_STRIDE).map(|_| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 24) as u8
+    }).collect();
+    for [w, h] in [[128, 128], [64, 256], [256, 64], [47, 29], [16, 119]] {
+        for name in ["height", "normal", "color", "alpha", "emission"] {
+            let sample = |rect| {
+                let data = preview_sized_png(256, &pixels, name, [w, h], rect).unwrap();
+                let mut reader = png::Decoder::new(std::io::Cursor::new(data)).read_info().unwrap();
+                let mut bytes = vec![0; reader.output_buffer_size().unwrap()];
+                reader.next_frame(&mut bytes).unwrap();
+                bytes
+            };
+            let full = sample([0, 0, w, h]);
+            let stride = ChannelPng::new(name).unwrap().format.samples();
+            for crop in [[0, 0, 1, 1], [3, 4, 16, 11], [w - 9, h - 4, w, h], [1, 2, w, h]] {
+                let [left, top, right, bottom] = crop.map(|n| n as usize);
+                let expected: Vec<_> = full.chunks_exact(w as usize * stride)
+                    .take(bottom).skip(top)
+                    .flat_map(|row| &row[left * stride..right * stride])
+                    .copied().collect();
+                assert!(sample(crop) == expected, "{name} {w}x{h} {crop:?}");
+            }
+        }
+    }
 }
