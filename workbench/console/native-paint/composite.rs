@@ -211,6 +211,7 @@ pub struct ToneOptions {
     backdrop: [u8; 4],
 }
 
+#[derive(Clone)]
 struct ToneRange {
     stops: [f32; 4],
     neutral: bool,
@@ -255,6 +256,7 @@ impl ToneRange {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct ToneGates {
     transfer: WorkingTransfer,
     source: ToneRange,
@@ -494,6 +496,26 @@ pub unsafe extern "C" fn arachne_blend_drawing_tile_v3(
     true
 }
 
+// Unmasked point operations only visit positive alpha. A layer group
+// reads alpha from its source, while an adjustment reads its own target.
+pub(crate) fn apply_visible_bands(
+    target: &mut [[f32; 4]],
+    source: Option<&[[f32; 4]]>,
+    operation: impl Fn(usize, &mut [[f32; 4]]) + Sync,
+) {
+    if target.len() < 2 * DOCUMENT_TILE_PIXELS {
+        operation(0, target);
+        return;
+    }
+    let alpha = source.unwrap_or(target);
+    let Some(first) = alpha.iter().position(|p| p[3] > 0.) else { return };
+    let last = alpha.iter().rposition(|p| p[3] > 0.).unwrap();
+    crate::pixel_bands::for_each_band(
+        &mut target[first..=last], DOCUMENT_TILE_PIXELS,
+        |offset, band| operation(first + offset, band),
+    );
+}
+
 fn flattened_tile<const MODE: u8>(
     target: &mut [[f32; 4]], source: &[[f32; 4]], opacity: f32,
     gates: Option<ToneGates>, sample: usize,
@@ -565,6 +587,18 @@ pub(crate) unsafe fn composite_document_buffer(
     gates: Option<ToneGates>, sample: usize, mask: Option<&DrawingMask>,
 ) -> f32 {
     let Some(mask) = mask else {
+        // Sampling needs one coverage result. Keep that path serial, and
+        // give independent full-layer bands their own tone caches.
+        if sample >= target.len() && (mode != NORMAL || gates.is_some())
+            && target.len() >= 2 * DOCUMENT_TILE_PIXELS
+        {
+            apply_visible_bands(target, Some(source), |first, band| {
+                let ink = &source[first..first + band.len()];
+                let local = gates.clone();
+                dispatch!(mode, flattened_tile(band, ink, opacity, local, usize::MAX));
+            });
+            return -1.0;
+        }
         return dispatch!(mode, flattened_tile(target, source, opacity, gates, sample));
     };
     let mut scratch = Vec::new();
@@ -660,6 +694,38 @@ pub unsafe extern "C" fn arachne_blend_rgb_v1(
 mod channel_tests {
     use super::*;
     use crate::color_pixels::ColorEncoding;
+
+    #[test]
+    fn gated_groups_keep_tone_cache_and_coverage_across_bands() {
+        let count = 2 * DOCUMENT_TILE_PIXELS + 67;
+        let mut source = vec![[0.; 4]; count];
+        for (i, pixel) in source[11..count - 7].iter_mut().enumerate() {
+            let tone = ((i / 29) % 17) as f32 / 32.;
+            *pixel = [0.2, tone, 0.125, 0.5];
+        }
+        let gates = ToneGates::new(
+            &ToneOptions { source: [38, 63, 196, 237], backdrop: [0, 41, 156, 234] },
+            WorkingTransfer::new("srgb"),
+        );
+        const MODE: u8 = SCREEN | SRGB_BLEND;
+        for sample in [usize::MAX, DOCUMENT_TILE_PIXELS + 23] {
+            let mut actual = vec![[0.12, 0.17, 0.33, 0.75]; count];
+            let mut expected = actual.clone();
+            let coverage = flattened_tile::<MODE>(
+                &mut expected, &source, 0.64, Some(gates.clone()), sample,
+            );
+            // No mask is used. Both arrays cover the complete canvas.
+            let picked = unsafe {
+                composite_document_buffer(
+                    &mut actual, &source, 0, 0.64, MODE, Some(gates.clone()), sample, None,
+                )
+            };
+            assert_eq!(picked.to_bits(), coverage.to_bits());
+            for (a, b) in actual.iter().zip(expected) {
+                assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits));
+            }
+        }
+    }
 
     fn color(space: WorkingTransfer, rgba: [u8; 4]) -> [f32; 4] {
         let [r, g, b, a] = rgba.map(|v| v as f32 / 255.0);

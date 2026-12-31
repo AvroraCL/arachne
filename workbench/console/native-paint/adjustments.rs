@@ -1,7 +1,7 @@
 //! Pointwise adjustments for the drawing workspace's authored RGB encoding.
 
 use crate::adjustment_hue::{angular_distance, hue_weight};
-use crate::composite::{luminance, range, select_blend, set_luminance, NORMAL};
+use crate::composite::{apply_visible_bands, luminance, range, select_blend, set_luminance, NORMAL};
 use crate::curve_geometry::{curve_spans, curve_tangents};
 use crate::feather_mask::DrawingMask;
 use crate::mask::{occupied_ids, DOCUMENT_TILE_PIXELS};
@@ -260,7 +260,9 @@ impl PreparedAdjustment {
         let space = if matches!(self.0, Program::Exposure(_)) { "linear" } else { space };
         let options = LayerOptions { transfer: WorkingTransfer::new(space), opacity, blend };
         let Some(mask) = mask else {
-            run(Batch::Layer { target, mask: None, options: &options }, &self.0);
+            apply_visible_bands(target, None, |_, pixels| {
+                run(Batch::Layer { target: pixels, mask: None, options: &options }, &self.0);
+            });
             return;
         };
         // The plan is borrowed for the adjustment; these IDs belong to target.
@@ -373,6 +375,30 @@ mod tests {
     use super::*;
     use crate::feather_mask::{AuthoredMask, AuthoredMaskSource, DEFAULT_MASK_SPACE};
     use crate::mask_replay::MaskPixels;
+
+    #[test]
+    fn unmasked_bands_match_single_pass_including_transparent_margins() {
+        let count = 2 * DOCUMENT_TILE_PIXELS + 41;
+        let mut actual = vec![[0.25, -0., 0.75, 0.]; count];
+        for (i, p) in actual[7..count - 12].iter_mut().enumerate() {
+            let alpha = [0., 0.5, 1.][i % 3];
+            let tone = ((i / 37) % 17) as f32 / 16.;
+            *p = [tone * alpha, 0.3 * alpha, 0.6 * alpha, alpha];
+        }
+        let adjustment = PreparedAdjustment(Program::Invert);
+        let mut expected = actual.clone();
+        let blend = crate::drawing_blend_mode::OVERLAY;
+        let options = LayerOptions {
+            transfer: WorkingTransfer::new("display-p3"),
+            opacity: 0.73,
+            blend,
+        };
+        run(Batch::Layer { target: &mut expected, mask: None, options: &options }, &adjustment.0);
+        adjustment.apply(&mut actual, "display-p3", 0.73, blend, None);
+        for (a, b) in actual.iter().zip(expected) {
+            assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits));
+        }
+    }
 
     #[test]
     fn sparse_adjustment_matches_sampled_coverage() {
