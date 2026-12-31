@@ -276,7 +276,7 @@ pub fn execute(
     };
     let layout_json = serde_json::value::to_raw_value(layout).map_err(Error::io)?;
     let mode = if matches!(request, Request::Set { .. }) { Mode::Edit } else { Mode::Inventory };
-    let document::MaterialDocument { value: mut doc, source: source_doc } =
+    let document::MaterialDocument { value: mut doc, source: source_doc, untouched } =
         document::read(&projects, id, &layout_json, mode)?;
     if doc["workflowType"] != "pbr_paint" || doc["source"]["format"] != "glb" {
         return Err(Error::new("unsupported_project", "请选择原生 GLB 涂装工程"));
@@ -618,7 +618,9 @@ pub fn execute(
     // requested assignments. This covers mask strokes, source maps and every slot.
     let persisted = document::read(&projects, id, &layout_json, Mode::Verify).and_then(|response| {
         let saved = response.value;
-        if saved["revision"] != next || saved["paint"] != doc["paint"] {
+        if saved["revision"] != next || saved["paint"] != doc["paint"]
+            || response.untouched != untouched
+        {
             return Err(Error::new(
                 "verification_failed",
                 "回读修订或涂装数据不一致",

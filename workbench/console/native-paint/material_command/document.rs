@@ -3,7 +3,8 @@
 use super::{Error, Value};
 use indexmap::IndexMap;
 use serde_json::{value::RawValue, Map};
-use std::path::Path;
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, path::Path};
 
 type Fields<'a> = IndexMap<String, &'a RawValue>;
 
@@ -17,9 +18,13 @@ pub(super) enum Mode {
 pub(super) struct MaterialDocument {
     pub value: Value,
     pub source: Option<Box<RawValue>>,
+    // Only changed layers need value-level comparison. Other top-level paint
+    // fields must survive byte for byte, including unknown future extensions.
+    pub untouched: BTreeMap<String, [u8; 32]>,
 }
 
 fn project(fields: Fields<'_>, mode: Mode) -> serde_json::Result<MaterialDocument> {
+    let mut untouched = BTreeMap::new();
     let mut selected = Map::new();
     for key in ["name", "workflowType", "source", "revision"] {
         if let Some(raw) = fields.get(key) {
@@ -27,14 +32,17 @@ fn project(fields: Fields<'_>, mode: Mode) -> serde_json::Result<MaterialDocumen
         }
     }
     if let Some(paint) = fields.get("paint") {
-        // Only the root of the paint tree can hold the environment and clip.
-        // Keep all slots and their layers, masks, maps and asset descriptors.
-        let value = if mode == Mode::Inventory && paint.get().starts_with('{') {
+        let value = if paint.get().starts_with('{') {
             let entries: Fields = serde_json::from_str(paint.get())?;
             let mut selected = Map::new();
-            for key in ["layers", "textureSets", "assets"] {
-                if let Some(raw) = entries.get(key) {
-                    selected.insert(key.to_owned(), serde_json::from_str(raw.get())?);
+            for (key, raw) in entries {
+                if matches!(key.as_str(), "layers" | "textureSets" | "assets") {
+                    selected.insert(key, serde_json::from_str(raw.get())?);
+                } else if mode != Mode::Inventory {
+                    // The patcher writes these RawValues verbatim. Fingerprint
+                    // both reads independently without decoding an entire clip
+                    // or retaining an extra in-memory copy of the panorama.
+                    untouched.insert(key, Sha256::digest(raw.get().as_bytes()).into());
                 }
             }
             Value::Object(selected)
@@ -44,6 +52,7 @@ fn project(fields: Fields<'_>, mode: Mode) -> serde_json::Result<MaterialDocumen
         selected.insert("paint".into(), value);
     }
     Ok(MaterialDocument {
+        untouched,
         value: Value::Object(selected),
         source: if mode == Mode::Edit {
             Some(serde_json::value::to_raw_value(&fields)?)
@@ -92,7 +101,17 @@ mod tests {
         assert!(query.source.is_none() && saved.source.is_none());
         assert_eq!(edit.source.unwrap().get(), source);
         assert_eq!(edit.value["paint"], saved.value["paint"]);
-        assert_eq!(edit.value["paint"]["animation"]["fps"], 24.0);
+        assert_eq!(edit.untouched, saved.untouched);
+        assert!(query.untouched.is_empty());
+        for changed in [
+            source.replace("2.40e1", "24"),
+            source.replace("data", "DATA"),
+            source.replace("animation", "newField"),
+        ] {
+            let saved = project(serde_json::from_str(&changed).unwrap(), Mode::Verify).unwrap();
+            assert_eq!(edit.value["paint"], saved.value["paint"]);
+            assert_ne!(edit.untouched, saved.untouched);
+        }
         for key in ["animation", "renderLighting"] {
             assert!(query.value["paint"].get(key).is_none());
         }
