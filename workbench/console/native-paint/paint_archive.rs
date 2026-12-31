@@ -292,12 +292,41 @@ pub fn pack_project(file: &Path) -> Result<ArchiveSummary> {
 /// Pack into a private staging folder. The caller publishes the ZIP only after
 /// the same member, registration, UV and asset checks as a regular restore.
 pub fn pack_checked_snapshot(doc: &Value, asset_root: &Path, staging: &Path) -> Result<PathBuf> {
+    pack_verified(serde_json::to_vec(doc)?, doc, asset_root, staging)
+}
+
+/// Save an existing project without building a second tree of animation keys
+/// or embedded pixels. Keep the same independent verification after packing.
+pub fn pack_registered_snapshot(
+    doc: Box<serde_json::value::RawValue>, id: &str, asset_root: &Path, staging: &Path,
+) -> Result<(PathBuf, String, u64)> {
+    #[derive(Deserialize)]
+    struct Header {
+        id: String,
+        name: String,
+        revision: u64,
+        source: Value,
+    }
+    let header: Header = serde_json::from_str(doc.get())?;
+    if header.id != id {
+        return Err("工程 ID 与登记目录不匹配".into());
+    }
+    let raw: Box<str> = doc.into();
+    let mut bytes = String::from(raw).into_bytes();
+    crate::compact_json::compact_json(&mut bytes);
+    let mut expected = json!({"name": header.name, "revision": header.revision});
+    expected["source"] = header.source;
+    let archive = pack_verified(bytes, &expected, asset_root, staging)?;
+    Ok((archive, header.name, header.revision))
+}
+
+fn pack_verified(bytes: Vec<u8>, expected: &Value, asset_root: &Path, staging: &Path) -> Result<PathBuf> {
     let out = staging.join("archive");
     let archive = out.join("project.zip");
-    pack_project_from(out, None, None, |scratch| {
-        editable_manifest::prepare(&serde_json::to_vec(doc)?, asset_root, scratch)
+    pack_project_from(out, None, None, move |scratch| {
+        editable_manifest::prepare(&bytes, asset_root, scratch)
     })?;
-    crate::restore_archive::verify_snapshot(&archive, &staging.join("verify"), doc)?;
+    crate::restore_archive::verify_snapshot(&archive, &staging.join("verify"), expected)?;
     Ok(archive)
 }
 
@@ -424,6 +453,18 @@ mod tests {
     use super::*;
     use serde_json::json;
     use zip::ZipArchive;
+
+    #[test]
+    fn registered_snapshot_checks_identity_before_resolving_assets() {
+        let raw = serde_json::value::RawValue::from_string(
+            r#"{ "id": "other", "revision": 4, "name": "project", "source": {} }"#.into(),
+        ).unwrap();
+        let path = Path::new("");
+        assert_eq!(
+            pack_registered_snapshot(raw, "expected", path, path).unwrap_err().to_string(),
+            "工程 ID 与登记目录不匹配",
+        );
+    }
 
     #[test]
     fn pack_records_frozen_digests_and_rejects_changed_members() {

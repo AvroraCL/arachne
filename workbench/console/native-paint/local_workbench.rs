@@ -36,7 +36,7 @@ impl Workbench {
         })
     }
 
-    pub(crate) fn request(&self, route: &str, data: Option<Map<String, Value>>) -> Result<Value> {
+    fn send_json(&self, route: &str, data: Option<Map<String, Value>>) -> Result<ureq::Body> {
         let url = format!("{}{route}", self.base);
         let mut response = if let Some(data) = data {
             let request = self.client.post(&url);
@@ -64,14 +64,23 @@ impl Workbench {
                 request.call()?
             }
         };
-        let ok = response.status().is_success();
-        let value: Value =
-            serde_json::from_reader(BufReader::new(response.body_mut().as_reader()))?;
-        if ok {
-            Ok(value)
-        } else {
-            Err(serde_json::to_string(&value)?.into())
+        if response.status().is_success() {
+            return Ok(response.into_body());
         }
+        let error: Value = serde_json::from_reader(BufReader::new(response.body_mut().as_reader()))?;
+        Err(serde_json::to_string(&error)?.into())
+    }
+
+    pub(crate) fn request(&self, route: &str, data: Option<Map<String, Value>>) -> Result<Value> {
+        let mut body = self.send_json(route, data)?;
+        Ok(serde_json::from_reader(BufReader::new(body.as_reader()))?)
+    }
+
+    pub(crate) fn project_json(&self, id: &str) -> Result<Box<serde_json::value::RawValue>> {
+        let mut body = self.send_json(&format!("/api/projects/{id}"), None)?;
+        let mut json = String::new();
+        std::io::Read::read_to_string(&mut body.as_reader(), &mut json)?;
+        Ok(serde_json::value::RawValue::from_string(json)?)
     }
 
     #[allow(dead_code)]

@@ -542,13 +542,19 @@ fn list_parts(data: &Path, id: &str) -> Result<Value> {
 }
 
 pub fn snapshot(project: Option<&str>, configured: Option<PathBuf>) -> Result<(Value, PathBuf)> {
+    let (doc, data, _) = raw_snapshot(project, configured)?;
+    Ok((serde_json::from_str(doc.get())?, data))
+}
+
+pub(super) fn raw_snapshot(
+    project: Option<&str>,
+    configured: Option<PathBuf>,
+) -> Result<(Box<serde_json::value::RawValue>, PathBuf, String)> {
     let (data, id) = location(project, configured, false)?;
     let data = data.canonicalize()?;
     let doc = match access(&data)? {
-        Access::Desktop(lock) => {
-            Workbench::from_url(&lock.url)?.request(&format!("/api/projects/{id}"), None)?
-        }
-        Access::Offline(_guard) => serde_json::from_str(offline_snapshot(&data, &id)?.get())?,
+        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.project_json(&id)?,
+        Access::Offline(_guard) => offline_snapshot(&data, &id)?,
     };
-    Ok((doc, data))
+    Ok((doc, data, id))
 }

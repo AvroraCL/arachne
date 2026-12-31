@@ -497,7 +497,7 @@ pub fn save(c: Save, project: Option<&str>, data: Option<PathBuf>) -> Result<Val
     let root = parent.join(format!(".arachne-pack-{}", Uuid::new_v4()));
     fs::create_dir(&root)?;
     let _cleanup = Scratch(root.clone());
-    let (doc, asset_root, mut r) = if let Some(s) = scene {
+    let (archive, mut r) = if let Some(s) = scene {
         let input = root.join("parts.glb");
         part_scene::write_sized(&s.parts, &mut File::create(&input)?, s.format == FORMAT)?;
         let reg = root.join("registration");
@@ -513,15 +513,16 @@ pub fn save(c: Save, project: Option<&str>, data: Option<PathBuf>) -> Result<Val
         }
         doc["name"] = json!(s.name);
         doc["revision"] = json!(s.revision);
-        (doc, root.clone(), receipt(&s, file.unwrap()))
+        let archive = arachne_paint::paint_archive::pack_checked_snapshot(&doc, &root, &root)?;
+        (archive, receipt(&s, file.unwrap()))
     } else {
-        let (doc, data) = super::registered_scene::snapshot(project, data)?;
-        let id = doc["id"].as_str().ok_or("缺少工程 ID")?;
-        let assets = data.join("projects").join(id).join("assets");
-        let receipt = json!({"project":id,"name":doc["name"],"revision":doc["revision"]});
-        (doc, assets, receipt)
+        let (doc, data, id) = super::registered_scene::raw_snapshot(project, data)?;
+        let assets = data.join("projects").join(&id).join("assets");
+        let (archive, name, revision) = arachne_paint::paint_archive::pack_registered_snapshot(
+            doc, &id, &assets, &root,
+        )?;
+        (archive, json!({"project":id,"name":name,"revision":revision}))
     };
-    let archive = arachne_paint::paint_archive::pack_checked_snapshot(&doc, &asset_root, &root)?;
     if c.replace {
         fs::rename(archive, &c.output)?
     } else {
