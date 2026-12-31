@@ -1,6 +1,6 @@
 import {useTraceHistory,traceScale} from './trace-temporal.mjs';
 import {createViewport} from './viewport3d.mjs';
-import {animationFrames,motionWindow} from './paint-delivery-options.mjs';
+import {animationFrames,liveMotion,motionWindow} from './paint-delivery-options.mjs';
 import {exportFrames,download} from './animation-export.mjs';
 import {createExposure} from './uv-selection-geometry.mjs';
 import {resolveMotion,resetExposure} from './animation-session.mjs';
@@ -69,7 +69,7 @@ export async function renderFilm(job){
   const view=createViewport({host,localUI:true,onStatus(message,kind){
     if(kind==='error')loadError=message;
   }});
-  let capture,exposure;
+  let capture,exposure,sampler;
   try{
     await view.loadProject(doc);
     if(host.dataset.state!=='ready'){
@@ -78,23 +78,25 @@ export async function renderFilm(job){
       throw Error(loadError||host.innerText||'模型加载失败');
     }
     capture=view.beginAnimationExport(width,height,options,()=>false);
-    const motion=resolveMotion(clip,doc.paint),windowAt=motionWindow(motion);
+    const motion=resolveMotion(clip,doc.paint);
     const fallback=packCamera(doc.paint.renderCamera||view.readCamera());
     const paintSize=sequenceResolution(doc,width,height,false,view);
     const dynamicSize=sequenceResolution(doc,width,height,true,view);
     const cuts=motion.markers.filter(m=>m.camera);
     if(movie&&options.temporal&&!useTraceHistory(options))exposure=createExposure(width,height,false,true);
     let previous,previousCamera,paintKey,prepared=false;
-    let batch=[],from=-1,drawn=0,drawMs=0;
+    const varying=movie?count>1:shots.some(s=>s.frame!==shots[0].frame);    let drawn=0,drawMs=0,sampled,basePose,windowAt;
     const draw=async(n,canvas,override)=>{
-      const started=performance.now(),{end,step=1}=options;
-      const i=(n-from)/step;
-      if(from<0||!Number.isInteger(i)||i<0||i>=batch.length){
-        const size=movie?Math.min(12,Math.floor((end-n)/step)+1):1;
-        batch=animationFrames(windowAt(n,size,step),n,size,step);
-        from=n;
+      const started=performance.now(),{step=1}=options;
+      // Only uncached frames reach draw. Keep one bounded sampler across
+      // sparse requests, including backwards jumps on contact sheets.
+      if(n!==sampled){
+        windowAt??=motionWindow(motion);
+        if(varying)sampler??=liveMotion(motion,windowAt);
+        basePose=sampler?.sample(n,null,movie)??animationFrames(windowAt(n),n,1)[0];
+        sampled=n;
       }
-      let pose=batch[(n-from)/step];
+      let pose=basePose;
       if(override!==undefined){
         if(!Array.isArray(override)||override.length!==12||!override.every(Number.isFinite)||override[9]<=0||override[9]>=180||
             ![0,1].includes(override[11])||override[10]<=0)throw Error('camera 需要有效的 12 个数字');
@@ -148,5 +150,5 @@ export async function renderFilm(job){
     const scale=traceScale(options);
     const reconstruction=scale<1?{mode:options.upscale,source:[Math.floor(width*scale),Math.floor(height*scale)]}:undefined;
     return {width,height,count,drawn,textures,audio,reconstruction,neural:capture.neuralReport(),reused:count-drawn,drawMs:Math.round(drawMs),exportMs:Math.round(performance.now()-started)};
-  }finally{player?.dispose();exposure?.dispose();capture?.close();view.dispose();host.remove();}
+  }finally{sampler?.close();player?.dispose();exposure?.dispose();capture?.close();view.dispose();host.remove();}
 }
