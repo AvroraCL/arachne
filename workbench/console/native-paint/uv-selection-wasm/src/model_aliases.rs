@@ -4,7 +4,7 @@ use std::{collections::HashMap, ptr::null_mut, slice::from_raw_parts};
 
 // Both keys are offsets into validated arrays. Track each group and
 // each vertex separately, since authored and local groups can overlap.
-fn first_visit(seen: &mut [u32], offset: u32) -> bool {
+pub(super) fn first_visit(seen: &mut [u32], offset: u32) -> bool {
     let word = &mut seen[(offset / 32) as usize];
     let mask = 1u32 << (offset % 32);
     let first = (*word & mask) == 0;

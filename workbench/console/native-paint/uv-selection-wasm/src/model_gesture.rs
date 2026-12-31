@@ -4,11 +4,11 @@ use super::model_bounds::expand;
 use crate::{
     draft::round_for_drag,
     mesh_vectors::{difference, dot, Point},
-    model_edit_selection::VertexKey,
+    model_aliases::first_visit,
     model_matrix::{multiply, rotation, solve, Matrix, IDENTITY},
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     slice::{from_raw_parts, from_raw_parts_mut},
 };
 
@@ -171,8 +171,33 @@ fn pivot_center(accumulator: &[f64], bounds: bool) -> Point {
     })
 }
 
+struct PivotRows {
+    dense: Vec<u32>,
+    sparse: HashSet<u32>,
+}
+
+impl PivotRows {
+    fn scope(scopes: &mut HashMap<u32, Self>, id: u32, count: usize) -> &mut Self {
+        // Freeze the split for this scope on its first batch. Sparse IDs
+        // must not move onto a fresh bitmap when the next batch is larger.
+        scopes.entry(id).or_insert_with(|| Self {
+            dense: vec![0; count],
+            sparse: HashSet::new(),
+        })
+    }
+
+    fn insert(&mut self, id: u32) -> bool {
+        if (id / 32) as usize >= self.dense.len() {
+            self.sparse.insert(id)
+        } else {
+            first_visit(&mut self.dense, id)
+        }
+    }
+}
+
 pub struct EditModelPivot {
-    seen: HashSet<VertexKey>,
+    owners: HashMap<u32, PivotRows>,
+    meshes: HashMap<u32, PivotRows>,
     values: [f64; 7],
     bounds: bool,
 }
@@ -180,7 +205,8 @@ pub struct EditModelPivot {
 #[no_mangle]
 pub extern "C" fn open_edit_model_pivot(bounds: bool) -> *mut EditModelPivot {
     Box::into_raw(Box::new(EditModelPivot {
-        seen: HashSet::new(),
+        owners: HashMap::new(),
+        meshes: HashMap::new(),
         values: [0.0; 7],
         bounds,
     }))
@@ -220,14 +246,17 @@ pub unsafe extern "C" fn append_edit_model_pivot(
     if welds.is_none() && (0..count).any(|row| source(identity(row)) < 0) {
         return false;
     }
+    let mut authored = sources.map(|_| PivotRows::scope(&mut pivot.owners, owner, count));
+    let mut local = welds.map(|_| PivotRows::scope(&mut pivot.meshes, mesh, count));
     for (row, &point) in points.iter().enumerate() {
         let row = identity(row);
-        let authored = source(row);
-        let weld = if authored < 0 { welds.unwrap()[row] } else { 0 };
-        if pivot
-            .seen
-            .insert(VertexKey::new(mesh, owner, authored, weld))
-        {
+        let id = source(row);
+        let first = if id >= 0 {
+            authored.as_mut().unwrap().insert(id as u32)
+        } else {
+            local.as_mut().unwrap().insert(welds.unwrap()[row])
+        };
+        if first {
             push_pivot(
                 &mut pivot.values,
                 project_columns(point, world),

@@ -174,6 +174,21 @@ test('edit pivots weight source aliases once and keep local welds scoped to thei
   assert.deepEqual(modelEditPivotGeometry([{mesh:separated,indices:[0,12]}],describe,false),[6,3,0]);
 });
 
+test('edit pivot keeps sparse and dense aliases stable across unequal material batches',()=>{
+  const part=(meshId,ownerId,sources,x)=>({
+    world:new THREE.Matrix4(),meshId,ownerId,sources,
+    position:new THREE.Float32BufferAttribute(x.flatMap(value=>[value,0,0]),3),
+    weld:()=>assert.fail('all selected rows have source IDs'),
+  });
+  const entries=[
+    {mesh:part(1,9,[32],[2]),indices:[0]},
+    {mesh:part(2,9,[31,32,2147483647],[4,100,8]),indices:[0,1,2,2]},
+    {mesh:part(3,10,[32],[10]),indices:[0]},
+  ];
+  assert.deepEqual(modelEditPivotGeometry(entries,x=>x,false),[6,0,0]);
+  assert.deepEqual(modelEditPivotGeometry(entries,x=>x,true),[6,0,0]);
+});
+
 test('model transform accepts local unit suffixes on individual components and explicit sizes bypass snap',()=>{
   const m=make('translate',{snap:{enabled:true,translate:1}});
   for(const k of ['2','5','m','m','Tab','2','c'])key(m,k);
