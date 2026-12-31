@@ -109,6 +109,25 @@ test('bulk edit selection follows hit order, authored polygons and connected com
   assert.deepEqual(collect('edge', {hits: [0,0,1,0,0,0]}, null), [[undefined,2,0]]);
 });
 
+test('authored face batches preserve IDs and keep visitor rows stable across topology changes',()=>{
+  const geometry=new BufferGeometry();
+  geometry.setAttribute('position',new Float32BufferAttribute(new Float32Array(21),3));
+  geometry.setIndex([0,1,2,0,2,3,4,5,6]);
+  const topology=primitiveTopology(geometry,{vertices:[7,6,5,4,3,2,1],polygons:[19,19,4]});
+  const selected=createModelEditSelection((...row)=>row);
+  try{
+    selected.apply(geometry,topology,'face',{hits:[0,1]},'add',3,9,topology.vertices);
+    selected.apply(geometry,topology,'face',{},'extend',3,9);
+    assert.deepEqual([...selected.packed()],[3,2,4,0,3,2,19,0]);
+    const visited=[];
+    visitModelEditElements(geometry,topology,'face',{},(indices,id)=>{
+      visited.push([id,...indices]);
+      topology.faces.clear();
+    });
+    assert.deepEqual(visited,[[19,0,1,2,0,2,3],[4,4,5,6]]);
+  }finally{selected.dispose();}
+});
+
 test('marquee batches deduplicate material aliases and finalize partial hits before another action',()=>{
   const g=new BufferGeometry();
   g.setAttribute('position',new Float32BufferAttribute(new Float32Array(12),3));

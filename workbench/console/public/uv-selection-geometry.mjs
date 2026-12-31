@@ -1041,28 +1041,44 @@ function modelEditElementBatch(geometry, topology, kind, {hits,connectivity,mesh
   const vertexCount = geometry.attributes.position.count;
   const triangles = Math.floor((geometry.index?.count ?? vertexCount) / 3);
   const edges = kind === 'edge' ? topology?.edgeIndices : null;
-  const faces = kind === 'face' && topology?.faces ? [...topology.faces] : null;
+  const faces = kind === 'face' ? topology?.faces : null;
+  // Visitors can change the selection or topology. Only they need a stable
+  // snapshot for resolving the face rows returned by the kernel.
+  const rows = faces && (!identity || !(faces instanceof Map)) ? [...faces] : null;
+  const faceCount = rows?.length ?? faces?.size;
   const mode = kind === 'vertex' ? 0 : edges ? 1 : kind === 'edge' ? 2 : faces ? 3 : 4;
-  const count = kind === 'vertex' ? vertexCount : edges ? edges.length / 2 : kind === 'edge' ? triangles * 3 : faces?.length ?? triangles;
+  const count = kind === 'vertex' ? vertexCount : edges ? edges.length / 2 : kind === 'edge' ? triangles * 3 : faceCount ?? triangles;
   if (!count) return;
   const stride = kind === 'edge' ? 2 : mode === 4 ? 4 : 1;
-  const indices = faces ? faces.map(([, face]) => face.triangles[0]) : edges ?? (kind === 'vertex' ? null : geometry.index?.array);
-  const indexCount = indices?.length ?? 0, hitCount = hits?.length ?? 0;
+  const indices = edges ?? (kind === 'vertex' ? null : geometry.index?.array);
+  const indexCount = faceCount ?? indices?.length ?? 0, hitCount = hits?.length ?? 0;
   const hitWords = Math.ceil(hitCount / 4);
-  const sources = identity && (faces ? faces.map(([id]) => id) : identity.sources);
-  const welds = identity?.welds;
-  const sourceCount = sources?.length ?? 0, weldCount = welds?.length ?? 0;
+  const sources = identity?.sources, welds = identity?.welds;
+  const sourceCount = faces && identity ? faceCount : sources?.length ?? 0, weldCount = welds?.length ?? 0;
   const data = coordinates(Math.ceil((indexCount + hitWords + count * stride + sourceCount + weldCount) / 2));
   const pointer = coordinatePointer, hitsAt = pointer + indexCount * 4;
   const outputAt = hitsAt + hitWords * 4;
   const sourcesAt = outputAt + count * stride * 4, weldsAt = sourcesAt + sourceCount * 4;
-  if (indexCount) new Uint32Array(data.buffer, pointer, indexCount).set(indices);
+  if (faces) {
+    const first = new Uint32Array(data.buffer, pointer, count);
+    const ids = identity && new Int32Array(data.buffer, sourcesAt, count);
+    let i = 0;
+    const write = (face, id) => {
+      first[i] = face.triangles[0];
+      if (ids) ids[i] = id;
+      i++;
+    };
+    if (rows) for (const [id, face] of rows) write(face, id);
+    else faces.forEach(write);
+  } else {
+    if (indexCount) new Uint32Array(data.buffer, pointer, indexCount).set(indices);
+    if (sourceCount) new Int32Array(data.buffer, sourcesAt, sourceCount).set(sources);
+  }
   if (hitCount) new Uint8Array(data.buffer, hitsAt, hitCount).set(hits);
-  if (sourceCount) new Int32Array(data.buffer, sourcesAt, sourceCount).set(sources);
   if (weldCount) new Uint32Array(data.buffer, weldsAt, weldCount).set(welds);
   const length = kernel.collect_model_edit_elements(mode, count, pointer, indexCount, hitsAt, hitCount,
     connectivity?.handle??0, identity?.mesh??mesh, outputAt);
-  return {mode,stride,faces,length,outputAt,sourcesAt,sourceCount,weldsAt,weldCount};
+  return {mode,stride,faces:rows,length,outputAt,sourcesAt,sourceCount,weldsAt,weldCount};
 }
 
 export function visitModelEditElements(geometry, topology, kind, filter, visit){
