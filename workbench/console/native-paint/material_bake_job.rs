@@ -2097,9 +2097,69 @@ impl MaterialPreview {
     }
 }
 
+// A worker reply or offline preview can take the packed pixels directly.
+// File and pipe exports still write scanlines or a single complete frame.
+enum PreviewTarget<'a> {
+    Stream(&'a mut dyn Write),
+    Frame(&'a mut Vec<u8>),
+}
+
+impl PreviewTarget<'_> {
+    fn writer(&mut self) -> &mut dyn Write {
+        match self {
+            Self::Stream(output) => *output,
+            Self::Frame(bytes) => *bytes,
+        }
+    }
+
+    fn publish(self, pixels: Vec<u8>) -> std::io::Result<()> {
+        match self {
+            Self::Frame(bytes) => {
+                *bytes = pixels;
+                Ok(())
+            }
+            Self::Stream(output) => {
+                output.write_all(&pixels)?;
+                output.flush()
+            }
+        }
+    }
+}
+
+#[test]
+fn packed_preview_transfers_ownership_without_changing_stream_output() {
+    fn check<const STRIDE: usize>() {
+        let pixels = vec![[0x93_u8; STRIDE], [0x52; STRIDE], [0x06; STRIDE]];
+        let address = pixels.as_ptr().cast::<u8>();
+        let mut stream = Vec::new();
+        PreviewTarget::Stream(&mut stream).publish(pixels.clone().into_flattened()).unwrap();
+        let mut frame = Vec::new();
+        PreviewTarget::Frame(&mut frame).publish(pixels.into_flattened()).unwrap();
+        assert_eq!(frame.as_ptr(), address);
+        assert_eq!(frame, stream);
+
+        // A streamed detail preview can also be requested as one offline frame.
+        let mut detail = Vec::new();
+        let mut output = PreviewTarget::Frame(&mut detail);
+        for row in stream.chunks_exact(STRIDE) {
+            output.writer().write_all(row).unwrap();
+        }
+        assert_eq!(detail, stream);
+    }
+    check::<6>();
+    check::<LIVE_STRIDE>();
+}
+
 impl PreparedPreview {
     fn write(
-        self, resources: Option<&mut PreviewResources>, coverage: Option<Arc<MaterialAtlas>>, output: impl Write,
+        self, resources: Option<&mut PreviewResources>, coverage: Option<Arc<MaterialAtlas>>, mut output: impl Write,
+    ) -> Result<()> {
+        self.emit(resources, coverage, PreviewTarget::Stream(&mut output))
+    }
+
+    fn emit(
+        self, resources: Option<&mut PreviewResources>, coverage: Option<Arc<MaterialAtlas>>,
+        output: PreviewTarget<'_>,
     ) -> Result<()> {
         let Self {
             mut stack, source, surface_sources, model_fingerprint, uv_guide, live_format, step, gutter,
@@ -2155,11 +2215,12 @@ impl Stack {
     }
 
     fn write_preview<const STRIDE: usize>(
-        &self, scene: &ProjectionScene, gutter: usize, uv_guide: bool, mut output: impl Write,
+        &self, scene: &ProjectionScene, gutter: usize, uv_guide: bool, mut output: PreviewTarget<'_>,
     ) -> Result<()> {
         let atlas = &scene.atlas;
         let side = atlas.side;
         if side == 4096 && gutter == 0 {
+            let output = output.writer();
             self.stream_preview::<STRIDE>(scene, uv_guide, None, |bytes,_|output.write_all(bytes))?;
             return Ok(output.flush()?);
         }
@@ -2169,8 +2230,7 @@ impl Stack {
         }
         finish_live(&mut pixels.maps, side, side, &atlas.protected, &atlas.collision, &pixels.written,
             uv_guide.then_some(atlas.allowed.as_slice()));
-        output.write_all(pixels.maps.as_flattened())?;
-        Ok(output.flush()?)
+        Ok(output.publish(pixels.maps.into_flattened())?)
     }
 }
 
@@ -2181,9 +2241,11 @@ pub fn write_material_preview(input: impl Read, output: impl Write) -> Result<()
     write_preview_config(serde_json::from_reader(input)?,output)
 }
 
-fn write_preview_config(config:Value,output:impl Write)->Result<()> {
+fn write_preview_config(config: Value, mut output: impl Write) -> Result<()> {
     if config["directCoverage"] == true {
-        return direct_coverage::LiveCoverage::default().render(config, None, output);
+        return direct_coverage::LiveCoverage::default().render(
+            config, None, PreviewTarget::Stream(&mut output),
+        );
     }
     let mask_edit = config.get("liveMaskPatch").and_then(Value::as_u64);
     let patch = config.get("livePatch").cloned().map(serde_json::from_value).transpose()?;
@@ -2214,10 +2276,14 @@ pub fn run_material_previews(mut input: impl BufRead, mut output: impl Write) ->
         }
         let mut bytes = Vec::new();
         let result = if job.check_inputs && job.config["directCoverage"] == true {
-            direct.render(job.config, Some(&mut resources), &mut bytes)
+            direct.render(job.config, Some(&mut resources), PreviewTarget::Frame(&mut bytes))
         } else {
             match serde_json::from_value::<MaterialPreview>(job.config) {
-                Ok(preview) if preview.live_resolution != 4096 => preview.write(Some(&mut resources), &mut bytes),
+                Ok(preview) if preview.live_resolution != 4096 => preview
+                    .prepare(Some(&mut resources))
+                    .and_then(|prepared| prepared.emit(
+                        Some(&mut resources), None, PreviewTarget::Frame(&mut bytes),
+                    )),
                 Ok(_) => Err("4K 材质预览需要独立的合成进程".into()),
                 Err(error) => Err(error.into()),
             }

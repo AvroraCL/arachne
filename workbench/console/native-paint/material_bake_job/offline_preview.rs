@@ -213,7 +213,7 @@ impl<'a> OfflinePreviews<'a> {
             },
         );
         let mut bytes = Vec::new();
-        prepared.write(Some(&mut self.resources), coverage, &mut bytes)?;
+        prepared.emit(Some(&mut self.resources), coverage, super::PreviewTarget::Frame(&mut bytes))?;
         Ok(Some(bytes))
     }
 }

@@ -64,7 +64,7 @@ impl LiveCoverage {
         &mut self,
         config: Value,
         mut resources: Option<&mut PreviewResources>,
-        output: impl std::io::Write,
+        output: super::PreviewTarget<'_>,
     ) -> Result<()> {
         let inputs: Registration =
             serde_json::from_value(config["source"].clone()).map_err(|_| NEED_SURFACE)?;
@@ -124,12 +124,12 @@ impl LiveCoverage {
             // Full-resolution detail is rendered by a disposable process.
             // Release the triangles before allocating the packed PBR frame.
             self.0 = None;
-            return prepared.write(None, Some(atlas), output);
+            return prepared.emit(None, Some(atlas), output);
         }
         if model.atlases.len() == 2 {
             model.atlases.shift_remove_index(0);
         }
         model.atlases.insert(key, Arc::clone(&atlas));
-        prepared.write(resources, Some(atlas), output)
+        prepared.emit(resources, Some(atlas), output)
     }
 }
