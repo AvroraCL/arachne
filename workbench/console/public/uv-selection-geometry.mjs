@@ -3430,6 +3430,23 @@ function skinAdjacency(g){
   return table;
 }
 
+// Preserve seam links across split primitives for the interactive brush.
+// Each segment carries its exclusive end vertex and triangle index count.
+export function skinBrushLinks(xyz,meshes){
+  const count=xyz.length/3;
+  const data=coordinates(xyz.length+meshes.reduce((n,m)=>n+2+(m.geometry.index?.count??m.geometry.attributes.position.count),0));
+  data.set(xyz);
+  let cursor=xyz.length,start=0;
+  for(const {geometry:{index,attributes:{position}}} of meshes){
+    const length=index?.count??position.count;
+    data[cursor++]=start+position.count;
+    data[cursor++]=length;
+    for(let i=0;i<length;i++)data[cursor++]=start+(index?index.getX(i):i);
+    start+=position.count;
+  }
+  return skinReply(data,6,count,0,bytes=>new Uint32Array(bytes.slice().buffer));
+}
+
 export function sparseWeights(records,count,{action,threshold=0,limit=0,offset=0,meshes,map},emit){
   const code={clean:1,limit:2,smooth:3,transfer:4,bind:5}[action];
   const links=code===3?meshes.map(m=>skinAdjacency(m.geometry)):[];

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as T from 'three';
 import {readMotion,writeMotion} from '../public/animation-exchange.mjs';
 import {sampleAnimation,applyProjectRender,restoreArchivedPaint} from '../public/paint-delivery-options.mjs';
+import {skinBrushLinks} from '../public/uv-selection-geometry.mjs';
 import {attachBindings,withSkin} from '../public/animation-skin.mjs';
 import {drawPose} from '../public/animation-view.mjs';
 import {waveform} from '../public/animation-audio.mjs';
@@ -154,4 +155,27 @@ test('split mesh skinning shares key enumeration only within one draw',()=>{
   assert.deepEqual(withSkin(root,pose(),positions),[a+.5,b+3]);
   assert.deepEqual(reads,[2,2]);
   assert.deepEqual(positions(),[a,b]);
+});
+
+test('animation brushes follow split seams in insertion order without merging nearby surfaces',()=>{
+  const part=(xyz,index)=>{
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.BufferAttribute(Float64Array.from(xyz),3));
+    if(index)g.setIndex(index);
+    return new T.Mesh(g);
+  };
+  const a=part([0,0,0, 1,0,0, 0,1,0, -0,0,0],[0,2,1, 1,2,3, 0,2,1]);
+  const b=part([0,0,0, 0,0,1e-9, 2,0,0]);
+  const xyz=Float64Array.from([...a.geometry.attributes.position.array,...b.geometry.attributes.position.array]);
+  const links=skinBrushLinks(xyz,[a,b]);
+  const row=i=>{
+    const start=7+links[i];
+    return [...links.subarray(start+1,start+1+links[start])];
+  };
+  assert.deepEqual(row(0),[3,2,1,4]);
+  assert.deepEqual(row(3),[0,1,2]);
+  assert.deepEqual(row(4),[0,5,6]);
+  assert.deepEqual(row(5),[4,6]);
+  a.geometry.setIndex([0,1,4]);
+  assert.throws(()=>skinBrushLinks(xyz,[a,b]),/蒙皮权重或网格数据无效/);
 });

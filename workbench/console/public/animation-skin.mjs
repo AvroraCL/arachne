@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {markSkinned,poseShading} from './mesh-shading.mjs';
-import {applySkinPose} from './uv-selection-geometry.mjs';
+import {applySkinPose,skinBrushLinks} from './uv-selection-geometry.mjs';
 import {rebuildModelGeometry} from './model-edit-steps.mjs';
 import {editSkin,skinOf} from './skin-weights.mjs';
 import {brushRing} from './character-sculpt.mjs';
@@ -236,34 +236,33 @@ function mirrorIndices(root,object,points,axis){
       index.get(k).push(j);
     }
   }
-  return points.map(({world})=>{const v=zup(world);v[axis]*=-1;return index.get(key(v));});
+  return Array.from({length:points.length/3},(_,i)=>{
+    const v=zup(p.fromArray(points,3*i));v[axis]*=-1;return index.get(key(v));
+  });
 }
 
 // Raycast the evaluated pose, but retain bind-space indices for mirrored edits.
 // The overlay is installed only during interactive draws, never on export.
 export function vertexBrush({root,canvas,getCamera,overlay,posed,update},item,shape,settings){
   const meshes=bindMeshes(root,item.object),offsets=new Map(),attributes=new Map();
-  const points=[],neighbors=[],seams=new Map(),touched=new Set();
+  const count=meshes.reduce((n,m)=>n+m.geometry.attributes.position.count,0);
+  const points=new Float64Array(count*3),owners=new Uint32Array(count),touched=new Set();
+  const world=new T.Vector3();
+  let offset=0;
   const edits=structuredClone((shape?item.deltas:item.weights)||{});
   const material=new T.MeshMatcapMaterial({vertexColors:true,side:T.DoubleSide,toneMapped:false});
-  for(const mesh of meshes){
-    const g=mesh.geometry,a=g.attributes.position,offset=points.length;
+  for(const [id,mesh] of meshes.entries()){
+    const a=mesh.geometry.attributes.position;
     offsets.set(mesh,offset);
-    const colors=new T.BufferAttribute(new Float32Array(a.count*3),3);
-    attributes.set(mesh,colors);
-    for(let i=0;i<a.count;i++){
-      const world=new T.Vector3().fromBufferAttribute(a,i).applyMatrix4(mesh.matrixWorld);
-      const dir=g.attributes.normal?new T.Vector3().fromBufferAttribute(g.attributes.normal,i):new T.Vector3(0,1,0);
-      const key=world.toArray().join(',');
-      const adjacent=new Set();neighbors.push(adjacent);
-      if(seams.has(key)){const j=seams.get(key);adjacent.add(j);neighbors[j].add(offset+i);}
-      else seams.set(key,offset+i);
-      points.push({world,dir,mesh,i});
-    }
-    for(let j=0;j<(g.index?.count??a.count);j+=3){
-      const ids=[0,1,2].map(k=>offset+(g.index?.getX(j+k)??j+k));
-      for(const i of ids)for(const k of ids)if(i!==k)neighbors[i].add(k);
-    }
+    attributes.set(mesh,new T.BufferAttribute(new Float32Array(a.count*3),3));
+    owners.fill(id,offset,offset+a.count);
+    for(let i=0;i<a.count;i++)world.fromBufferAttribute(a,i).applyMatrix4(mesh.matrixWorld).toArray(points,3*(offset+i));
+    offset+=a.count;
+  }
+  const links=skinBrushLinks(points,meshes);
+  function neighbors(i){
+    const start=count+links[i];
+    return links.subarray(start+1,start+1+links[start]);
   }
   const ring=brushRing(canvas),ray=new T.Raycaster(),v=new T.Vector3(),color=new T.Color();
   const stage=canvas.closest('.editor-viewport-stage')||canvas.parentElement;
@@ -287,12 +286,15 @@ export function vertexBrush({root,canvas,getCamera,overlay,posed,update},item,sh
     const result=shape?null:settings.preview(weights);
     const group=result&&skinOf(result.find(b=>b.id===item.id),item.object);
     if(result)update(result);
-    for(const [j,{mesh,i}] of points.entries()){
-      const w=shape?(edits[j]?1:0):group?.weights?.[j]??edits[j]??item.weight;
-      color.setHSL((1-w)*.64,.91,.34+.16*w);
-      attributes.get(mesh).setXYZ(i,color.r,color.g,color.b);
+    let j=0;
+    for(const attr of attributes.values()){
+      for(let i=0;i<attr.count;i++,j++){
+        const w=shape?(edits[j]?1:0):group?.weights?.[j]??edits[j]??item.weight;
+        color.setHSL((1-w)*.64,.91,.34+.16*w);
+        attr.setXYZ(i,color.r,color.g,color.b);
+      }
+      attr.needsUpdate=true;
     }
-    for(const attr of attributes.values())attr.needsUpdate=true;
     overlay({attributes,material});
   }
   function paint(e){
@@ -307,20 +309,28 @@ export function vertexBrush({root,canvas,getCamera,overlay,posed,update},item,sh
       const start=offsets.get(hit.object);
       const seen=new Set([hit.face.a+start,hit.face.b+start,hit.face.c+start]);
       for(const j of seen){
-        const {mesh,i}=points[j];
+        const mesh=meshes[owners[j]],i=j-offsets.get(mesh);
         v.fromBufferAttribute(mesh.geometry.attributes.position,i).applyMatrix4(mesh.matrixWorld);
         const w=1-v.distanceTo(hit.point)/Math.max(radius,1e-8);
         if(w<=0)continue;
-        changed.push([j,w]);for(const n of neighbors[j])seen.add(n);
+        changed.push([j,w]);for(const n of neighbors(j))seen.add(n);
       }
     });
     if(!changed.length)return;
     const read=j=>edits[j]??item.weight;
     const smooth=!shape&&settings.smooth&&!e.shiftKey;
-    const values=smooth?changed.map(([j])=>[...neighbors[j]].reduce((s,k)=>s+read(k),0)/neighbors[j].size):null;
+    const values=smooth?changed.map(([j])=>{
+      const adjacent=neighbors(j);
+      return adjacent.reduce((s,k)=>s+read(k),0)/adjacent.length;
+    }):null;
     changed.forEach(([j,w],k)=>{
       if(shape){
-        if(e.shiftKey)delete edits[j];else edits[j]=points[j].dir.clone().multiplyScalar(w*settings.amount).toArray();
+        if(e.shiftKey)delete edits[j];
+        else{
+          const mesh=meshes[owners[j]],normal=mesh.geometry.attributes.normal;
+          if(normal)v.fromBufferAttribute(normal,j-offsets.get(mesh));else v.set(0,1,0);
+          edits[j]=v.multiplyScalar(w*settings.amount).toArray();
+        }
       }else{
         edits[j]=T.MathUtils.lerp(read(j),e.shiftKey?0:values?.[k]??settings.value,Math.min(1,w*2));
         touched.add(j);

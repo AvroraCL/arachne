@@ -33,6 +33,13 @@ pub fn adjacent(mut data: &[f64], n: usize) -> Result<Vec<u8>> {
             }
         }
     }
+    pack_links(groups.into_iter(), links)
+}
+
+fn pack_links(
+    groups: impl ExactSizeIterator<Item = usize>,
+    links: Vec<Vec<u32>>,
+) -> Result<Vec<u8>> {
     let mut bytes = b"SKW1".to_vec();
     let mut cursor = 0u32;
     let offsets: Vec<_> = links
@@ -43,6 +50,7 @@ pub fn adjacent(mut data: &[f64], n: usize) -> Result<Vec<u8>> {
             start
         })
         .collect();
+    bytes.reserve(4 * (groups.len() + cursor as usize));
     for g in groups {
         bytes.extend(offsets[g].to_le_bytes());
     }
@@ -53,6 +61,65 @@ pub fn adjacent(mut data: &[f64], n: usize) -> Result<Vec<u8>> {
         }
     }
     Ok(bytes)
+}
+
+// Brush flood fill follows triangle edges and a link to the first vertex on
+// each seam, including seams across primitives. Preserve Set insertion order
+// for the smoothing sum. This differs from the merged groups in adjacent().
+fn brush_links(mut data: &[f64], n: usize) -> Result<Vec<u8>> {
+    let xyz = take(&mut data, n.checked_mul(3).ok_or(INVALID)?)?;
+    let mut first = HashMap::with_capacity(n);
+    let seams: Vec<_> = xyz
+        .chunks_exact(3)
+        .enumerate()
+        .map(|(i, p)| {
+            let key = [p[0], p[1], p[2]].map(|x| if x == 0. { 0 } else { x.to_bits() });
+            *first.entry(key).or_insert(i)
+        })
+        .collect();
+    drop(first);
+
+    let mut links = vec![Vec::new(); n];
+    let mut start = 0;
+    while !data.is_empty() {
+        let h = take(&mut data, 2)?;
+        let end = h[0] as usize;
+        let indices = take(&mut data, h[1] as usize)?;
+        if end < start || end > n || indices.len() % 3 != 0 {
+            return Err(INVALID);
+        }
+        for i in start..end {
+            let j = seams[i];
+            if j != i {
+                links[i].push(j as u32);
+                links[j].push(i as u32);
+            }
+        }
+        for face in indices.chunks_exact(3) {
+            for &a in face {
+                let i = a as usize;
+                if !(start..end).contains(&i) || i as f64 != a {
+                    return Err(INVALID);
+                }
+                for &b in face {
+                    if b != a {
+                        links[i].push(b as u32);
+                    }
+                }
+            }
+        }
+        start = end;
+    }
+    if start != n {
+        return Err(INVALID);
+    }
+    // One stamp per vertex keeps duplicate removal linear even at high valence.
+    let mut seen = seams;
+    seen.fill(usize::MAX);
+    for (i, list) in links.iter_mut().enumerate() {
+        list.retain(|&j| std::mem::replace(&mut seen[j as usize], i) != i);
+    }
+    pack_links(0..n, links)
 }
 
 type Pair = (usize, f64);
@@ -99,6 +166,9 @@ fn emit(out: &mut Vec<u8>, i: usize, id: usize, w: f64, cap: usize) -> Result<()
 pub fn process(mut data: &[f64], action: u32, n: usize, bones: usize) -> Result<Vec<u8>> {
     if action == 0 {
         return adjacent(data, n);
+    }
+    if action == 6 {
+        return brush_links(data, n);
     }
     let header = take(&mut data, 4)?;
     let (threshold, limit, cap, offset) = (
