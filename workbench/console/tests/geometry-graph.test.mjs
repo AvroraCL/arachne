@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
-import {unpack,worldMatrix,loadPart} from '../mesh-glb.mjs';
+import {BufferAttribute,BufferGeometry,DoubleSide,InstancedMesh,Matrix3,Matrix4,MeshBasicMaterial,Raycaster,Vector3} from 'three';
+import {primitiveGlb} from '../primitive-model.mjs';
+import {unpack,writer,rows,worldMatrix,loadPart} from '../mesh-glb.mjs';
 import {graphPlan,fromChain,makeNode} from '../public/geometry-graph.mjs';
 
 const archive=readFileSync(new URL('../../../examples/m01/M-01.arcd',import.meta.url));
@@ -106,6 +108,66 @@ test('M-01 independent topology branches merge without mutating the original cag
   assert.equal(a.faceCount,save.faceCount);
   const again=await evaluateMesh(save.bytes,{operation:op(g),index:0});
   assert.equal(again.faceCount,save.faceCount);
+});
+
+test('M-01 cached instance matrices remain independent and match saved reflected objects',async()=>{
+  const {doc:scene,bin}=unpack(source),target=scene.nodes[node];
+  delete target.matrix;
+  target.scale=[-1.5,.75,2];
+  const bytes=writer(scene,bin).finish(),world=worldMatrix(scene,node);
+  const graph=fromChain([{type:'scatter',count:16,align:true,seed:17},
+    {type:'ring',count:3,radius:120},{type:'randomize',angle:27,scale:.15,seed:4}]);
+  const session={},operation=op(graph,true);
+  const run=()=>evaluateMesh(bytes,{operation,preview:true,previewEncoding:'binary32',gpuInstances:true},null,session);
+  const preview=await run(),matrices=preview.visibleParts[0].packed.matrices.slice();
+  preview.visibleParts[0].packed.matrices.fill(0);
+  const cached=await run();
+  assert.ok(cached.geometryDebug.nodes.some(n=>n.cached));
+  assert.deepEqual(cached.visibleParts[0].packed.matrices,matrices);
+  const saved=unpack((await evaluateMesh(bytes,{operation})).bytes).doc;
+  assert.equal(matrices.length,48*16);
+  for(let i=0;i<48;i++){
+    const expected=world.clone().multiply(world.clone().fromArray(matrices,16*i));
+    const result=worldMatrix(saved,i?scene.nodes.length+i-1:node);
+    result.elements.forEach((v,j)=>assert.ok(Math.abs(v-expected.elements[j])<=2e-6*Math.max(1,Math.abs(v))));
+  }
+});
+
+test('reflected multi-material previews preserve instance picks, normals and slot identities',async()=>{
+  const input=unpack(await primitiveGlb('cube')),out=writer(input.doc,input.bin);
+  const scene=input.doc,mesh=scene.meshes[0],part=mesh.primitives[0];
+  scene.nodes[0].scale=[-1.5,.75,2];
+  scene.materials.push({name:'Secondary'});
+  const indices=rows(input,part.indices,'SCALAR',true);
+  mesh.primitives=[0,1].map(material=>({...part,material,
+    indices:out.attribute(indices.slice(18*material,18*material+18),'SCALAR',5125),
+    extras:{arachneFaceGroups:[0,0,1,1,2,2]}}));
+  const bytes=out.finish(),world=worldMatrix(scene,0);
+  const operation={type:'geometryNodes',node:0,primitive:0,shared:true,
+    graph:fromChain([{type:'line',count:4,x:5000,y:0,z:0}])};
+  const {visibleParts}=await evaluateMesh(bytes,{operation,preview:true,previewEncoding:'binary32',gpuInstances:true});
+  assert.deepEqual(visibleParts.map(p=>[p.node,p.primitive,p.materialName]),[[0,0,scene.materials[0].name],[0,1,'Secondary']]);
+  for(const {packed} of visibleParts){
+    const geometry=new BufferGeometry();
+    geometry.setAttribute('position',new BufferAttribute(packed.positions,3));
+    geometry.setAttribute('normal',new BufferAttribute(packed.normals,3));
+    geometry.setIndex(new BufferAttribute(packed.indices,1));
+    const group=new InstancedMesh(geometry,new MeshBasicMaterial({side:DoubleSide}),4);
+    group.instanceMatrix.array.set(packed.matrices);
+    group.matrixWorld.copy(world);
+    const normal=new Vector3().fromArray(packed.normals,3*packed.indices[0]);
+    const center=new Vector3();
+    for(const id of packed.indices.subarray(0,3))center.add(new Vector3().fromArray(packed.positions,3*id));
+    center.divideScalar(3);
+    for(let i=0;i<4;i++){
+      const matrix=world.clone().multiply(new Matrix4().fromArray(packed.matrices,16*i));
+      const axis=normal.clone().applyNormalMatrix(new Matrix3().getNormalMatrix(matrix));
+      const origin=center.clone().applyMatrix4(matrix).addScaledVector(axis,.25);
+      const [hit]=new Raycaster(origin,axis.negate(),0,.5).intersectObject(group);
+      assert.equal(hit.instanceId,i);
+      assert.ok(hit.face.normal.dot(normal)>.99999);
+    }
+  }
 });
 
 test('M-01 scatter spacing is measured in world millimetres',async()=>{

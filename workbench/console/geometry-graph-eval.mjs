@@ -108,13 +108,27 @@ export async function evaluateGraph(inputs,op,ctx,initial){
   const pivot=center.clone().applyMatrix4(metric);
   const relative=new Matrix4().makeTranslation(...pivot.clone().negate().toArray()).multiply(metric);
   const inverse=relative.clone().invert();
+  function toLocal(matrix,out){
+    const m=out.multiplyMatrices(inverse,matrix).multiply(relative);
+    if(!m.elements.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e7)||!m.determinant())throw Error('变换数值无效');
+    return m;
+  }
   function local(g){
     return g.matrices.map(matrix=>{
       if(matrix===identity)return {offset:new Vector3()};
-      const m=inverse.clone().multiply(matrix).multiply(relative);
-      if(!m.elements.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e7)||!m.determinant())throw Error('变换数值无效');
+      const m=toLocal(matrix,new Matrix4());
       return {m,normal:new Matrix3().getNormalMatrix(m)};
     });
+  }
+  function pack(g){
+    // The GPU consumes only model matrices. Stream through one scratch
+    // matrix and leave every cached or shared graph branch untouched.
+    const packed=new Float32Array(g.matrices.length*16),scratch=new Matrix4();
+    g.matrices.forEach((matrix,i)=>{
+      const m=matrix===identity?matrix:toLocal(matrix,scratch);
+      m.toArray(packed,i*16);
+    });
+    return packed;
   }
   function bake(g){
     checkSize(g,g.matrices.length,false);
@@ -184,11 +198,12 @@ export async function evaluateGraph(inputs,op,ctx,initial){
           minDistance:n.minDistance,field:bindAttributes(code,corners)});
         if(!rows.length)throw Error('密度蒙版未留下散布点，请调整密度或数量');
         info.domain='surface';info.samples=samples;info.field=field;
+        const q=new Quaternion(),normal=new Vector3();
         for(const [x,y,z,nx,ny,nz] of rows){
-          const q=new Quaternion();
-          if(n.align)q.setFromUnitVectors(up,new Vector3(nx,ny,nz));
+          if(n.align)q.setFromUnitVectors(up,normal.set(nx,ny,nz));
           const t=new Matrix4().makeRotationFromQuaternion(q).setPosition(x,y,z);
-          for(const m of ms)matrices.push(t.clone().multiply(m));
+          if(ms.length===1)matrices.push(t.multiply(ms[0]));
+          else for(const m of ms)matrices.push(t.clone().multiply(m));
         }
       }else if(n.type==='transform'){
         const rows=ms.map((m,i)=>row(new Vector3().setFromMatrixPosition(m),up.clone().transformDirection(m),i));
@@ -208,7 +223,10 @@ export async function evaluateGraph(inputs,op,ctx,initial){
         const random=n.type==='randomize';
         const nodes=random?[{type:'line',x:0,y:0,z:0,count:ms.length},params]:[params];
         const placements=geometryNodes({nodes,budget:Math.max(ms.length,count)}).map(placement);
-        for(const [i,m] of ms.entries()){
+        // A single parent owns every placement. Multiple parents still
+        // need independent copies; cached parent matrices remain immutable.
+        if(ms.length===1)for(const t of placements)matrices.push(t.multiply(ms[0]));
+        else for(const [i,m] of ms.entries()){
           if(random)matrices.push(placements[i].multiply(m));
           else for(const t of placements)matrices.push(t.clone().multiply(m));
         }
@@ -308,7 +326,7 @@ export async function evaluateGraph(inputs,op,ctx,initial){
   }
   const g=results.get(plan.root);
   if(initial)return g;
-  const transforms=local(g);
+  const output=ctx.packInstances?{matrices:pack(g)}:{transforms:local(g)};
   if(cache)cache.commit();
-  return {meshes:g.meshes,transforms,debug:inspect?debug:undefined};
+  return {meshes:g.meshes,...output,debug:inspect?debug:undefined};
 }

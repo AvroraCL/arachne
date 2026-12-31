@@ -970,7 +970,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
         traceStep:rebind.size?step:null,inspect:request.preview&&step===requestedStep&&!capture,
         part:(n,i)=>changed.get(n+':'+i)?.mesh??loadPart(file,n,i)};
       const graph=op.graph?.version===2,viewing=graph&&ctx.inspect&&request.geometryViewer!=null;
-      let transforms;
+      ctx.packInstances=binary&&request.gpuInstances&&request.preview&&!display&&!capture&&(viewing||
+        step===steps.length-1&&!frames.some(f=>f.at>step)&&[...changed.values()].every(p=>p.node===node));
+      let transforms,matrices;
       if(graph){
         if(inputs.some(m=>m.channelNames?.some(k=>k.startsWith('$morph_'))))throw Error('请先将形态键转换为静态副本');
         if(viewing)ctx.viewer=request.geometryViewer;
@@ -981,7 +983,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
         }
         const result=await evaluateGraph(inputs,op,ctx);
         if(result.debug)geometryDebug=result.debug;
-        transforms=result.transforms;
+        transforms=result.transforms;matrices=result.matrices;
         // The GPU preview only reads the output. Leave cached cages untouched.
         if(ctx.cache&&!result.meshes.some(m=>m.atlasPlan))inputs=result.meshes;
         else if(result.meshes!==inputs){
@@ -995,17 +997,19 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
           for(let i=count;i<total;i++){inputs.push(part(node,i));dirty.push(true);}
         }
       }else transforms=planInstances(inputs,op,ctx);
-      if(!viewing&&op.shared&&(step<steps.length-1||frames.some(f=>f.at>step))&&op.instanceCount!==transforms.length)
+      const instanceCount=matrices?matrices.length/16:transforms.length;
+      if(!viewing&&op.shared&&(step<steps.length-1||frames.some(f=>f.at>step))&&op.instanceCount!==instanceCount)
         throw Error('共享实例数量变化会影响后续物体编号，请先处理后续步骤');
-      if(!viewing&&op.shared)op.instanceCount=transforms.length;
-      if(binary&&request.gpuInstances&&request.preview&&!display&&!capture&&(viewing||step===steps.length-1&&
-         !frames.some(f=>f.at>step)&&[...changed.values()].every(p=>p.node===node))){
-        const matrices=new Float32Array(transforms.length*16);
-        transforms.forEach((t,i)=>matrixOf(t).toArray(matrices,i*16));
+      if(!viewing&&op.shared)op.instanceCount=instanceCount;
+      if(ctx.packInstances){
+        if(!matrices){
+          matrices=new Float32Array(instanceCount*16);
+          transforms.forEach((t,i)=>matrixOf(t).toArray(matrices,i*16));
+        }
         const visibleParts=inputs.map((mesh,primitive)=>({node,primitive,replaceNode:true,
           materialName:doc.materials?.[mesh.material]?.name,packed:{
             ...previewGeometry({...mesh,affected:null},true,true),matrices}}));
-        return {steps,visibleParts,geometryDebug,isolatedUV,faceCount:inputs.reduce((n,m)=>n+m.faces.size,0)*transforms.length};
+        return {steps,visibleParts,geometryDebug,isolatedUV,faceCount:inputs.reduce((n,m)=>n+m.faces.size,0)*instanceCount};
       }
       if(op.shared&&(!request.preview||step<steps.length-1||frames.some(f=>f.at>step))){
         if(step===steps.length-1)sharedFaces=inputs.reduce((n,m)=>n+m.faces.size,0)*transforms.length;
