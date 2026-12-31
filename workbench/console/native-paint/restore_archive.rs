@@ -135,11 +135,19 @@ impl Input {
     }
 
     fn transfer(&mut self, name: &str, limit: u64, expected: Option<&str>, target: &mut impl Write) -> Result<()> {
+        self.transfer_to(name, limit, expected, |_| Ok(target)).map(drop)
+    }
+
+    fn transfer_to<W: Write>(
+        &mut self, name: &str, limit: u64, expected: Option<&str>,
+        create: impl FnOnce(u64) -> Result<W>,
+    ) -> Result<W> {
         let index = self.index(name)?;
         let mut entry = self.zip.by_index(index).map_err(|_| BAD_ZIP)?;
         let size = entry.size();
         require(valid_file(&entry), "交付包包含无效的文件条目")?;
         require((1..=limit).contains(&size), ENTRY_LIMIT)?;
+        let mut target = create(size)?;
         let mut remaining = size;
         let mut digest = expected.map(|_| Sha256::new());
         loop {
@@ -154,13 +162,17 @@ impl Input {
         if let Some((expected, digest)) = expected.zip(digest) {
             require(digest_hex(digest.finalize()) == expected, FINGERPRINT)?;
         }
-        Ok(())
+        Ok(target)
     }
 
     fn read(&mut self, name: &str, limit: u64, expected: Option<&str>) -> Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        self.transfer(name, limit, expected, &mut bytes)?;
-        Ok(bytes)
+        self.transfer_to(name, limit, expected, |size| {
+            // Allocate only after validating the member type and its bounded
+            // size. Still check the actual byte count, CRC and digest on read.
+            let mut bytes = Vec::new();
+            bytes.try_reserve_exact(usize::try_from(size)?).map_err(|_| ENTRY_LIMIT)?;
+            Ok(bytes)
+        })
     }
 
     fn json(&mut self, name: &str, limit: u64, expected: Option<&str>) -> Result<Value> {
@@ -520,9 +532,18 @@ fn check_archive<T>(
     let sky = if let Some(sha) = archive_panorama::reference(&manifest,&report)? {
         let name = archive_panorama::MEMBER;
         require(hash_of(hashes,name)? == sha && input.size(name)? == archive_panorama::SIZE as u64, INVALID)?;
-        let bytes = input.read(name,archive_panorama::SIZE as u64,Some(sha))?;
-        require(archive_panorama::valid(&bytes),INVALID)?;
-        Some(bytes)
+        let size = archive_panorama::SIZE as u64;
+        if asset_dir.is_some() {
+            let bytes = input.read(name, size, Some(sha))?;
+            require(archive_panorama::valid(&bytes), INVALID)?;
+            Some(bytes)
+        } else {
+            // Verification and part listing do not need to re-embed the sky.
+            let mut sky = archive_panorama::SkyCheck::default();
+            input.transfer(name, size, Some(sha), &mut sky)?;
+            require(sky.valid(), INVALID)?;
+            None
+        }
     } else { None };
     // Older projects retain their existing manifest, asset and geometry checks.
     if let Some(expected) = report["editable"].get("inventory") {

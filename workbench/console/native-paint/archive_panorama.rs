@@ -24,6 +24,32 @@ fn valid_exponents(bytes: &[u8]) -> bool {
     bytes.chunks_exact(4).all(|pixel| pixel[3] <= 143)
 }
 
+/// Validate the exponent byte of each four-byte pixel even across short
+/// DEFLATE reads. The ZIP reader checks the declared size, CRC and digest.
+#[derive(Default)]
+pub(crate) struct SkyCheck {
+    position: usize,
+    invalid: bool,
+}
+
+impl SkyCheck {
+    pub(crate) fn valid(&self) -> bool {
+        self.position == SIZE && !self.invalid
+    }
+}
+
+impl Write for SkyCheck {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let first = 3 - (self.position & 3);
+        self.invalid |= (first..buf.len()).step_by(4).any(|i| buf[i] > 143);
+        self.position += buf.len();
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 // The RGBE payload alone is 44.7 MB of JSON. Borrow it in standard
 // snapshots, but still accept escaped strings, missing fields and older skies.
 fn split_hdr(lighting: &RawValue) -> Result<Option<(Value, Cow<'_, str>)>> {
@@ -177,6 +203,23 @@ mod tests {
         let mut pixel = [0; 4];
         decode_block(b"AAECjw==", &mut pixel).unwrap();
         assert_eq!(pixel, [0, 1, 2, 143]);
+    }
+
+    #[test]
+    fn streaming_check_keeps_exponent_alignment_on_short_reads() {
+        for split in 0..=8 {
+            for exponent in [0, 143, 144, 255] {
+                let pixels = [255, 255, 255, 143, 255, 255, 255, exponent];
+                let mut check = SkyCheck {
+                    position: SIZE - pixels.len(),
+                    invalid: false,
+                };
+                check.write_all(&pixels[..split]).unwrap();
+                assert_eq!(check.valid(), split == pixels.len() && exponent <= 143);
+                check.write_all(&pixels[split..]).unwrap();
+                assert_eq!(check.valid(), valid_exponents(&pixels));
+            }
+        }
     }
 
     #[test]
