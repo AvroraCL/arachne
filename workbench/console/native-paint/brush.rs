@@ -195,10 +195,18 @@ fn stamp<const FLOW: bool>(
     let [u, v, radius, strength] = dab;
     let pad = radius * brush.footprint;
     let raster = brush.raster as f64;
-    let col0 = (((u - pad) * raster).floor() as isize).max(brush.left as isize).max(brush.clip_left);
-    let col1 = (((u + pad) * raster).ceil() as isize).min((brush.left + brush.width) as isize).min(brush.clip_right);
-    let row0 = (((v - pad) * raster).floor() as isize).max(brush.bottom as isize).max(brush.clip_bottom);
-    let row1 = (((v + pad) * raster).ceil() as isize).min((brush.bottom + brush.height) as isize).min(brush.clip_top);
+    // A cropped preview often misses most of a long stroke. Reject
+    // these dabs before converting all four bounds to pixel indices.
+    let left = (u - pad) * raster;
+    let right = (u + pad) * raster;
+    if left >= brush.clip_right as f64 || right <= brush.clip_left as f64 { return; }
+    let bottom = (v - pad) * raster;
+    let top = (v + pad) * raster;
+    if bottom >= brush.clip_top as f64 || top <= brush.clip_bottom as f64 { return; }
+    let col0 = (left.floor() as isize).max(brush.left as isize).max(brush.clip_left);
+    let col1 = (right.ceil() as isize).min((brush.left + brush.width) as isize).min(brush.clip_right);
+    let row0 = (bottom.floor() as isize).max(brush.bottom as isize).max(brush.clip_bottom);
+    let row1 = (top.ceil() as isize).min((brush.bottom + brush.height) as isize).min(brush.clip_top);
     if col0 >= col1 || row0 >= row1 {
         return;
     }
@@ -385,6 +393,9 @@ pub unsafe extern "C" fn arachne_emit_uv_brush_v1(
     let mut output = (!ids.is_null()).then(|| unsafe {
         (from_raw_parts_mut(ids, capacity), from_raw_parts_mut(alphas, capacity))
     });
+    let Some(mask) = mask else {
+        return emit_brush_rows(*frame, weights, allowed, opacity, output);
+    };
     let mut count = 0;
     for (row, pixels) in (bottom..bottom + height).zip(weights.chunks_exact(width)) {
         let start = row * atlas_width + left;
@@ -393,7 +404,7 @@ pub unsafe extern "C" fn arachne_emit_uv_brush_v1(
             if !(weight > 0.0) || allowed.is_some_and(|flags| flags[id] == 0) {
                 continue;
             }
-            let coverage = mask.as_ref().map_or(255, |mask| mask.at(left + offset, row));
+            let coverage = mask.at(left + offset, row);
             if coverage == 0 {
                 continue;
             }
@@ -406,4 +417,181 @@ pub unsafe extern "C" fn arachne_emit_uv_brush_v1(
         }
     }
     count
+}
+
+// Outside a weighted or clipped selection, whole runs can be emitted at
+// once. Keep the row stride of the atlas independent of the tile width.
+fn emit_brush_rows(
+    [atlas_width, _, left, bottom, width, _]: [usize; 6],
+    weights: &[f32],
+    allowed: Option<&[u8]>,
+    opacity: f32,
+    output: Option<(&mut [MaybeUninit<i32>], &mut [MaybeUninit<f32>])>,
+) -> usize {
+    let rows = weights.chunks_exact(width).enumerate().map(|(y, row)| {
+        let start = (bottom + y) * atlas_width + left;
+        (start, row)
+    });
+    let Some((ids, alphas)) = output else {
+        let Some(allowed) = allowed else {
+            return weights.iter().filter(|&&value| value > 0.).count();
+        };
+        return rows
+            .map(|(start, row)| {
+                row.iter()
+                    .zip(&allowed[start..start + width])
+                    .filter(|&(&value, &permit)| value > 0. && permit != 0)
+                    .count()
+            })
+            .sum();
+    };
+    let mut count = 0;
+    for (start, pixels) in rows {
+        let (groups, tail) = pixels.as_chunks::<8>();
+        for (i, group) in groups.iter().enumerate() {
+            let first = start + i * 8;
+            let mut flags = 0u8;
+            for (bit, &weight) in group.iter().enumerate() {
+                flags |= u8::from(weight > 0.) << bit;
+            }
+            if let Some(allowed) = allowed {
+                let mut permit = 0u8;
+                for (bit, &ok) in allowed[first..first + 8].iter().enumerate() {
+                    permit |= u8::from(ok != 0) << bit;
+                }
+                flags &= permit;
+            }
+            if flags == u8::MAX {
+                let out = &mut ids[count..count + 8];
+                let alpha = &mut alphas[count..count + 8];
+                for j in 0..8 {
+                    out[j].write((first + j) as i32);
+                    alpha[j].write(group[j] * opacity);
+                }
+                count += 8;
+            } else {
+                while flags != 0 {
+                    let j = flags.trailing_zeros() as usize;
+                    ids[count].write((first + j) as i32);
+                    alphas[count].write(group[j] * opacity);
+                    count += 1;
+                    flags &= flags - 1;
+                }
+            }
+        }
+        for (i, &weight) in tail.iter().enumerate() {
+            let id = start + groups.len() * 8 + i;
+            if weight > 0. && allowed.is_none_or(|flags| flags[id] != 0) {
+                ids[count].write(id as i32);
+                alphas[count].write(weight * opacity);
+                count += 1;
+            }
+        }
+    }
+    count
+}
+#[test]
+fn plain_brush_emission_matches_a_full_selection_with_clipped_atlas_rows() {
+    use std::ptr::null;
+    let atlas = [43, 21];
+    let allowed: Vec<_> = (0..atlas[0] * atlas[1])
+        .map(|i| if i % 13 == 0 { 0_u8 } else { 7 })
+        .collect();
+    let selection = vec![255; allowed.len()];
+    for width in [1, 7, 8, 9, 16, 33] {
+        let frame = [atlas[0], atlas[1], 4, 5, width, 9];
+        let weights: Vec<_> = (0..width * 9)
+            .map(|i| {
+                if i < width {
+                    0.25
+                } else {
+                    [0., 0.33, f32::NAN, 0.5, -0., 1., f32::from_bits(1), -0.1][i % 8]
+                }
+            })
+            .collect();
+        for permits in [null(), allowed.as_ptr()] {
+            let emit = |mask| unsafe {
+                crate::uv_selection::collect_samples(|ids, alphas, capacity| {
+                    arachne_emit_uv_brush_v1(
+                        &frame,
+                        weights.as_ptr(),
+                        permits,
+                        mask,
+                        &[0, atlas[0], 0, atlas[1]],
+                        true,
+                        0.71,
+                        ids,
+                        alphas,
+                        capacity,
+                    )
+                })
+            };
+            assert_eq!(emit(null()), emit(selection.as_ptr()));
+        }
+    }
+}
+
+#[test]
+fn clipped_dabs_preserve_pressure_scatter_and_flow_at_tile_edges() {
+    let points = [
+        [0.0, 0.5, 0.2],
+        [0.25, 0.5, 1.0],
+        [0.48, 0.5, 0.0],
+        [1.0, 0.5, 0.7],
+        [0.5, 0.0, 0.6],
+        [0.5, 0.75, 1.0],
+        [0.5, 1.0, 0.4],
+    ];
+    let options = DabOptions {
+        hardness: 0.7,
+        gain: 0.83,
+        angle: 17.,
+        roundness: 0.67,
+        grain: 0.,
+    };
+    let empty = Image {
+        view: &ImageView {
+            width: 0,
+            height: 0,
+        },
+        pixels: &[],
+    };
+    for spacing in [0., 0.18] {
+        for scatter in [0., 0.6] {
+            let stroke = Stroke {
+                radius: 3. / 256.,
+                spacing,
+                scatter,
+                seed: 4321,
+                pressure_mode: 2,
+            };
+            let render = |side, origin| {
+                let (bounds, weights) = rasterize_uv_brush(
+                    [side, 256, origin, origin],
+                    [0, side, 0, side],
+                    &points,
+                    &stroke,
+                    &[4],
+                    &options,
+                    &empty,
+                    &empty,
+                )
+                .unwrap();
+                let [_, _, x, y, width, height] = bounds;
+                let mut image = vec![0.; side * side];
+                for row in 0..height {
+                    let dst = (row + y) * side + x;
+                    image[dst..dst + width]
+                        .copy_from_slice(&weights[row * width..(row + 1) * width]);
+                }
+                image
+            };
+            let full = render(256, 0);
+            let crop = render(128, 64);
+            assert!(crop.iter().any(|&v| v > 0.));
+            for (row, expected) in full.chunks_exact(256).skip(64).zip(crop.chunks_exact(128)) {
+                assert_eq!(&row[64..192], expected);
+            }
+        }
+    }
 }
