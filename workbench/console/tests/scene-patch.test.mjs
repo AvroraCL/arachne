@@ -269,3 +269,41 @@ test('changing a timeline header validates cuts and named ranges without resendi
   assert.deepEqual(clip.markers,base.markers);
   assert.equal(clip.fps,24);
 });
+
+test('one existing track flag can change independently, even on a locked track',async()=>{
+  const {animationCommand}=await import('../public/animation-keys.mjs');
+  const {applyCheckedTrackPatch}=await import('../public/paint-delivery-options.mjs');
+  const {trackReceipt,mergeTrackReceipt}=await import('../public/animation-receipt.mjs');
+  const camera={kind:'camera',target:'view',keys:[key(1),key(2)],locked:true};
+  const other={kind:'opacity',target:'ink',keys:[{frame:1,values:[.8],interpolation:'linear'}]};
+  const clip={start:1,end:4,fps:24,tracks:[camera,other]};
+  const next=changes=>({...clip,tracks:[{...camera,...changes},other]});
+  for(const changes of [{locked:false},{muted:true},{solo:true}]){
+    const command=animationCommand(clip,next(changes));
+    assert.equal(command.op,'animationPatch');
+    assert.ok(JSON.stringify(command).length<150);
+    const before={id:'x',revision:2,paint:{animation:clip}};
+    const after={...before,revision:3,updated:'now',paint:{animation:clip}};
+    assert.ok(applyCheckedTrackPatch(after.paint,command));
+    const full={animation:clip};applyProjectRender(full,{op:'animation',clip:next(changes)});
+    assert.deepEqual(after.paint,full);
+    const cold={animation:clip};applyProjectRender(cold,command);
+    assert.deepEqual(cold,full);
+    assert.equal(after.paint.animation.tracks[1],other);
+    assert.deepEqual(mergeTrackReceipt(before,trackReceipt(before,after)),after);
+  }
+  const row={kind:'camera',target:'view',flag:'locked',value:false};
+  for(const change of [{flag:'keys'},{flag:'path'},{value:1},{value:null},{keys:[key(3)]},{remove:[1]}]){
+    const command={op:'animationPatch',patch:[{...row,...change}]},paint={animation:clip};
+    assert.throws(()=>applyCheckedTrackPatch(paint,command));
+    assert.throws(()=>applyProjectRender(paint,command));
+    assert.equal(paint.animation,clip);
+  }
+  assert.throws(()=>patch({animation:clip},{keys:[key(3)]}),/锁定/);
+  assert.throws(()=>patch({animation:clip},{...row,target:'unknown'}));
+  assert.throws(()=>applyProjectRender({animation:clip},{op:'animationPatch',patch:[row,{...row,kind:'opacity',target:'ink'}]}));
+  for(const changes of [{locked:false,keys:[key(3)]},{muted:true,solo:true},{path:true},{locked:null}])
+    assert.equal(animationCommand(clip,next(changes)).op,'animation');
+  assert.equal(animationCommand(clip,{...clip,tracks:[{...camera,muted:true},{...other,solo:true}]}).op,'animation');
+  assert.equal(camera.locked,true);
+});

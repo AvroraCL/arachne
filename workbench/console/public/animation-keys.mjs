@@ -317,6 +317,11 @@ export function animationCommand(clip,next){
   for(const [i,t] of next.tracks.entries()){
     const old=clip.tracks[i];
     if(t===old)continue;
+    if(t.keys===old.keys){
+      const flag=['locked','muted','solo'].find(k=>t[k]!==old[k]);
+      if(flag&&typeof t[flag]==='boolean'&&sameExcept(t,old,flag)&&next.tracks.every((row,j)=>j===i||row===clip.tracks[j]))
+        return {op:'animationPatch',patch:[{kind:t.kind,target:t.target,flag,value:t[flag]}]};
+    }
     if(!t.keys.length||!sameExcept(t,old,'keys')||patch.length>=128)return full;
     const prior=new Map(old.keys.map(k=>[k.frame,k])),keys=[];
     for(const k of t.keys){

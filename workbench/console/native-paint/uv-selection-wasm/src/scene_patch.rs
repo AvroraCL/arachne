@@ -14,6 +14,15 @@ struct Row {
     remove: Vec<u32>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrackFlag {
+    kind: String,
+    target: String,
+    flag: String,
+    value: bool,
+}
+
 fn frame(key: &Value) -> Result<u32, &'static str> {
     key["frame"]
         .as_u64()
@@ -21,7 +30,7 @@ fn frame(key: &Value) -> Result<u32, &'static str> {
         .ok_or("缺少有效帧号")
 }
 
-pub fn animation(mut clip: Value, patch: Value) -> Result<Value, &'static str> {
+pub fn animation(mut clip: Value, mut patch: Value) -> Result<Value, &'static str> {
     // These fields depend only on each other. A validated snapshot can
     // therefore run the same Clip::read check without copying the rig,
     // textures or baked tracks into WASM. Keep in sync with timingFields.
@@ -42,6 +51,24 @@ pub fn animation(mut clip: Value, patch: Value) -> Result<Value, &'static str> {
         }
         merge(&mut clip, Value::Object(changes))?;
         return Ok(clip);
+    }
+    // A flag can be changed on a locked track. Keep this a single,
+    // exclusive edit: it cannot create tracks or also modify keys.
+    if let Some([row]) = patch.as_array_mut().map(Vec::as_mut_slice) {
+        if row.get("flag").is_some() {
+            let edit: TrackFlag = serde_json::from_value(row.take()).map_err(|_| "轨道标记无效")?;
+            if !matches!(edit.flag.as_str(), "locked" | "muted" | "solo") {
+                return Err("未知轨道标记");
+            }
+            let track = clip["tracks"]
+                .as_array_mut()
+                .ok_or("请先创建动画")?
+                .iter_mut()
+                .find(|t| t["kind"] == edit.kind && t["target"] == edit.target)
+                .ok_or("轨道不存在")?;
+            track[edit.flag] = Value::Bool(edit.value);
+            return Ok(clip);
+        }
     }
     let rows: Vec<Row> =
         serde_json::from_value(patch).map_err(|_| "需要轨道数组 kind,target,keys/remove")?;
