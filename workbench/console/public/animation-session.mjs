@@ -73,7 +73,11 @@ export function createSession(project,getView,error,previewPending){
       case 'opacity':return (p?.layers||[]).filter(o=>!o.locked).map(o=>[o.id,o.name]);
     }
   }
-  function title(t){return entries(t.kind).find(([v])=>v===t.target)?.[1]||'未找到 · '+t.target;}
+  function title(t){
+    const {kind,target}=t;
+    const rows=kind==='bone'||kind==='ik'?clip.bones:kind==='shape'?clip.shapes:null;
+    return (rows?rows.find(v=>v.id===target)?.name:entries(kind).find(([id])=>id===target)?.[1])||'未找到 · '+target;
+  }
   const camera=()=>getView()?.readCamera()||doc()?.paint.renderCamera||fallback;
   const enabledTrack=t=>!t?.muted&&(t?.solo||!clip.tracks.some(o=>o.solo));
   const isolated=tracks=>sampleAnimation(tracks.length===1?authoredTrackClip(clip,tracks[0]):

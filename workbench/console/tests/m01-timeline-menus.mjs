@@ -22,6 +22,16 @@ await withTimeline(async({page,until,read,initial,area,sheet,field,focus,view,pr
   const fold=object.locator('..').locator('button').first();
   await fold.click();
   const first=await object.elementHandle();
+  const search=area.getByRole('searchbox',{name:'搜索动画通道'});
+  await search.fill('摄像机');
+  assert.equal(await object.count(),0);
+  assert.equal(await camera.count(),1);
+  await search.fill('no such track');
+  assert.equal(await camera.count(),0);
+  await search.fill('');
+  assert.equal(await search.evaluate(el=>el===document.activeElement),true);
+  assert.equal(await object.evaluate((el,prior)=>el===prior,first),true);
+  await search.blur();
   const cameraFold=camera.locator('..').locator('button').first();
   await cameraFold.click();
   await cameraFold.click();

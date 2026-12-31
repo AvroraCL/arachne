@@ -129,14 +129,26 @@ export function mountSheet(ctx,s,groups,showView){
   // A key edit replaces only the affected track objects. Keep each unchanged
   // channel's controls and event handlers attached at its current position.
   const mounted=new WeakMap();
+  // Reuse rows across search keystrokes, then release hidden controls as
+  // soon as the user leaves the search field.
+  let searching;
+  filter.onfocus=()=>{
+    searching=new WeakMap();
+    for(const line of list.children){
+      const row=mounted.get(line);
+      if(row)searching.set(row.track,line);
+    }
+  };
+  filter.onblur=()=>{searching=null;};
   function put(node){
     const old=list.children[tracks.length-1];
     if(old)old.replaceWith(node);else list.append(node);
   }
   function mountChannel(t,name){
     const active=same(t,s.current),id=keyId(t,0),open=expanded.has(id);
-    const old=mounted.get(list.children[tracks.length-1]);
+    const at=list.children[tracks.length-1],saved=searching?.get(t)??at,old=mounted.get(saved);
     if(old?.track===t&&old.name===name&&old.open===open){
+      if(saved!==at)put(saved);
       if(old.button.getAttribute('aria-pressed')!==String(active))old.button.setAttribute('aria-pressed',active);
       return open;
     }
@@ -159,6 +171,7 @@ export function mountSheet(ctx,s,groups,showView){
       btn.disabled=!t.keys.length;btn.dataset.flag=prop;btn.setAttribute('aria-pressed',!!t[prop]);line.append(btn);
     }
     mounted.set(line,{track:t,name,open,button:b});
+    searching?.set(t,line);
     put(line);
     return open;
   }
