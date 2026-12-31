@@ -256,15 +256,18 @@ function ring(mesh,op){
   const edge=selectedEdge(mesh,op),factor=op.factor,count=op.count??1;
   if(!Number.isInteger(count)||count<1||count>64)throw Error('环切数量须为 1 到 64');
   if(!Number.isFinite(factor)||factor<=0||factor>=1)throw Error('滑移比例须在 0 和 1 之间');
-  const sides=new Map();
+  // Freeze the ID range before walk inserts vertices. Keep sparse/out-of-range
+  // IDs as strings when the ordered pair cannot be packed exactly.
+  const sides=new Map(),stride=Number.isSafeInteger(mesh.nextVertex**2)?mesh.nextVertex:0;
+  const directed=(a,b)=>a>=0&&b>=0&&a<stride&&b<stride?a*stride+b:a+','+b;
   for(const [id,f] of mesh.faces)f.forEach((c,i)=>{
-    const key=c.id+','+f[(i+1)%f.length].id;
+    const key=directed(c.id,f[(i+1)%f.length].id);
     // Only the two sides of edges crossed by this strip must be unique.
     sides.set(key,sides.has(key)?null:id);
   });
   function side(a,b){
-    const row=sides.get(a+','+b);
-    if(row===null||sides.get(b+','+a)===null)throw Error('环切路径遇到非流形边，请换边或先修复此处');
+    const row=sides.get(directed(a,b));
+    if(row===null||sides.get(directed(b,a))===null)throw Error('环切路径遇到非流形边，请换边或先修复此处');
     return row;
   }
   // Infer virtual quads only when neither adjacent face is already a quad.

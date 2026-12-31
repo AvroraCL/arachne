@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
 import {unpack,loadPart,writer,rows,boundary,triangles,encodeMesh,worldMatrix} from '../mesh-glb.mjs';
 import {Vector2,Vector3,Matrix3} from 'three';
-import {chartFaces} from '../mesh-operators.mjs';
+import {chartFaces,editMesh} from '../mesh-operators.mjs';
 import {previewGeometry} from '../mesh-preview.mjs';
 import {combinePrimitives} from '../mesh-boolean.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
@@ -57,6 +57,18 @@ test('内插后下挤形成凹槽，倒角和环切保持封闭',async()=>{
     assert.equal(boundary([...m.faces.values()]).length,0);assert.ok(volume(m)<=8.00001);
   }
   await assert.rejects(edit(bytes,{type:'inset',mm:1200,triangles:[0]}));
+});
+test('环切区分高编号顶点的相邻有向边，只拒绝切线经过的非流形边',()=>{
+  for(const n of [8,2**27]){
+    const face=(...ids)=>ids.map(id=>({id,p:new Vector3(id,0,0),uv:new Vector2()}));
+    const start=face(n-1,0,2,3),other=face(n-1,1,4,5);
+    const op={type:'loop',edge:[0,1],factor:.5};
+    const source=extra=>({faces:new Map([start,other,extra].entries()),renderIds:[n-1,0],nextFace:3,nextVertex:n});
+    const mesh=source(other);
+    assert.deepEqual(editMesh(mesh,op).get(0),[[n,n+1]]);
+    assert.equal(mesh.faces.size,4);
+    assert.throws(()=>editMesh(source(start),op),/非流形边/);
+  }
 });
 test('多次环切保持封闭，滑移与数量可重算',async()=>{
   const op={type:'loop',edge:[0,2],factor:.3,count:3};
