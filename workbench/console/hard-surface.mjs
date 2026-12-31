@@ -39,13 +39,32 @@ const booleans=['difference','union','intersection'];
 import {surfaceModifiers,applySurfaceModifier,clipMirror,modifierParameters} from './mesh-modifiers.mjs';
 const modifiers=[...surfaceModifiers,'solidify','mirror','array','subdivide','weightedNormals',...booleans];
 const types=new Set(['bisect','knifeProject','quadPatch','autoQuad','vertexBevel','gridFill','extrude','inset','bevel','loop',...modifiers,'weld','setNormals','dynamic','voxel']);
+// Sort the glTF object keys before serialization so large numeric face
+// and vertex tables go through JSON.stringify without a per-index callback.
+function orderedScene(doc){
+  const copies=new WeakMap(),pending=[];
+  function copy(value){
+    if(!value||typeof value!=='object')return value;
+    const array=Array.isArray(value);
+    if(array&&!value.some(item=>item&&typeof item==='object'))return value;
+    if(copies.has(value))return copies.get(value);
+    const out=array?new Array(value.length):Object.fromEntries(
+      Object.keys(value).filter(k=>k!==key).sort().map(k=>[k,value[k]]));
+    copies.set(value,out);pending.push(value);
+    return out;
+  }
+  const result=copy(doc);
+  while(pending.length){
+    const value=pending.pop(),out=copies.get(value);
+    if(Array.isArray(value)){
+      for(let i=0;i<value.length;i++)out[i]=copy(value[i]);
+    }else for(const name of Object.keys(out))out[name]=copy(out[name]);
+  }
+  return result;
+}
 function sceneDigest(doc,parts){
   const hash=createHash('sha256');
-  const json=JSON.stringify(doc,(k,v)=>{
-    if(k===key)return undefined;
-    if(!v||typeof v!=='object'||Array.isArray(v))return v;
-    return Object.fromEntries(Object.keys(v).sort().map(name=>[name,v[name]]));
-  });
+  const json=JSON.stringify(orderedScene(doc));
   hash.update(json);for(const chunk of parts)hash.update(chunk);return hash.digest('hex');
 }
 export {recipe as modelRecipe};

@@ -760,3 +760,16 @@ test('倒角只在两侧延续接缝和锐边，重开时保留未编辑壳体�
   assert.equal(after.seams.length,13);
   assert.deepEqual(after.sharpEdges,after.seams.slice(0,2));
 });
+
+test('重排自定义元数据的键不影响建模历史，修改数组内容仍会阻止回放',async()=>{
+  const {doc,bin}=unpack(cube());
+  doc.nodes[0].extras={...doc.nodes[0].extras,settings:[{title:'外壳',rows:[[8,3,5],[1,0,2]]}]};
+  const result=await edit(writer(doc,bin).finish(),{type:'extrude',mm:10,triangles:[0]});
+  const edited=unpack(result.bytes),settings=edited.doc.nodes[0].extras.settings;
+  const {rows,title}=settings[0];
+  settings[0]={rows,title};
+  const save=()=>writer(edited.doc,edited.bin).finish();
+  assert.deepEqual(meshHistory(save()),meshHistory(result.bytes));
+  rows[1][0]=2;
+  assert.throws(()=>meshHistory(save()),/操作栈之后源模型已更新/);
+});
