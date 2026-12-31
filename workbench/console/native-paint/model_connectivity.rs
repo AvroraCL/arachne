@@ -37,7 +37,30 @@ pub struct ModelConnectivity {
 
 impl ModelConnectivity {
     fn from_parts(mut input: &[u32], mut sources: &[f64]) -> Option<Self> {
-        let mut keys = Vec::new();
+        // Source IDs join across materials. Local weld keys only join rows
+        // of their own primitive, even when a key names an authored row.
+        let all_sources = sources;
+        // Strictly increasing source IDs cannot contain duplicates.
+        let unique =
+            sources.first().is_none_or(|&v| v >= 0.) && sources.windows(2).all(|v| v[0] < v[1]);
+        let base = if unique {
+            Some(0.)
+        } else {
+            let (mut lo, mut hi) = (f64::INFINITY, 0f64);
+            for &value in sources {
+                if value >= 0. {
+                    lo = lo.min(value);
+                    hi = hi.max(value);
+                    if value.trunc() != value {
+                        hi = f64::INFINITY;
+                        break;
+                    }
+                }
+            }
+            (hi - lo < sources.len() as f64).then_some(lo)
+        };
+        let mut authored_rows = vec![u32::MAX; if unique { 0 } else { sources.len() }];
+        let mut labels = Vec::with_capacity(sources.len());
         let mut parts = HashMap::new();
         let mut parents = Vec::new();
 
@@ -46,6 +69,7 @@ impl ModelConnectivity {
         {
             let count = *count as usize;
             let indexed = *elements != u32::MAX;
+            let source_start = all_sources.len() - sources.len();
             let (source_ids, remaining_sources) =
                 sources.split_at_checked(if *authored == 0 { 0 } else { count })?;
             sources = remaining_sources;
@@ -54,25 +78,40 @@ impl ModelConnectivity {
                 tail.split_at_checked(if indexed { *elements as usize } else { 0 })?;
             input = rest;
 
-            let start = keys.len();
+            let start = parents.len();
             let end = start.checked_add(count)?;
             if end > i32::MAX as usize || parts.insert(*mesh, start..end).is_some() {
                 return None;
             }
+            if count != 0 && source_ids.is_empty() && welds.is_empty() {
+                return None;
+            }
+            parents.resize(end, -1);
+            labels.resize(end, u32::MAX);
             for vertex in 0..count {
                 let source = source_ids.get(vertex).copied().unwrap_or(-1.0);
-                let key = if source >= 0.0 {
-                    source
+                let first = if source >= 0.0 {
+                    if unique {
+                        continue;
+                    }
+                    let Some(base) = base else {
+                        authored_rows[source_start + vertex] = (start + vertex) as u32;
+                        continue;
+                    };
+                    &mut authored_rows[(source - base) as usize]
                 } else {
                     let weld = *welds.get(vertex)? as usize;
                     if weld >= count {
                         return None;
                     }
-                    -((start + weld + 1) as f64)
+                    &mut labels[start + weld]
                 };
-                keys.push(key);
+                if *first == u32::MAX {
+                    *first = (start + vertex) as u32;
+                } else {
+                    join(&mut parents, *first as usize, start + vertex);
+                }
             }
-            parents.resize(end, -1);
             if indexed {
                 for triangle in indices.chunks_exact(3) {
                     let [a, b, c] = [
@@ -97,12 +136,23 @@ impl ModelConnectivity {
             return None;
         }
 
-        let mut labels: Vec<_> = (0..keys.len() as u32).collect();
-        labels.sort_unstable_by(|&a, &b| keys[a as usize].total_cmp(&keys[b as usize]));
-        for pair in labels.windows(2) {
-            let (a, b) = (pair[0] as usize, pair[1] as usize);
-            if keys[a] == keys[b] {
-                join(&mut parents, a, b);
+        // Sort only when sparse or fractional IDs cannot index the dense table.
+        if base.is_none() {
+            let mut sparse: Vec<_> = (0..all_sources.len() as u32)
+                .filter(|&i| all_sources[i as usize] >= 0.)
+                .collect();
+            sparse.sort_unstable_by(|&a, &b| {
+                all_sources[a as usize].total_cmp(&all_sources[b as usize])
+            });
+            for pair in sparse.windows(2) {
+                let (a, b) = (pair[0] as usize, pair[1] as usize);
+                if all_sources[a] == all_sources[b] {
+                    join(
+                        &mut parents,
+                        authored_rows[a] as usize,
+                        authored_rows[b] as usize,
+                    );
+                }
             }
         }
         for (vertex, label) in labels.iter_mut().enumerate() {
@@ -177,4 +227,46 @@ pub unsafe extern "C" fn select_model_components(
         }
     }
     input.is_empty() && !state.groups.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn component(input: &[u32], sources: &[f64], mesh: u32, seed: u32) -> Vec<(u32, usize)> {
+        let mut state = ModelConnectivity::from_parts(input, sources).unwrap();
+        let seeds = [mesh, 1, seed];
+        assert!(unsafe { select_model_components(&mut state, seeds.as_ptr(), seeds.len()) });
+        let mut result = Vec::new();
+        for (&mesh, part) in &state.parts {
+            let selected = state.filter(mesh);
+            for row in 0..part.len() {
+                if selected(row as u32) {
+                    result.push((mesh, row));
+                }
+            }
+        }
+        result.sort_unstable();
+        result
+    }
+
+    #[test]
+    fn source_ids_match_across_materials_at_dense_and_sparse_offsets() {
+        let parts = [1, 3, 0, 1, 0, 2, 2, 0, 1, 0];
+        for (a, b) in [(0., 1.), (1e12, 1e12 + 2.), (0.5, 0.75), (0., 1e120)] {
+            let sources = [a, b, b, b, a];
+            assert_eq!(component(&parts, &sources, 2, 0), [(1, 1), (1, 2), (2, 0)]);
+            assert_eq!(component(&parts, &sources, 1, 0), [(1, 0), (2, 1)]);
+        }
+        assert_eq!(component(&parts, &[0., 1., 2., 3., 4.], 2, 0), [(2, 0)]);
+    }
+
+    #[test]
+    fn local_weld_keys_never_select_authored_or_other_primitive_rows() {
+        let parts = [1, 3, 0, 1, 1, 1, 1, 1, 2, 2, 0, 0, 1, 1, 1];
+        assert_eq!(component(&parts, &[-1., 1., -1.], 1, 0), [(1, 0), (1, 2)]);
+        assert_eq!(component(&parts, &[-1., 1., -1.], 2, 0), [(2, 0), (2, 1)]);
+        assert!(ModelConnectivity::from_parts(&[3, 1, 0, 0, 1, 1], &[]).is_none());
+        assert!(ModelConnectivity::from_parts(&[3, 1, 0, 0, 0], &[]).is_none());
+    }
 }
