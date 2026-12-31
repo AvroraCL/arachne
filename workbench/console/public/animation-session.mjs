@@ -6,7 +6,7 @@ import {sequenceResolution,animationPaintRequest,readAnimationPaint} from './seq
 import {capacity,createExposure} from './uv-selection-geometry.mjs';
 import {poseKeys,applyPose,framePlan,editFrame} from './animation-edit.mjs';
 import {animationCommand,editTrack,previewTrack,blankClip,channelKey,editSelectedKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
-import {animationFrames,sampleAnimation,motionWindow,liveMotion} from './paint-delivery-options.mjs';
+import {sampleAnimation,motionWindow,liveMotion} from './paint-delivery-options.mjs';
 import {soundtrack,audioTracks} from './animation-audio.mjs';
 import {packCamera} from './animation-view.mjs';
 import {compositionKey} from './text-input.mjs';
@@ -51,7 +51,7 @@ export function createSession(project,getView,error,previewPending){
   let mode='orbit',parent='',pose=[],id,revision,playing=false,loop=studio.loop,raf=0,deadline=0,disposed=false;
   let exportSide=512;
   let generation=0,playback=0,controller,exporting=false,cancelled=false,writing,previousView,focus='',missing='';
-  let auto=studio.autoKey,tool='',trail=false,batch,paintKey='',resolved,windowAt,live,rest,readyTargets;
+  let auto=studio.autoKey,tool='',trail=false,paintKey='',resolved,windowAt,live,rest,readyTargets;
   let selection=new Set(),clipboard=[],preCut,posePreview=null;
   let joints=new Set(),snap=studio.frameSnap;
   let inactiveCache,soundIndex=0;
@@ -133,18 +133,13 @@ export function createSession(project,getView,error,previewPending){
     playback++;cancelAnimationFrame(raf);clearTimeout(deadline);audio.stop();
     if(playing){playing=false;tell('play');preview();}
   }
-  function sample(step=1,end=clip.end){
+  function sample(){
     draft=null;rest=null;posePreview=null;
     if(!resolved){resolved=resolveMotion(clip,doc()?.paint);windowAt=motionWindow(resolved);live=liveMotion(resolved,windowAt);}
     if(!clip.tracks.length&&!clip.markers?.length&&!clip.bones?.length)pose=[];
-    else if(!exporting)pose=live.sample(frame,null,playing)??sampleAnimation(windowAt(frame),frame);
-    else if(batch&&frame>=batch.start&&(frame-batch.start)%batch.step===0&&(frame-batch.start)/batch.step<batch.data.length)
-      pose=batch.data[(frame-batch.start)/batch.step];
-    else{
-      const count=Math.min(32,1+Math.floor((end-frame)/step),Math.ceil(4096/Math.max(1,clip.tracks.length,clip.bones?.length||0)));
-      batch={start:frame,step,data:animationFrames(windowAt(frame,count,step),frame,count,step)};
-      pose=batch.data[0];
-    }
+    // Share the prepared rig with playback and shutter samples. A sparse
+    // export only needs the neighbourhood of each requested frame.
+    else pose=live.sample(frame,null,playing||exporting)??sampleAnimation(windowAt(frame),frame);
     if(!clip.tracks.some(t=>t.kind==='camera'||t.solo)&&resolved.markers.some(m=>m.camera)){
       preCut??=packCamera(doc()?.paint.renderCamera||camera());
       if(!pose.some(t=>t.kind==='camera'))pose=[...pose,{kind:'camera',target:'view',values:preCut}];
@@ -241,7 +236,7 @@ export function createSession(project,getView,error,previewPending){
     if(id!==d.id||revision!==d.revision){
       if(exporting)cancelled=true;
       stop();
-      live?.close();clip=d.paint.animation??blankClip();batch=resolved=readyTargets=null;
+      live?.close();clip=d.paint.animation??blankClip();resolved=readyTargets=null;
       if(!writing||id!==d.id)selection=new Set();
       if(id!==d.id){
         writing=null;
@@ -426,7 +421,7 @@ export function createSession(project,getView,error,previewPending){
         }
         await exportFrames({type,width,height,audio,clip:snapshot,progress,cancelled:stopped,stamp,options,directory,
           draw:async(n,canvas)=>{
-            frame=n;sample(step,end);
+            frame=n;sample();
             const cuts=resolved.markers.filter(m=>m.camera);
             const camera=pose.find(t=>t.kind==='camera')?.values;
             const reset=resetExposure(cuts,previous,n,step,previousCamera,camera);

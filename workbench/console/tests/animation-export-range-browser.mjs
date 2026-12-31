@@ -237,7 +237,7 @@ try{
     HTMLAnchorElement.prototype.click=function(){zip=this.href;};
     const frames=async()=>Object.values(unzipSync(new Uint8Array(await (await fetch(zip)).arrayBuffer()))).map(b=>Array.from(b));
     async function run(mode){
-      const animation={start:1,end:5,fps:24,tracks:[]};
+      const animation={start:1,end:mode==='dense'?8191:5,fps:24,tracks:[]};
       const paint={animation};
       if(mode==='dense')animation.tracks.push({kind:'object',target:'*',keys:Array.from({length:8192},(_,i)=>({
         frame:i,values:[i,0,0,0,0,0,1,1,1],interpolation:'linear'
@@ -270,12 +270,23 @@ try{
         await render(false);
         const resumed=times,saved=await frames();times=[];
         await render(false,2,4);
-        return {mode,full,partial,resumed,trim:times,matched:JSON.stringify(reference)===JSON.stringify(saved)};
+        const trim=times;
+        let sparse;
+        if(mode==='dense'){
+          times=[];
+          const key=animation.tracks[0].keys[6144],values=key.values;
+          let reads=0;
+          Object.defineProperty(key,'values',{get(){reads++;return values;}});
+          await s.output('png',64,64,()=>{},{start:1,end:8191,step:4095});
+          sparse={times,reads};
+        }
+        return {mode,full,partial,resumed,trim,sparse,matched:JSON.stringify(reference)===JSON.stringify(saved)};
       }finally{detach();}
     }
     return [await run('physics'),await run('ocean'),await run('cut'),await run('dense'),await run('static')];
   });
-  for(const {mode,full,partial,resumed,trim,matched} of shutter){
+  for(const {mode,full,partial,resumed,trim,sparse,matched} of shutter){
+    if(mode==='dense')assert.deepEqual(sparse,{times:[1,4096,8191],reads:0});
     assert.ok(matched,mode+' PNG data changed after resume');
     if(mode==='static'){assert.deepEqual(full,[1]);continue;}
     const left=mode==='cut'||mode==='dense'?3:2.75;
