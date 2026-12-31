@@ -126,6 +126,42 @@ export function mountSheet(ctx,s,groups,showView){
     range=frameWindow(s.clip,range,factor,anchor??position);
     hover=null;draw();
   }
+  // A key edit replaces only the affected track objects. Keep each unchanged
+  // channel's controls and event handlers attached at its current position.
+  const mounted=new WeakMap();
+  function put(node){
+    const old=list.children[tracks.length-1];
+    if(old)old.replaceWith(node);else list.append(node);
+  }
+  function mountChannel(t,name){
+    const active=same(t,s.current),id=keyId(t,0),open=expanded.has(id);
+    const old=mounted.get(list.children[tracks.length-1]);
+    if(old?.track===t&&old.name===name&&old.open===open){
+      if(old.button.getAttribute('aria-pressed')!==String(active))old.button.setAttribute('aria-pressed',active);
+      return open;
+    }
+    const line=el('div','motion-channel');
+    const fold=action((open?'折叠':'展开')+name,()=>{
+      if(open)expanded.delete(id);else expanded.add(id);
+      draw('all');
+    },open?'▾':'▸');
+    line.append(fold);
+    const b=action(labels[t.kind]+' · '+name,()=>{
+      if(!same(t,s.current))s.select(t.kind,t.target);
+      canvas.focus({preventScroll:true});
+    },workspaceIcons[trackIcons[t.kind]]||opacityIcon);
+    b.className='motion-track';b.dataset.kind=t.kind;b.setAttribute('aria-pressed',active);
+    b.append(el('span','',name));
+    const count=el('small','',String(t.keys.length));count.title=t.keys.length+' 个关键帧';
+    b.append(count);line.append(b);
+    for(const [prop,label,icon] of [['muted','静音','M'],['solo','独显','S'],['locked','锁定',workspaceIcons[t.locked?'lock':'unlock']]]){
+      const btn=action(label+' · '+name,()=>s.patchTrack(t,{[prop]:!t[prop]}),icon);
+      btn.disabled=!t.keys.length;btn.dataset.flag=prop;btn.setAttribute('aria-pressed',!!t[prop]);line.append(btn);
+    }
+    mounted.set(line,{track:t,name,open,button:b});
+    put(line);
+    return open;
+  }
   let listClip,listTarget,hasTrack;
   function syncList(force){
     const key=[s.document?.id,s.document?.revision,query].join('|');
@@ -148,35 +184,15 @@ export function mountSheet(ctx,s,groups,showView){
     if(!authored&&s.current.target)tracks.push({...s.current,keys:[]});
     const title=t=>t.kind==='camera'?'摄像机':s.title(t);
     if(query)tracks=tracks.filter(matches);
-    list.replaceChildren();
     const parents=tracks;tracks=[];
     for(const t of parents){
       tracks.push(t);
-      const name=title(t),active=same(t,s.current);
-      const line=el('div','motion-channel'),id=keyId(t,0),open=expanded.has(id);
-      const fold=action((open?'折叠':'展开')+name,()=>{
-        if(open)expanded.delete(id);else expanded.add(id);
-        draw('all');
-      },open?'▾':'▸');
-      line.append(fold);
-      const b=action(labels[t.kind]+' · '+name,()=>{
-        if(!same(t,s.current))s.select(t.kind,t.target);
-        canvas.focus({preventScroll:true});
-      },workspaceIcons[trackIcons[t.kind]]||opacityIcon);
-      b.className='motion-track';b.dataset.kind=t.kind;b.setAttribute('aria-pressed',active);
-      b.append(el('span','',name));
-      const count=el('small','',String(t.keys.length));count.title=t.keys.length+' 个关键帧';
-      b.append(count);line.append(b);
-      for(const [prop,label,icon] of [['muted','静音','M'],['solo','独显','S'],['locked','锁定',workspaceIcons[t.locked?'lock':'unlock']]]){
-        const btn=action(label+' · '+name,()=>s.patchTrack(t,{[prop]:!t[prop]}),icon);
-        btn.disabled=!t.keys.length;btn.dataset.flag=prop;btn.setAttribute('aria-pressed',!!t[prop]);line.append(btn);
-      }
-      list.append(line);
+      const name=title(t),open=mountChannel(t,name);
       const lanes=new Set((s.clip.strips||[]).filter(o=>same(o.action,t)).map(o=>o.lane||0));
       for(const lane of [...lanes].sort((a,b)=>b-a)){
         tracks.push({...t,lane,keys:[]});
         const child=action('混合轨道 '+(lane+1)+' · '+name,()=>s.select(t.kind,t.target));
-        child.className='motion-channel-child motion-lane';child.textContent='动作轨道 '+(lane+1);list.append(child);
+        child.className='motion-channel-child motion-lane';child.textContent='动作轨道 '+(lane+1);put(child);
       }
       if(open)for(const [label,i] of groups[t.kind]){
         const axis={...t,axis:i,keys:t.keys.filter(k=>hasChannel(k,i))};
@@ -187,9 +203,10 @@ export function mountSheet(ctx,s,groups,showView){
           canvas.focus({preventScroll:true});
         });
         child.className='motion-channel-child';child.textContent=label;
-        child.dataset.axis=i%3;list.append(child);
+        child.dataset.axis=i%3;put(child);
       }
     }
+    while(list.children.length>tracks.length)list.lastElementChild.remove();
     if(!tracks.length)list.append(el('div','motion-none',query?'没有匹配的通道':'请选择动画目标'));
     list.scrollTop=old;
     revealActive();

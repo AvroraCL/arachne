@@ -22,6 +22,10 @@ await withTimeline(async({page,until,read,initial,area,sheet,field,focus,view,pr
   const fold=object.locator('..').locator('button').first();
   await fold.click();
   const first=await object.elementHandle();
+  const cameraFold=camera.locator('..').locator('button').first();
+  await cameraFold.click();
+  await cameraFold.click();
+  assert.equal(await object.evaluate((el,prior)=>el===prior,first),true);
   await camera.click();
   assert.equal(await camera.getAttribute('aria-pressed'),'true');
   assert.equal(await object.evaluate((el,prior)=>el===prior,first),true);
