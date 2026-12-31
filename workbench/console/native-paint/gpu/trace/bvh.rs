@@ -1,6 +1,6 @@
 //! Binned surface-area splits for compute traversal. Keep the inexpensive
 //! median tree for small previews and the hardware path independent.
-use super::scene::{self, Node, Triangle};
+use super::scene::{Node, Triangle};
 
 const BINS: usize = 16;
 const LEAF: usize = 4;
@@ -125,7 +125,32 @@ fn split(items: &mut [Primitive], centers: Bounds) -> usize {
     mid
 }
 
-fn emit(items: &mut [Primitive], offset: usize, nodes: &mut Vec<Node>) {
+// Keep the original median partition over complete Triangle values. Changing
+// the size of the sorted record can reorder equal centroids in select_nth.
+fn median_split(tris: &mut [Triangle]) -> (Bounds, usize) {
+    let mut bounds = Bounds::EMPTY;
+    for tri in tris.iter() {
+        for v in &tri[..3] {
+            for i in 0..3 {
+                bounds.lo[i] = bounds.lo[i].min(v[i]);
+                bounds.hi[i] = bounds.hi[i].max(v[i]);
+            }
+        }
+    }
+    if tris.len() <= LEAF {
+        return (bounds, 0);
+    }
+    let width = |axis: usize| bounds.hi[axis] - bounds.lo[axis];
+    let axis = (0..3)
+        .max_by(|&i, &j| width(i).total_cmp(&width(j)))
+        .unwrap();
+    let center = |t: &Triangle| t[0][axis] + t[1][axis] + t[2][axis];
+    let mid = tris.len() / 2;
+    tris.select_nth_unstable_by(mid, |a, b| center(a).total_cmp(&center(b)));
+    (bounds, mid)
+}
+
+fn area_split(items: &mut [Primitive]) -> (Bounds, usize) {
     let mut bounds = Bounds::EMPTY;
     let mut centers = Bounds::EMPTY;
     for p in items.iter() {
@@ -135,20 +160,65 @@ fn emit(items: &mut [Primitive], offset: usize, nodes: &mut Vec<Node>) {
             hi: p.center,
         });
     }
-    let i = nodes.len();
+    let mid = if items.len() <= LEAF {
+        0
+    } else {
+        split(items, centers)
+    };
+    (bounds, mid)
+}
+
+const MIN_BRANCH: usize = 8192;
+
+// Preorder traversal. A miss skips to the end of the current subtree. Leaves
+// store the first triangle plus one and the negative length of the run.
+fn emit<T: Send>(
+    items: &mut [T],
+    offset: usize,
+    nodes: &mut Vec<Node>,
+    workers: usize,
+    partition: impl Fn(&mut [T]) -> (Bounds, usize) + Copy + Sync,
+) {
+    let (bounds, mid) = partition(items);
+    let index = nodes.len();
     let [x, y, z] = bounds.lo;
     let [u, v, w] = bounds.hi;
     nodes.push([[x, y, z, 0.], [u, v, w, 0.]]);
-    if items.len() <= LEAF {
-        nodes[i][0][3] = -(items.len() as f32);
-        nodes[i][1][3] = (offset + 1) as f32;
-    } else {
-        let mid = split(items, centers);
-        let (left, right) = items.split_at_mut(mid);
-        emit(left, offset, nodes);
-        emit(right, offset + mid, nodes);
-        nodes[i][0][3] = nodes.len() as f32;
+    if mid == 0 {
+        nodes[index][0][3] = -(items.len() as f32);
+        nodes[index][1][3] = (offset + 1) as f32;
+        return;
     }
+    let (left, right) = items.split_at_mut(mid);
+    if workers > 1 && left.len().min(right.len()) >= MIN_BRANCH {
+        // Subtrees sort disjoint slices. Fork only at the top, with a fixed
+        // shared thread budget; when spawning fails finish locally instead.
+        let mut rhs = Vec::with_capacity(right.len());
+        let mut second = || emit(right, offset + mid, &mut rhs, workers / 2, partition);
+        let started = std::thread::scope(|scope| {
+            let started = std::thread::Builder::new()
+                .spawn_scoped(scope, &mut second)
+                .is_ok();
+            emit(left, offset, nodes, workers - workers / 2, partition);
+            started
+        });
+        if !started {
+            second();
+        }
+        // Right subtree internal jumps are local. Leaf offsets already point
+        // into the final triangle array. All indices fit exactly in f32.
+        let base = nodes.len() as f32;
+        for node in &mut rhs {
+            if node[0][3] > 0. {
+                node[0][3] += base;
+            }
+        }
+        nodes.append(&mut rhs);
+    } else {
+        emit(left, offset, nodes, workers, partition);
+        emit(right, offset + mid, nodes, workers, partition);
+    }
+    nodes[index][0][3] = nodes.len() as f32;
 }
 
 fn cost(nodes: &[Node]) -> f64 {
@@ -165,10 +235,19 @@ fn cost(nodes: &[Node]) -> f64 {
 }
 
 pub(super) fn build(tris: &mut [Triangle], primary_rays: u64) -> Vec<Node> {
+    let workers = if tris.len() < 2 * MIN_BRANCH {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
+    };
+    build_with_workers(tris, primary_rays, workers)
+}
+
+fn build_with_workers(tris: &mut [Triangle], primary_rays: u64, workers: usize) -> Vec<Node> {
     let mut median = Vec::with_capacity(tris.len());
     // This also defines the existing winner of exact-distance ties. Changing
     // the order of coincident surfaces must not change decals or silhouettes.
-    scene::build(tris, 0, &mut median);
+    emit(tris, 0, &mut median, workers, median_split);
     if tris.len() <= LEAF || primary_rays < 8 * tris.len() as u64 {
         return median;
     }
@@ -178,7 +257,7 @@ pub(super) fn build(tris: &mut [Triangle], primary_rays: u64) -> Vec<Node> {
         .map(|(i, t)| Primitive::new(i, t))
         .collect();
     let mut nodes = Vec::with_capacity(median.len());
-    emit(&mut order, 0, &mut nodes);
+    emit(&mut order, 0, &mut nodes, workers, area_split);
     if cost(&nodes) >= cost(&median) {
         return median;
     }
@@ -207,6 +286,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parallel_subtree_jumps_and_tie_priorities_match_serial_order() {
+        let input: Vec<Triangle> = (0..MIN_BRANCH * 8 + 3)
+            .map(|i| {
+                // Repeated centroids, odd node counts and nested forks on both sides.
+                let mut tri = [[0.; 4]; 9];
+                let x = (i % 127) as f32;
+                let y = ((i / 127) % 89) as f32;
+                tri[0] = [x, y, 0., 0.];
+                tri[1] = [x + 0.5, y, 0., 0.];
+                tri[2] = [x, y + 0.25, 0., 0.];
+                tri[6][0] = i as f32;
+                tri
+            })
+            .collect();
+        for rays in [1, u64::MAX] {
+            let mut serial = input.clone();
+            let mut parallel = input.clone();
+            let expected = build_with_workers(&mut serial, rays, 1);
+            let actual = build_with_workers(&mut parallel, rays, 5);
+            assert_eq!(actual.len(), expected.len());
+            for (a, b) in actual.iter().zip(expected) {
+                assert_eq!(*a, b);
+            }
+            for (a, b) in parallel.iter().zip(serial) {
+                assert_eq!(*a, b);
+            }
+        }
+    }
+
+    #[test]
     fn coincident_and_collinear_triangles_keep_the_original_order() {
         for n in [1, LEAF, LEAF + 1, 4097] {
             let mut tris = vec![[[0.; 4]; 9]; n];
@@ -218,7 +327,7 @@ mod tests {
             }
             let mut expected = tris.clone();
             let mut nodes = Vec::new();
-            scene::build(&mut expected, 0, &mut nodes);
+            emit(&mut expected, 0, &mut nodes, 1, median_split);
             assert_eq!(build(&mut tris, u64::MAX), nodes);
             assert_eq!(tris, expected);
         }
@@ -235,7 +344,7 @@ mod tests {
             })
             .collect();
         let mut nodes = Vec::new();
-        emit(&mut primitives, 0, &mut nodes);
+        emit(&mut primitives, 0, &mut nodes, 1, area_split);
         // The isolated outlier would otherwise cause an unbalanced split.
         let right = nodes[1][0][3] as usize;
         let left_count: usize = nodes[1..right]

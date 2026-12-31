@@ -178,37 +178,3 @@ pub(super) fn triangles(
     }
     Ok((tris, [lo, hi]))
 }
-
-// Preorder traversal. A miss jumps to the first node beyond the subtree.
-// Leaves store the first triangle plus one and contain up to four triangles.
-pub(super) fn build(tris: &mut [Triangle], offset: usize, nodes: &mut Vec<Node>) {
-    let mut lo = [f32::INFINITY; 4];
-    let mut hi = [f32::NEG_INFINITY; 4];
-    for tri in tris.iter() {
-        for v in &tri[..3] {
-            for i in 0..3 {
-                lo[i] = lo[i].min(v[i]);
-                hi[i] = hi[i].max(v[i]);
-            }
-        }
-    }
-    let index = nodes.len();
-    nodes.push([lo, hi]);
-    if tris.len() <= 4 {
-        hi[3] = (offset + 1) as f32;
-        lo[3] = -(tris.len() as f32);
-    } else {
-        let axis = (0..3)
-            .max_by(|&i, &j| (hi[i] - lo[i]).total_cmp(&(hi[j] - lo[j])))
-            .unwrap();
-        let center = |t: &Triangle| t[0][axis] + t[1][axis] + t[2][axis];
-        let mid = tris.len() / 2;
-        tris.select_nth_unstable_by(mid, |a, b| center(a).total_cmp(&center(b)));
-        let (a, b) = tris.split_at_mut(mid);
-        build(a, offset, nodes);
-        build(b, offset + mid, nodes);
-        lo[3] = nodes.len() as f32;
-        hi[3] = 0.;
-    }
-    nodes[index] = [lo, hi];
-}
