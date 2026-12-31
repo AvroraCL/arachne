@@ -104,6 +104,7 @@ struct Cache {
     bytes: usize,
     budget: usize,
     links: bool,
+    transient: bool,
 }
 
 thread_local! {
@@ -132,7 +133,9 @@ impl Cache {
         if bytes > self.budget / 2 {
             return None;
         }
-        if self.evict(bytes) && tile_cache::resize(self.budget - self.bytes - bytes) {
+        if self.evict(bytes)
+            && (self.transient || tile_cache::resize(self.budget - self.bytes - bytes))
+        {
             self.entries.insert(
                 key,
                 Entry {
@@ -214,6 +217,28 @@ impl Cache {
         }
         Ok(())
     }
+}
+
+/// Keep at most 8 MiB of authored paths across export planning and tile
+/// replay. A nested render inherits its caller's cache and memory limits.
+pub(in crate::document_raster) fn export_paths() -> impl Drop {
+    struct Restore(Option<Cache>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                CACHE.set(previous);
+            }
+        }
+    }
+    let empty = CACHE.with_borrow(|cache| cache.budget == 0);
+    Restore(empty.then(|| {
+        CACHE.replace(Cache {
+            // The path cache may use half of the normal worker budget.
+            budget: 16 << 20,
+            transient: true,
+            ..Cache::default()
+        })
+    }))
 }
 
 pub(crate) fn set_preview_cache_limit(limit: u64) -> usize {
@@ -521,6 +546,36 @@ mod tests {
         assert_eq!(set_preview_cache_limit(1 << 20), 0);
         set_preview_cache_limit(0);
     }
+    #[test]
+    fn export_paths_end_at_the_outer_scope_even_on_error() {
+        let item = packed(&[brush("#123456")]);
+        let items = std::slice::from_ref(&item);
+        set_preview_cache_limit(0);
+        let mut during = None;
+        let failed = (|| -> Result<()> {
+            let _outer = export_paths();
+            let saved = first(items);
+            {
+                let _nested = export_paths();
+                assert!(Rc::ptr_eq(&saved, &first(items)));
+            }
+            assert!(Rc::ptr_eq(&saved, &first(items)));
+            during = Some(saved);
+            decode(&[json!({"strokeBlock":"bad","count":1})])?;
+            Ok(())
+        })();
+        assert!(failed.is_err());
+        assert!(!Rc::ptr_eq(&during.unwrap(), &first(items)));
+        assert_eq!(set_preview_cache_limit(1 << 20), 0);
+        let preview = first(items);
+        {
+            let _nested = export_paths();
+            assert!(Rc::ptr_eq(&preview, &first(items)));
+        }
+        assert!(Rc::ptr_eq(&preview, &first(items)));
+        set_preview_cache_limit(0);
+    }
+
     #[test]
     fn references_are_scoped_to_a_single_verified_preview() {
         let mut reference = packed(&[brush("#ff2233")]);

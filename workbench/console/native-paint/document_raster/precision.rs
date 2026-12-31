@@ -301,6 +301,7 @@ fn write_output(
 ) -> Result<bool> {
     let mut renderer = embedded::Renderer::new(&input.embedded_documents, &input.assets);
     let raw = renderer.prepare_document(&input.image_document_id)?;
+    let _paths = pixels::export_paths();
     write_prepared(&mut renderer, raw, wide, target, region, delivery, out)
 }
 
