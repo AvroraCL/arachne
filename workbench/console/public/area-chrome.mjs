@@ -1,6 +1,6 @@
-import {positionPopup} from './popup-position.mjs';
+import {positionPopup,popupScale} from './popup-position.mjs';
 import {workspaceIcons} from './workspace-icons.mjs';
-import {chromeMenuTop,fitMenuAxis,menuFocusIndex} from './uv-selection-geometry.mjs';
+import {chromeMenuTop,fitMenuAxis,menuFocusIndex,selectMenuPosition} from './uv-selection-geometry.mjs';
 
 const svg=content=>`<svg class="chrome-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${content}</svg>`;
 export const panelSummary='details:is(.property-section,.render-settings-section,.motion-section)>summary';
@@ -178,8 +178,9 @@ export function createContextActions(label,onError,menuClass,parent){
     button.setAttribute('aria-haspopup','menu');
     button.setAttribute('aria-expanded','false');
     menu.addEventListener('beforetoggle',event=>button.setAttribute('aria-expanded',String(event.newState==='open')));
-  },open(event,title,actions,{search,focusSearch=false,anchor,host}={}){
+  },open(event,title,actions,{search,focusSearch=false,anchor,host,trigger}={}){
     close();closeChild();menu.replaceChildren();filter=null;
+    menu.style.removeProperty('max-height');
     // A popover inside a modal must belong to that dialog to accept input.
     if(host&&menu.parentElement!==host)host.append(menu);
     if(title){const heading=document.createElement('div');heading.className='scene-context-title';heading.textContent=title;menu.append(heading);}
@@ -229,6 +230,15 @@ export function createContextActions(label,onError,menuClass,parent){
     }}
     function position(){
       const {width,height}=menu.getBoundingClientRect(),rect=anchor?.getBoundingClientRect();
+      if(trigger){
+        // Keep the button accessible even when the menu needs to scroll.
+        const scale=popupScale(menu);
+        const {left,top,maxHeight}=selectMenuPosition(trigger.getBoundingClientRect(),width,
+          menu.scrollHeight*scale,innerHeight,innerWidth,innerHeight,4,false);
+        menu.style.maxHeight=maxHeight/scale+'px';
+        positionPopup(menu,left,top);
+        return;
+      }
       const x=rect?(rect.right+width<=innerWidth?rect.right:rect.left-width):event.clientX;
       positionPopup(menu,fitMenuAxis(x,innerWidth,width),fitMenuAxis(rect?rect.top-4:event.clientY,innerHeight,height));
     }

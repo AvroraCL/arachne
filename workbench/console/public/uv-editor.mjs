@@ -87,9 +87,8 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
   });
   function menu(label,items,cls='uv-main-menu'){
     const list=createContextActions(label,ctx.error);menus.push(list);
-    const b=button(label,null,()=>{
-      const r=b.getBoundingClientRect();list.open({clientX:r.left,clientY:r.bottom},null,items());
-    });list.bindTrigger(b);b.classList.add(cls);start.append(b);return b;
+    const b=button(label,null,event=>list.open(event,null,items(),{trigger:b}));
+    list.bindTrigger(b);b.classList.add(cls);start.append(b);return b;
   }
   const layout=()=>textureLayout(project.document,material());
   const dimensions=n=>pageDimensions(layout(),n,[resolution(),resolution(1)]);

@@ -416,6 +416,9 @@ async function verify(){
     await compactMenu.click();
     await item('视图').hover();
     await item('适应全部').waitFor({state:'visible'});
+    const popup=await page.getByRole('menu',{name:'UV 菜单',exact:true}).boundingBox();
+    const toggle=await compactMenu.boundingBox();
+    assert.ok(popup.y>=toggle.y+toggle.height||popup.y+popup.height<=toggle.y,'long menu leaves its trigger clickable');
     await compactMenu.click();
     await item('视图').waitFor({state:'hidden'});
     await resizeHeader(511);
