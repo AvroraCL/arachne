@@ -107,7 +107,26 @@ function motionData(clip){
 export const animationCurve=(clip,index,count,view)=>projectRender({action:'curve',clip:motionData(clip),index,count,view});
 export const animationCurves=(clip,indices,count,view)=>projectRender({action:'curves',clip:motionData(clip),indices,count,view});
 export const motionChannels=(clip,start,count)=>bakeMotionBatch(motionData(clip),start,count);
-export const animationFrames=(clip,frame,count,step=1)=>projectRender({action:'frames',clip:motionData(clip),frame,count,step});
+export function animationFrames(clip,frame,count,step=1){
+  const data=motionData(clip);
+  // Reuse the validated Rust sampler and numeric pose replies within this
+  // batch. Invalid requests still go through the ordinary diagnostic path.
+  if(Number.isInteger(count)&&count>1&&count<=128&&Number.isFinite(frame)&&Number.isFinite(step)){
+    const sampler=openMotionSampler(data);
+    if(sampler){
+      try{
+        const poses=[];
+        for(let i=0;i<count;i++){
+          const pose=sampler.sample(frame+step*i);
+          if(!pose)break;
+          poses.push(pose);
+        }
+        if(poses.length===count)return poses;
+      }finally{sampler.close();}
+    }
+  }
+  return projectRender({action:'frames',clip:data,frame,count,step});
+}
 export const sampleAnimation=(clip,frame)=>projectRender({action:'sample',clip:motionData(clip),frame});
 const projectRenderFields=projectRender({action:'catalog'});
 const projectRenderCommands=new Map(projectRenderFields.map(([op,field,payload])=>[op,{field,payload}]));
@@ -244,8 +263,9 @@ export function motionWindow(clip){
   if(clip.strips?.length||clip.drivers?.length||clip.tracks.reduce((n,t)=>n+t.keys.length,0)<8192)
     return ()=>clip;
   const dense=new Set(clip.tracks.filter(t=>t.keys.length>=32&&
-    ['bone','shape','camera'].includes(t.kind)&&!t.route&&!Object.keys(t.modifiers??{}).length&&
+    ['bone','shape','camera','object'].includes(t.kind)&&!t.route&&!Object.keys(t.modifiers??{}).length&&
     t.keys.every(k=>!k.channels&&k.interpolation==='linear')));
+  if(!dense.size)return ()=>clip;
   // Auto tangents need the key before and after the sampled segment.
   const padded=new Set([...dense].filter(t=>t.path||t.keys.some(k=>k.curves)));
   function upper(keys,frame){
@@ -258,15 +278,16 @@ export function motionWindow(clip){
   }
   const windowAt=(first,count=1,step=1)=>{
     const last=first+(count-1)*step;
+    const low=Math.min(first,last),high=Math.max(first,last);
     return {...clip,tracks:clip.tracks.map(t=>{
       if(!dense.has(t))return t;
       const keys=t.keys,pad=padded.has(t)?1:0;
-      return {...t,keys:keys.slice(Math.max(0,upper(keys,first)-1-pad),upper(keys,last)+1+pad)};
+      return {...t,keys:keys.slice(Math.max(0,upper(keys,low)-1-pad),upper(keys,high)+1+pad)};
     })};
   };
   // Only our own immutable windows can reuse the same prepared Rust rig.
   // Custom curves, paths and alternate window providers keep the ordinary loader.
-  if(dense.size&&!padded.size&&[...dense].every(t=>!t.limits&&t.keys.every(k=>!k.ease))){
+  if(!padded.size&&[...dense].every(t=>!t.limits&&t.keys.every(k=>!k.ease))){
     const indices=[];
     clip.tracks.forEach((t,i)=>{if(dense.has(t))indices.push(i);});
     slidingWindows.set(windowAt,{clip,indices});

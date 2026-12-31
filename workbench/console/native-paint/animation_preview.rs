@@ -45,7 +45,7 @@ impl Preview {
                 || index != i as f64
                 || n == 0
                 || count != n as f64
-                || !matches!(t.kind.as_str(), "bone" | "shape" | "camera")
+                || !matches!(t.kind.as_str(), "bone" | "shape" | "camera" | "object")
                 || !t.packed_only
                 || !t.modifiers.is_empty()
                 || t.keys
