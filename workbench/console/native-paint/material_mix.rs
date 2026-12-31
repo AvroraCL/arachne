@@ -71,6 +71,31 @@ impl FillBlend {
         overlay: Option<&DocumentSamples<C>>,
     ) {
         assert!(matches!(C, 1|3) && self.column + C <= WIDTH && (self.mode != NORMAL_COMBINE || C == 3));
+        // Plain fills broadcast one sample across the tile. Keep the same
+        // f64 arithmetic and final f32 store as write_channel, including
+        // untouched pixels where the mask has no coverage.
+        if self.mode == NORMAL && self.rotation.is_none()
+            && alpha.is_none() && overlay.is_none()
+        {
+            let sample = match &ink {
+                FillSamples::Narrow([sample]) => {
+                    Some(apply_levels(*sample, &self.levels, |v| v as f32).map(f64::from))
+                }
+                FillSamples::Wide([sample]) => Some(apply_levels(*sample, &self.levels, |v| v)),
+                _ => None,
+            };
+            if let Some(sample) = sample {
+                for (&id, &coverage) in ids.iter().zip(weights) {
+                    if coverage == 0.0 {
+                        continue;
+                    }
+                    let weight = coverage * self.opacity;
+                    let backdrop = &mut target[id as usize][self.column..self.column + C];
+                    mix(backdrop, sample, weight);
+                }
+                return;
+            }
+        }
         let descriptor = |samples, width, len, kind| {
             assert!(len == 1 || len == ids.len());
             GraphSamples { samples, row_stride: if len == 1 { 0 } else { C as isize * width }, channel_stride: width, kind }
@@ -556,6 +581,24 @@ macro_rules! prepare_ink {
     }};
 }
 
+// Narrow channels round after each adjustment, even for broadcast fills.
+fn apply_levels<T: Copy + Into<f64>, const C: usize>(
+    mut ink: [T; C],
+    levels: &[(Levels, f64)],
+    convert: impl Fn(f64) -> T,
+) -> [T; C] {
+    for &(level, amount) in levels {
+        ink = ink.map(|v| convert(level.adjust(v.into(), amount)));
+    }
+    ink
+}
+
+fn mix<const C: usize>(backdrop: &mut [f32], ink: [f64; C], weight: f64) {
+    for (back, ink) in backdrop.iter_mut().zip(ink) {
+        *back = (f64::from(*back) * (1.0 - weight) + ink * weight) as f32;
+    }
+}
+
 fn write_channel<const C: usize, const WIDE: bool>(
     target: &mut [[f32; WIDTH]],
     written: &mut [u8],
@@ -596,16 +639,12 @@ fn write_channel<const C: usize, const WIDE: bool>(
         };
         let backdrop = &mut target[id][channel.column..channel.column + C];
         let ink = if WIDE {
-            let mut ink = prepare_ink!(channel, f64, row, C, divisor, layer);
-            for &(level, amount) in levels {
-                ink = ink.map(|value| level.adjust(f64::from(value), amount) as f64);
-            }
+            let ink = prepare_ink!(channel, f64, row, C, divisor, layer);
+            let ink = apply_levels(ink, levels, |v| v);
             blend_prepared(ink, backdrop, channel, blend64, combine_normal64)
         } else {
-            let mut ink = prepare_ink!(channel, f32, row, C, divisor, layer);
-            for &(level, amount) in levels {
-                ink = ink.map(|value| level.adjust(f64::from(value), amount) as f32);
-            }
+            let ink = prepare_ink!(channel, f32, row, C, divisor, layer);
+            let ink = apply_levels(ink, levels, |v| v as f32);
             if anchor_color {
                 if !anchors.coverage.is_null() {
                     unsafe {
@@ -640,9 +679,7 @@ fn write_channel<const C: usize, const WIDE: bool>(
         if layer.strokes && weight > 0.0 {
             written[id] = 1;
         }
-        for (back, ink) in backdrop.iter_mut().zip(ink) {
-            *back = (f64::from(*back) * (1.0 - weight) + ink * weight) as f32;
-        }
+        mix(backdrop, ink, weight);
     }
 }
 
@@ -728,4 +765,42 @@ pub unsafe extern "C" fn arachne_mix_material_layer_v1(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+
+    fn check<const C: usize>(mut blend: FillBlend, sample: [f64; C]) {
+        let ids = [4, 1, 5, 1, 3, 2, 3];
+        let weights = [0., 1., 0.75, 0.612, 0.001, 0., 0.995];
+        let source = std::array::from_fn::<_, 6, _>(|i| {
+            std::array::from_fn::<_, WIDTH, _>(|c| ((i * 17 + c * 11) % 53) as f32 / 53.)
+        });
+        let narrow = sample.map(|v| v as f32);
+        for _ in 0..3 {
+            for (single, repeated) in [
+                (FillSamples::Wide(&[sample]), FillSamples::Wide(&[sample; 7])),
+                (FillSamples::Narrow(&[narrow]), FillSamples::Narrow(&[narrow; 7])),
+            ] {
+                let (mut actual, mut expected) = (source, source);
+                blend.apply(&mut actual, &ids, &weights, single, None);
+                blend.apply(&mut expected, &ids, &weights, repeated, None);
+                assert_eq!(actual.map(|p| p.map(f32::to_bits)), expected.map(|p| p.map(f32::to_bits)));
+            }
+            blend.levels.push((Levels {
+                black: 0.02, white: 0.97, gamma: 1.34, low: 0.01, high: 0.79,
+            }, 0.785));
+        }
+    }
+
+    #[test]
+    fn broadcast_fills_match_repeated_samples_bit_for_bit() {
+        for opacity in [0., 0.8317, 1.] {
+            check(FillBlend::new(0, opacity, "normal", None).unwrap(), [0.61937, 0.21, 0.945]);
+            check(FillBlend::new(13, opacity, "normal", None).unwrap(), [0.376489]);
+            check(FillBlend::new(6, opacity, "normal", Some([0., 1.])).unwrap(), [0.72, 0.49, 1.]);
+            check(FillBlend::new(2, opacity, "multiply", None).unwrap(), [0.1837]);
+        }
+    }
 }
