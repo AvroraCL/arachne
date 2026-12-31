@@ -1,5 +1,5 @@
 //! Resolve normals only in smooth fans reached by a newly welded, two-sided edge.
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 type Normal = [f64; 3];
 type Corner = (usize, usize);
@@ -39,7 +39,7 @@ pub fn resolve(
     }
     let kept: HashMap<_, _> = kept.iter().map(|(id, v)| (*id, v)).collect();
     let existing: HashSet<_> = existing.iter().copied().collect();
-    let mut edges = BTreeMap::<Edge, Vec<[Corner; 2]>>::new();
+    let mut edges = Vec::new();
     for (f, (id, verts)) in faces.iter().enumerate() {
         let indices = kept.get(id);
         let len = indices.map_or(verts.len(), |v| v.len());
@@ -52,15 +52,18 @@ pub fn resolve(
             if fan_vertices.contains(&x) || fan_vertices.contains(&y) {
                 let mut edge = [x, y];
                 edge.sort_unstable();
-                edges.entry(edge).or_default().push([(f, a), (f, b)]);
+                edges.push((edge, [(f, a), (f, b)]));
             }
         }
     }
     let vertex = |(f, i): Corner| faces[f].1[i];
-    let mut links = HashMap::<Corner, Vec<Corner>>::new();
+    // Match the former ordered edge table, including the original
+    // face/corner order within each edge, without allocating a list per edge.
+    edges.sort_unstable_by_key(|&(edge, side)| (edge, side[0]));
+    let mut smooth = Vec::new();
     let mut seeds = BTreeSet::new();
-    for (edge, sides) in edges {
-        let &[left, mut right] = sides.as_slice() else {
+    for sides in edges.chunk_by(|a, b| a.0 == b.0) {
+        let &[(edge, left), (_, mut right)] = sides else {
             continue;
         };
         let old = |side: [Corner; 2]| {
@@ -102,12 +105,23 @@ pub fn resolve(
             }
             continue;
         }
+        if !mark_sharp {
+            smooth.push((left, right));
+            if joined && split {
+                seeds.extend(left);
+            }
+        }
+    }
+    // Most welds do not join two distinct authored normal fans.
+    if seeds.is_empty() {
+        return result;
+    }
+    drop(edges);
+    let mut links = HashMap::<Corner, Vec<Corner>>::new();
+    for (left, right) in smooth {
         for i in 0..2 {
             links.entry(left[i]).or_default().push(right[i]);
             links.entry(right[i]).or_default().push(left[i]);
-            if joined && split {
-                seeds.insert(left[i]);
-            }
         }
     }
     let mut seen = HashSet::new();
@@ -134,4 +148,32 @@ pub fn resolve(
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn welded_corners_blend_or_stay_sharp_without_crossing_an_authored_split() {
+        let z = Some([0., 0., 1.]);
+        let y = Some([0., 1., 0.]);
+        let faces = [
+            (1, vec![(0, z), (1, z), (2, z)]),
+            (2, vec![(4, y), (3, y), (5, y)]),
+        ];
+        let merges = HashMap::from([(3, 0), (4, 1)]);
+        let blend = resolve(&faces, &merges, &[], false, &[]);
+        assert_eq!(blend.normals.len(), 4);
+        for (_, _, [x, y, z]) in blend.normals {
+            assert_eq!(x, 0.);
+            assert_eq!(y, z);
+            assert!((y - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12);
+        }
+        let sharp = resolve(&faces, &merges, &[], true, &[]);
+        assert_eq!(sharp.sharp, [[0, 1]]);
+        assert!(sharp.normals.is_empty());
+        let marked = resolve(&faces, &merges, &[], false, &[[3, 4]]);
+        assert!(marked.normals.is_empty());
+    }
 }
