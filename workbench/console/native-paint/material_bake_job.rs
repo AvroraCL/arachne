@@ -845,11 +845,18 @@ impl Layer {
                     }
                 }
             }
-            for (idx, fill) in self.channels.iter().filter_map(|f| f.anchor_sample(self.anchor_channels)) {
+            // The graph evaluates the same black backdrop for every scalar
+            // anchor. Its isolated fills write distinct columns, so evaluate
+            // them together. Keep standalone map and constant paths separate.
+            let (slots, sources): (Vec<_>, Vec<_>) = self.channels.iter()
+                .filter_map(|fill| fill.anchor_sample(self.anchor_channels)).unzip();
+            let group = if self.graph.is_some() { sources.len().max(1) } else { 1 };
+            for (slots, fills) in slots.chunks(group).zip(sources.chunks(group)) {
                 let mut pixels = vec![[0.; 14]; result.len()];
-                self.apply_fill(&mut pixels, tile, graph_work, &mut vec![0; result.len()],
-                    std::slice::from_ref(&fill))?;
-                anchor.extra[idx] = Some(pixels.iter().map(|p| p[fill.blend.column]).collect());
+                self.apply_fill(&mut pixels, tile, graph_work, &mut vec![0; result.len()], fills)?;
+                for (&slot, fill) in slots.iter().zip(fills) {
+                    anchor.extra[slot] = Some(pixels.iter().map(|p| p[fill.blend.column]).collect());
+                }
             }
             tile.anchors.borrow_mut().insert(self.id.clone(), anchor);
         }
@@ -2469,6 +2476,47 @@ fn anchor_views_keep_the_source_backdrop_out_of_the_selected_layer() {
             assert_eq!(rows.maps[128][..3], [expected; 3], "{blend}: {inspecting}");
             if !inspecting { assert_eq!(rows.maps[128][4], 26); }
         }
+    }
+}
+
+#[test]
+fn scalar_graph_anchors_match_individually_isolated_channels() {
+    use serde_json::json;
+    let graph = json!({"nodes":[
+        {"id":"p","type":"pbr","params":{"metallic":0.81,"roughness":0.42,"height":0.25,
+            "alpha":0.75,"ao":0.34},"inputs":{}},
+        {"id":"o","type":"output","params":{},"inputs":{"surface":{"node":"p","port":"surface"}}}
+    ]});
+    let paint = json!({"base":{"color":"#ff0000"},"layers":[{
+        "kind":"fill","id":"a","materialId":"source","visible":true,"opacity":0.85,
+        "channels":{"color":false,"roughness":true,"metallic":true,"height":true,"ao":true,"alpha":true},
+        "channelBlend":{"height":"multiply","roughness":"screen"},"maskEnabled":true,"maskBase":0.6
+    }]});
+    let mut stack = Stack::prepare(
+        serde_json::from_value(paint).unwrap(), &IndexMap::new(), None,
+        HashMap::from([("source".to_owned(), graph)]), DocumentRasters::default(),
+        StackOptions { side: 256, current: "original", inspect: None, isolated: None }, None,
+    ).unwrap();
+    let layer = stack.layers.iter_mut().flatten().next().unwrap();
+    layer.anchor_channels = 0b1111_1000;
+    layer.input_only = true;
+    let tile = TileCoordinates {
+        side: 256, grid: true, uv: &[[0., 0.]; 4], ids: &[0, 1, 2, 3],
+        texels: &[0, 1, 2, 3], surface: None, start: 0, filter_band: None,
+        mask_coordinates: RefCell::default(), anchors: RefCell::default(), below: RefCell::default(),
+    };
+    let mut result = [[0.75; 14]; 4];
+    let mut scratch = [[0.; 14]; 4];
+    layer.apply_raw(&mut result, &tile, &mut scratch, &mut [0; 4]).unwrap();
+    assert_eq!(result, [[0.75; 14]; 4]);
+    let published = tile.anchors.borrow();
+    let extra = &published["a"].extra;
+    assert_eq!(extra.iter().flatten().count(), 5);
+    for (idx, fill) in layer.channels.iter().filter_map(|f| f.anchor_sample(layer.anchor_channels)) {
+        let mut single = [[0.; 14]; 4];
+        layer.apply_fill(&mut single, &tile, &mut scratch, &mut [0; 4], std::slice::from_ref(&fill)).unwrap();
+        let expected = single.map(|v| v[fill.blend.column]);
+        assert_eq!(extra[idx].as_deref(), Some(expected.as_slice()));
     }
 }
 
