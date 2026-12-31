@@ -327,3 +327,41 @@ test('replacing a clip keeps the previous deformation budget without reading its
   assert.equal(paint.animation,old);
   assert.throws(()=>applyProjectRender({}, {op:'animation',clip}),/超过本机预算/);
 });
+
+test('cold animation receipts must reproduce every field of the committed project',async()=>{
+  const {isDeepStrictEqual}=await import('node:util');
+  const {trackReceipt,mergeTrackReceipt}=await import('../public/animation-receipt.mjs');
+  const camera={kind:'camera',target:'view',keys:[key(1),key(2)]};
+  const other={kind:'opacity',target:'ink',keys:[{frame:1,values:[.8],interpolation:'linear'}]};
+  const animation={start:1,end:4,fps:24,tracks:[camera,other],preview:[1,3]};
+  const before={id:'x',revision:2,paint:{animation,layers:[{id:'a'}]}};
+  const keyPatch=[{kind:'camera',target:'view',keys:[key(3)]}];
+  const small=structuredClone({...before,revision:3});
+  applyProjectRender(small.paint,{op:'animationPatch',patch:keyPatch});
+  let compared=false;
+  assert.equal(trackReceipt(before,small,keyPatch,()=>{compared=true;return true;}),undefined);
+  assert.equal(compared,false);
+  other.keys=Array.from({length:8192},(_,i)=>({frame:i+1,values:[.8],interpolation:'linear'}));
+  for(const patch of [keyPatch,[{kind:'camera',target:'view',flag:'muted',value:true}],{timing:{end:10,preview:null}}]){
+    const after=structuredClone({...before,revision:3,updated:'now'});
+    applyProjectRender(after.paint,{op:'animationPatch',patch});
+    const receipt=trackReceipt(before,after,patch,isDeepStrictEqual);
+    assert.ok(receipt?.animationTiming||receipt?.animationTracks?.length===1);
+    assert.deepEqual(mergeTrackReceipt(before,receipt),after);
+    assert.equal(trackReceipt(before,after),undefined);
+    for(const mutate of [
+      doc=>doc.paint.layers[0].id='b',doc=>doc.paint.animation.fps=30,
+      doc=>doc.paint.animation.tracks[1].locked=true,doc=>doc.paint.animation.tracks.reverse(),
+      doc=>doc.revision++,doc=>doc.id='other'
+    ]){
+      const changed=structuredClone(after);
+      mutate(changed);
+      assert.equal(trackReceipt(before,changed,patch,isDeepStrictEqual),undefined);
+    }
+  }
+  const after=structuredClone({...before,revision:3,updated:'now'});
+  applyProjectRender(after.paint,{op:'animationPatch',patch:keyPatch});
+  for(const patch of [[{...keyPatch[0],target:'missing'}],[null],{timing:{unknown:1}}])
+    assert.equal(trackReceipt(before,after,patch,isDeepStrictEqual),undefined);
+  assert.equal(trackReceipt(before,after,keyPatch,()=>{throw Error('unavailable');}),undefined);
+});

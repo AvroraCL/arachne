@@ -2,6 +2,7 @@ import {enableRenderReuse,stopRenderReuse} from './render-browser.mjs';
 import {textFonts} from './public/image-text-style.mjs';
 import {drawingUsage} from './public/drawing-links.mjs';
 import {sendWorkerBVH} from './vendor-bvh.mjs';
+import {isDeepStrictEqual} from 'node:util';
 import {trackReceipt} from './public/animation-receipt.mjs';
 import {blockDigest} from './drawing-block-digest.mjs';
 import {drawingReceipt} from './public/drawing-receipt.mjs';
@@ -1030,7 +1031,7 @@ const server=http.createServer(async(req,res)=>{
         }
         if(scenePatch&&b.operations[0].op==='animationPatch'&&b.strokeRequestId===undefined&&
             url.searchParams.get('receipt')==='animation'){
-          const receipt=trackReceipt(doc,result);
+          const receipt=trackReceipt(doc,result,b.operations[0].patch,isDeepStrictEqual);
           if(receipt){send(res,200,receipt);return;}
         }
         if(scenePatch&&b.operations[0].op==='environmentPatch'&&b.strokeRequestId===undefined&&

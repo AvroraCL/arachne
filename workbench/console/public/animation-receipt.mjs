@@ -13,20 +13,40 @@ export function timingDelta(before,after){
 }
 
 // Only a previously validated patch shares track references with the
-// borrowed snapshot. A cold load or structural change gets a full reply.
-export function trackReceipt(before,after){
+// borrowed snapshot. Structural changes always need the full reply.
+export function trackReceipt(before,after,patch,verify){
   const a=before.paint.animation,b=after.paint.animation;
   if(!a||!b||a.tracks.length!==b.tracks.length||after.revision!==before.revision+1)return;
+  const reply={id:after.id,updated:after.updated,revision:after.revision};
   const timing=timingDelta(a,b);
-  if(timing)return {id:after.id,updated:after.updated,revision:after.revision,animationTiming:timing};
+  if(timing)return {...reply,animationTiming:timing};
   const tracks=[];
   for(const [i,t] of b.tracks.entries()){
     if(t===a.tracks[i])continue;
     if(t.target!==a.tracks[i].target||t.kind!==a.tracks[i].kind)return;
     tracks.push([i,t]);
   }
-  if(!tracks.length||tracks.length===a.tracks.length)return;
-  return {id:after.id,updated:after.updated,revision:after.revision,animationTracks:tracks};
+  if(tracks.length<a.tracks.length)return tracks.length?{...reply,animationTracks:tracks}:undefined;
+
+  // Cold validation replaces every track. Use the request only to pick
+  // candidate fields from the committed result and replay them before
+  // replying. Any other change, including normalization, needs a full reply.
+  // The same density cutoff as motionWindow keeps small edits off the
+  // whole-document comparison path.
+  if(!verify||b.tracks.reduce((n,t)=>n+t.keys.length,0)<8192)return;
+  if(Array.isArray(patch)){
+    if(!patch.length||patch.length>=tracks.length||patch.some(t=>typeof t?.kind!=='string'||typeof t.target!=='string'))return;
+    const wanted=new Set(patch.map(t=>t.kind+'/'+t.target));
+    reply.animationTracks=tracks.filter(([,t])=>wanted.has(t.kind+'/'+t.target));
+    if(reply.animationTracks.length!==patch.length)return;
+  }else if(patch?.timing){
+    reply.animationTiming={};
+    for(const k of timingFields)if(Object.hasOwn(patch.timing,k))reply.animationTiming[k]=b[k]??null;
+    if(!Object.keys(reply.animationTiming).length)return;
+  }else return;
+  try{
+    if(verify(mergeTrackReceipt(before,reply),after))return reply;
+  }catch{/* The write already succeeded. Send the complete document. */}
 }
 export function mergeTrackReceipt(doc,reply){
   const old=doc.paint.animation;
