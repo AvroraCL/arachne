@@ -18,7 +18,7 @@ struct DraftLayout {
 #[derive(Default)]
 struct PoseWriter {
     layout: Value,
-    plan: Option<(Option<DraftLayout>, PackedPlayback)>,
+    plan: Option<(Option<DraftLayout>, bool, PackedPlayback)>,
 }
 impl Preview {
     pub(crate) fn open(bytes: &[u8]) -> Option<Self> {
@@ -145,11 +145,16 @@ impl Preview {
 
 impl PoseWriter {
     fn sample(&mut self, c: &Clip, frame: f64, draft: Option<DraftLayout>) -> Option<Vec<u8>> {
-        if let Some((layout, plan)) = &mut self.plan {
-            if *layout == draft {
-                return Some(plan.sample(c, frame));
+        // The first cut can add a camera or remove its aim metadata.
+        // Further cuts change values only, including on backward seeks.
+        let camera = c.camera_at(frame);
+        let cut = camera.is_some();
+        if let Some((layout, prior_cut, plan)) = &mut self.plan {
+            if *layout == draft && *prior_cut == cut {
+                return Some(plan.sample(c, frame, camera));
             }
         }
+        self.plan = None;
         let mut pose = c.sample(frame);
         // LE u32 metadata offset, LE doubles, optional changed JSON layout.
         // Carry the extra fields verbatim (including camera cuts and parents).
@@ -184,10 +189,7 @@ impl PoseWriter {
             serde_json::to_writer(&mut bytes, &pose).ok()?;
             self.layout = pose;
         }
-        // Cuts can add a row or remove aim metadata from the wire layout.
-        if !c.markers.iter().any(|m| m.camera.is_some()) {
-            self.plan = PackedPlayback::prepare(c).map(|plan| (draft, plan));
-        }
+        self.plan = PackedPlayback::prepare(c, cut).map(|plan| (draft, cut, plan));
         Some(bytes)
     }
 }

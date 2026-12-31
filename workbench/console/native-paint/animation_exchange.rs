@@ -172,7 +172,7 @@ impl PackedPlayback {
             })
             .collect();
         for frame in frames {
-            self.evaluate(clip, frame as f64);
+            self.evaluate(clip, frame as f64, clip.camera_at(frame as f64));
             for (source, out) in sources.iter().zip(channels.iter_mut()) {
                 match *source {
                     Source::Bone(i) => {
@@ -231,7 +231,7 @@ impl Clip {
         {
             return Err("烘焙帧范围无效".into());
         }
-        PackedPlayback::prepare(self)
+        PackedPlayback::prepare(self, false)
             .ok_or("动画烘焙数据异常")?
             .bake(self, start..start + count)
     }

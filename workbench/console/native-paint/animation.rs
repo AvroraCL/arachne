@@ -490,38 +490,44 @@ impl Clip {
             .iter()
             .filter(move |t| !t.muted && (!solo || t.solo))
     }
-    fn sampled_rows(&self, frame: f64, solo: bool) -> (Vec<Vec<f64>>, bool) {
-        let cut = self
-            .markers
+    fn implicit_camera(&self, solo: bool) -> bool {
+        !solo && !self.tracks.iter().any(|t| t.kind == "camera")
+    }
+
+    fn camera_at(&self, frame: f64) -> Option<&[f64]> {
+        self.markers
             .iter()
             .filter(|m| m.camera.is_some() && m.frame as f64 <= frame)
             .max_by_key(|m| m.frame)
-            .and_then(|m| m.camera.as_ref());
+            .and_then(|m| m.camera.as_deref())
+    }
+
+    fn sampled_rows(&self, frame: f64, solo: bool, cut: Option<&[f64]>) -> Vec<Vec<f64>> {
         let active = self.active_tracks(solo);
         let mut rows: Vec<_> = active
             .clone()
             .map(|t| match cut {
-                Some(camera) if t.kind == "camera" => camera.clone(),
+                Some(camera) if t.kind == "camera" => camera.to_vec(),
                 _ => t.at(frame),
             })
             .collect();
-        if let Some(camera) = cut.filter(|_| !solo && !self.tracks.iter().any(|t| t.kind == "camera"))
-        {
-            rows.push(camera.clone());
+        if let Some(camera) = cut.filter(|_| self.implicit_camera(solo)) {
+            rows.push(camera.to_vec());
         }
         self.compose(frame, &mut rows, active);
-        (rows, cut.is_some())
+        rows
     }
 
     pub fn sample(&self, frame: f64) -> Value {
         let solo = self.tracks.iter().any(|t| t.solo);
-        let (rows, cut) = self.sampled_rows(frame, solo);
+        let cut = self.camera_at(frame);
+        let rows = self.sampled_rows(frame, solo, cut);
         let mut result = Vec::with_capacity(rows.len());
         let mut rows = rows.into_iter();
         for (t, values) in self.active_tracks(solo).zip(rows.by_ref()) {
             let mut v =
                 json!({"kind":t.kind,"target":t.target,"parent":t.parent,"values":values});
-            if t.kind == "camera" && !cut {
+            if t.kind == "camera" && cut.is_none() {
                 if let Some(aim) = &t.aim {
                     v["aim"] = json!(aim);
                 }
@@ -782,10 +788,17 @@ impl Track {
         }
     }
     fn packed(&self, frame: f64) -> Vec<f64> {
+        let mut out = vec![0.; self.keys[0].values.len()];
+        self.packed_into(frame, &mut out);
+        out
+    }
+
+    fn packed_into(&self, frame: f64, out: &mut [f64]) {
         let n = self.keys.partition_point(|k| k.frame as f64 <= frame);
         let a = &self.keys[n.saturating_sub(1)];
         if n == 0 || n == self.keys.len() || a.interpolation == "step" || frame == a.frame as f64 {
-            return a.values.clone();
+            out.copy_from_slice(&a.values);
+            return;
         }
         let b = &self.keys[n];
         let u = (frame - a.frame as f64) / f64::from(b.frame - a.frame);
@@ -799,22 +812,18 @@ impl Track {
             }
             _ => u,
         };
-        let mut out: Vec<_> = a
-            .values
-            .iter()
-            .zip(&b.values)
-            .map(|(x, y)| x + (y - x) * w)
-            .collect();
+        for (dst, (x, y)) in out.iter_mut().zip(a.values.iter().zip(&b.values)) {
+            *dst = x + (y - x) * w;
+        }
         if self.kind == "camera" {
             if a.interpolation == "orbit" {
-                orbit(&a.values, &b.values, w, &mut out);
+                orbit(&a.values, &b.values, w, out);
             }
             out[11] = a.values[11];
-            if !valid("camera", &out) {
-                return a.values.clone();
+            if !valid("camera", out) {
+                out.copy_from_slice(&a.values);
             }
         }
-        out
     }
 }
 #[cfg(test)]

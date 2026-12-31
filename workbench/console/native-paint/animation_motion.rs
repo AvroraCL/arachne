@@ -203,7 +203,7 @@ impl Clip {
             .collect();
         // A cut can append a camera after the authored rows. It does not
         // exist before the first cut, so callers must still check the index.
-        if !solo && !self.tracks.iter().any(|t| t.kind == "camera") {
+        if self.implicit_camera(solo) {
             slots.insert(("camera", "view"), slots.len());
         }
         let mut strips: Vec<_> = self
@@ -652,6 +652,7 @@ impl Bone {
 #[cfg(target_arch = "wasm32")]
 pub(super) struct PackedPlayback {
     solo: bool,
+    camera: Option<usize>,
     tracks: Vec<(usize, usize)>,
     joints: Vec<(usize, bool)>,
     parents: Vec<Option<usize>>,
@@ -662,7 +663,7 @@ pub(super) struct PackedPlayback {
 
 #[cfg(target_arch = "wasm32")]
 impl PackedPlayback {
-    pub(super) fn prepare(clip: &Clip) -> Option<Self> {
+    pub(super) fn prepare(clip: &Clip, cut: bool) -> Option<Self> {
         let indices: HashMap<_, _> = clip
             .bones
             .iter()
@@ -693,6 +694,12 @@ impl PackedPlayback {
             }
             size += track.keys.first()?.values.len();
         }
+        // A marker without an authored camera inserts one row after the
+        // tracks, before the unkeyed joints. Baking needs no camera output.
+        let camera = (cut && clip.implicit_camera(solo)).then(|| {
+            size += 12;
+            size - 12
+        });
         let joints = offsets
             .into_iter()
             .map(|slot| match slot {
@@ -708,6 +715,7 @@ impl PackedPlayback {
         goals.sort_unstable_by_key(|&(joint, _)| joint);
         Some(Self {
             solo,
+            camera,
             tracks,
             joints,
             parents: clip
@@ -721,17 +729,28 @@ impl PackedPlayback {
         })
     }
 
-    fn evaluate(&mut self, clip: &Clip, frame: f64) {
+    fn evaluate(&mut self, clip: &Clip, frame: f64, cut: Option<&[f64]>) {
         if clip.layered() {
             // A cut can supply a temporary camera source to drivers.
-            let (rows, _) = clip.sampled_rows(frame, self.solo);
-            for (&(_, offset), row) in self.tracks.iter().zip(rows) {
+            let rows = clip.sampled_rows(frame, self.solo, cut);
+            let offsets = self.tracks.iter().map(|&(_, offset)| offset).chain(self.camera);
+            for (offset, row) in offsets.zip(rows) {
                 self.values[offset..offset + row.len()].copy_from_slice(&row);
             }
         } else {
             for &(index, offset) in &self.tracks {
-                let row = clip.tracks[index].at(frame);
-                self.values[offset..offset + row.len()].copy_from_slice(&row);
+                let track = &clip.tracks[index];
+                let row = &mut self.values[offset..offset + track.keys[0].values.len()];
+                if let Some(camera) = cut.filter(|_| track.kind == "camera") {
+                    row.copy_from_slice(camera);
+                } else if track.packed_only && track.modifiers.is_empty() {
+                    track.packed_into(frame, row);
+                } else {
+                    row.copy_from_slice(&track.at(frame));
+                }
+            }
+            if let Some((offset, camera)) = self.camera.zip(cut) {
+                self.values[offset..offset + camera.len()].copy_from_slice(camera);
             }
         }
         self.matrices.clear();
@@ -757,8 +776,8 @@ impl PackedPlayback {
         }
     }
 
-    pub(super) fn sample(&mut self, clip: &Clip, frame: f64) -> Vec<u8> {
-        self.evaluate(clip, frame);
+    pub(super) fn sample(&mut self, clip: &Clip, frame: f64, cut: Option<&[f64]>) -> Vec<u8> {
+        self.evaluate(clip, frame, cut);
         let size = 4 + self.values.len() * 8;
         let mut bytes = Vec::with_capacity(size);
         bytes.extend_from_slice(&(size as u32).to_le_bytes());

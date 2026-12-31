@@ -346,3 +346,29 @@ test('mirrored FK keys reflect the final pose for local, parent and rolled joint
     }
   }
 });
+
+test('camera cuts retain pose layout, implicit joints and drivers across forward and backward seeks',async()=>{
+  const {liveMotion}=await import('../public/paint-delivery-options.mjs');
+  const fk={kind:'bone',target:upper.id,keys:[key(1,1,0,0,0,0,0),key(20,2,0,1,30,0,0)]};
+  const camera={kind:'camera',target:'view',aim:'a',keys:[key(1,2,0,3,0,0,0,0,1,0,45,2,0)]};
+  const markers=[{name:'A',frame:4,camera:[5,0,3,0,0,0,0,1,0,35,2,0]},
+    {name:'B',frame:12,camera:[6,0,1,0,0,0,0,1,0,40,2,1]}];
+  const driver={sourceKind:'camera',source:'view',sourceIndex:0,expression:'x / 2',
+    kind:'bone',target:upper.id,index:0,muted:false};
+  const aim={...driver,sourceKind:'bone',source:upper.id,kind:'camera',target:'view'};
+  for(const tracks of [[fk],[camera,fk],[{...camera,muted:true},fk],[{...fk,solo:true}]]){
+    for(const drivers of [[],[driver],[aim]]){
+      const source={...clip,tracks,markers,drivers};
+      const live=liveMotion(source);
+      try{
+        for(const frame of [1,2,3.99,4,4.01,8.5,11.99,12,12.01,13,5,2,1,14,25,25,1,25])
+          assert.deepEqual(live.sample(frame),sampleAnimation(source,frame));
+        if(!drivers.length){
+          const draft={...fk,keys:[key(8,0,0,1,0,45,0)]};
+          const applied={...source,tracks:[...tracks.filter(t=>t.kind!=='bone'),draft]};
+          for(const frame of [8,14,3,2])assert.deepEqual(live.sample(frame,draft),sampleAnimation(applied,frame));
+        }
+      }finally{live.close();}
+    }
+  }
+});
