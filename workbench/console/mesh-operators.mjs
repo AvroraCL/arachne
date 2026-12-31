@@ -5,7 +5,7 @@ import {blendData,tangentTransform,reversedShellFaces,copiedRigRow} from './mesh
 import {capacity,planMeshFaces,reserveEditUV,allocateEditUV,projectEditFaces} from './public/uv-selection-geometry.mjs';
 import {Matrix4,Vector2,Vector3} from 'three';
 import {bevelEdges} from './mesh-bevel.mjs';
-import {boundary,edgeKey,polygonNormal,triangles} from './mesh-glb.mjs';
+import {boundary,edgeKey,survivingMarks,polygonNormal,triangles} from './mesh-glb.mjs';
 
 function distance(value){
   if(!Number.isFinite(value)||Math.abs(value)<0.000001||Math.abs(value)>1e7)throw Error('请输入有效的非零距离（毫米）');
@@ -744,16 +744,9 @@ function surfaceEdit(mesh,op){
   const fields=['seams','sharpEdges'].filter(field=>mesh[field]?.length);
   const origins=fields.length?new Map():null;
   const result=cutting?bevel(mesh,op,origins):region(mesh,op,null,origins);
-  for(const field of fields){
-    const source=new Set(mesh[field].map(([a,b])=>edgeKey(a,b))),marks=new Map();
-    for(const [row,face] of mesh.faces){
-      if(cutting&&row>=first)continue;
-      for(const [i,c] of face.entries()){
-        const a=c.id,b=face[(i+1)%face.length].id;
-        if(source.has(edgeKey(origins.get(a)??a,origins.get(b)??b)))marks.set(edgeKey(a,b),[a,b]);
-      }
-    }
-    mesh[field]=[...marks.values()];
+  if(origins){
+    const marks=survivingMarks(mesh,origins,cutting?first:Infinity);
+    for(const field of fields)mesh[field]=marks[field];
   }
   return result;
 }

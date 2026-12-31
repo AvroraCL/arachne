@@ -743,3 +743,20 @@ test('锁轴挤出使用世界方向，翻转薄板的封闭体仍朝外',async(
   await assert.rejects(edit(bytes,{type:'extrude',triangles:[0],axis:'X',mm:10}),/平行/);
   await assert.rejects(edit(bytes,{type:'extrude',triangles:[0],axis:'invalid',mm:10}),/挤出轴/);
 });
+
+test('倒角只在两侧延续接缝和锐边，重开时保留未编辑壳体的独立标记',async()=>{
+  const file=unpack(cube()),mesh=loadPart(file,0),out=writer(file.doc,file.bin);
+  const faces=new Map(),seams=[];
+  for(let i=0;i<12;i++){
+    const start=faces.size;
+    for(const face of mesh.faces.values())faces.set(faces.size,face.map(c=>({
+      ...c,id:c.id+i*mesh.nextVertex,p:c.p.clone().setX(c.p.x+3*i)
+    })));
+    seams.push(faces.get(start).slice(0,2).map(c=>c.id));
+  }
+  file.doc.meshes[0].primitives=[encodeMesh({...mesh,faces,seams,sharpEdges:[seams[0]]},out)];
+  const bytes=out.finish(),before=part(bytes),edge=before.seams[0].map(id=>before.renderIds.indexOf(id));
+  const after=part((await edit(bytes,{type:'bevel',mm:40,segments:5,edge})).bytes);
+  assert.equal(after.seams.length,13);
+  assert.deepEqual(after.sharpEdges,after.seams.slice(0,2));
+});

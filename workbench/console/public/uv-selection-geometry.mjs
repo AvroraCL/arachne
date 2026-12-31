@@ -3407,6 +3407,42 @@ export function editBoundary(faces){
   return rim;
 }
 
+// Intersect authored seams and sharp edges with one ordered traversal.
+// Consume only compacted hits, before the shared scratch buffer is reused.
+export function visitMarkedEdges(mesh,origins,limit,visit){
+  if(!kernel?.edit_marked_edges||mesh.faces.size<64)return false;
+  const seams=mesh.seams??[],sharp=mesh.sharpEdges??[],parents=origins?.size??0;
+  const input=parents+seams.length+sharp.length;
+  let count=0;
+  for(const [id,face] of mesh.faces)if(id<limit)count+=face.length;
+  if(!count||Math.max(input,count)>capacity.triangles*3)return false;
+  // Reuse the source table across chunks. Keep the batch proportional to
+  // that table so rebuilding its lookup maps remains linear in edge count.
+  const batch=Math.min(count,Math.max(65536,4*input));
+  const ptr=coordinates(input+batch+Math.ceil(batch/8)).byteOffset;
+  const masks=ptr+8*(input+batch);
+  const rows=()=>new Uint32Array(kernel.memory.buffer,ptr,2*(input+batch));
+  let pairs=rows(),k=0;
+  for(const list of [origins??[],seams,sharp])for(const [a,b] of list){
+    if((a>>>0)!==a||(b>>>0)!==b)return false;
+    pairs[k++]=a;pairs[k++]=b;
+  }
+  function flush(){
+    const n=kernel.edit_marked_edges(ptr,parents,seams.length,sharp.length,k/2-input,masks);
+    pairs=rows();k=2*input;
+    const flags=new Uint8Array(kernel.memory.buffer,masks,n);
+    for(let i=0,j=k;i<n;i++,j+=2)visit(pairs[j],pairs[j+1],flags[i]);
+  }
+  for(const [id,face] of mesh.faces)if(id<limit)for(let i=0;i<face.length;i++){
+    const a=face[i].id;
+    if((a>>>0)!==a)return false;
+    pairs[k++]=a;pairs[k++]=face[(i+1)%face.length].id;
+    if(k===pairs.length)flush();
+  }
+  if(k>2*input)flush();
+  return true;
+}
+
 export function editVertexIds(xyz){
   if(!xyz.length||xyz.length%3)throw Error("网格坐标数量无效");
   const count=xyz.length/3;

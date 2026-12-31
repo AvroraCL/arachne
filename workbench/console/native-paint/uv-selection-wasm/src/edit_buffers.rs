@@ -245,3 +245,66 @@ fn ordered_half_edges_reject_winding_and_non_manifold_conflicts() {
     assert!(!valid(&mut [[0, 4], [0, 4]]));
     assert!(!valid(&mut [[4, 0], [0, 4], [0, 4]]));
 }
+
+/// Select marked half-edges in one pass. Match the parent endpoints but
+/// return the actual oriented IDs so both rails of a seam can survive.
+///
+/// # Safety
+/// Buffer holds consecutive origin, seam, sharp and directed edge pairs.
+/// The separate mask buffer holds one writable byte per directed edge.
+#[no_mangle]
+pub unsafe extern "C" fn edit_marked_edges(
+    buffer: *mut [u32; 2],
+    parents: usize,
+    seams: usize,
+    sharp: usize,
+    count: usize,
+    masks: *mut u8,
+) -> usize {
+    let pairs = unsafe { slice::from_raw_parts_mut(buffer, parents + seams + sharp + count) };
+    let masks = unsafe { slice::from_raw_parts_mut(masks, count) };
+    let (input, edges) = pairs.split_at_mut(parents + seams + sharp);
+    let (origins, marks) = input.split_at(parents);
+    let source: HashMap<_, _> = origins.iter().map(|&[id, parent]| (id, parent)).collect();
+    let key = |[a, b]: [u32; 2]| [a.min(b), a.max(b)];
+    let mut fields = HashMap::with_capacity(marks.len());
+    for (i, &pair) in marks.iter().enumerate() {
+        *fields.entry(key(pair)).or_insert(0u8) |= if i < seams { 1 } else { 2 };
+    }
+    let mut n = 0;
+    for i in 0..edges.len() {
+        let pair = edges[i];
+        let original = pair.map(|v| *source.get(&v).unwrap_or(&v));
+        if let Some(&mask) = fields.get(&key(original)) {
+            edges[n] = pair;
+            masks[n] = mask;
+            n += 1;
+        }
+    }
+    n
+}
+
+#[test]
+fn marked_half_edges_follow_exact_origins_and_keep_orientation() {
+    let mut pairs = [
+        [10, 2],
+        [11, 4], // origins
+        [2, 4],
+        [2, 0], // seams
+        [4, 2],
+        [4, 5], // sharp
+        [10, 11],
+        [11, 12],
+        [11, 10],
+        [2, 0],
+        [5, 11],
+        [4, 2],
+    ];
+    let mut masks = [0; 6];
+    let n = unsafe { edit_marked_edges(pairs.as_mut_ptr(), 2, 2, 2, 6, masks.as_mut_ptr()) };
+    assert_eq!(
+        &pairs[6..6 + n],
+        &[[10, 11], [11, 10], [2, 0], [5, 11], [4, 2]]
+    );
+    assert_eq!(&masks[..n], &[3, 3, 1, 2, 3]);
+}

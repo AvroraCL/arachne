@@ -1,6 +1,6 @@
 import {readCornerData,writeCornerData} from './mesh-corner-data.mjs';
 import {getHeapStatistics} from 'node:v8';
-import {capacity,recommendedCapacity,editBoundary,editVertexIds,packEditTriangles,reserveEditUV} from './public/uv-selection-geometry.mjs';
+import {capacity,recommendedCapacity,visitMarkedEdges,editBoundary,editVertexIds,packEditTriangles,reserveEditUV} from './public/uv-selection-geometry.mjs';
 import {Matrix4,Quaternion,ShapeUtils,Vector2,Vector3} from 'three';
 
 export function unpack(bytes){
@@ -121,6 +121,31 @@ export function triangles(face){
   return tris;
 }
 export const edgeKey=(a,b)=>a<b?a+','+b:b+','+a;
+// Edits keep the last orientation of each surviving rail. GLB extras use
+// the first orientation in render order, after resolving each material slot.
+export function survivingMarks(mesh,origins,limit=Infinity){
+  const seams=new Map(),sharp=new Map();
+  function visit(a,b,mask){
+    const key=edgeKey(a,b);
+    if((mask&1)&&(origins||!seams.has(key)))seams.set(key,[a,b]);
+    if((mask&2)&&(origins||!sharp.has(key)))sharp.set(key,[a,b]);
+  }
+  if(!visitMarkedEdges(mesh,origins,limit,visit)){
+    seams.clear();sharp.clear();
+    const source=new Map();
+    for(const [field,flag] of [['seams',1],['sharpEdges',2]])for(const [a,b] of mesh[field]??[]){
+      const key=edgeKey(a,b);
+      source.set(key,(source.get(key)??0)|flag);
+    }
+    for(const [row,face] of mesh.faces)if(row<limit)for(let i=0;i<face.length;i++){
+      const a=face[i].id,b=face[(i+1)%face.length].id;
+      const mask=source.get(edgeKey(origins?.get(a)??a,origins?.get(b)??b));
+      if(mask)visit(a,b,mask);
+    }
+  }
+  return {seams:[...seams.values()],sharpEdges:[...sharp.values()]};
+}
+
 export function reserveOriginalUV(file,part,cells,key='TEXCOORD_0'){
   if(part.attributes[key]==null)return;
   const read=(id,type)=>accessorRange(file.doc,id,type,file.bin.length).flatValues(file.bin);
@@ -261,14 +286,11 @@ export function encodeMesh(mesh,out){
   }
   if(!p.length||p.length>capacity.faces*12)throw Error('几何结果为空或超出本机渲染顶点预算');
   const extras={arachneFaceGroups:groups};
-  for(const [name,edges] of [['arachneSharpEdges',mesh.sharpEdges],['arachneSeams',mesh.seams]]){
-    if(!edges)continue;
-    const marked=new Set(edges.map(([a,b])=>edgeKey(a,b)));
-    extras[name]=[];
-    for(const face of mesh.faces.values())face.forEach((c,i)=>{
-      const d=face[(i+1)%face.length];
-      if(marked.delete(edgeKey(c.id,d.id)))extras[name].push([first.get(c.id),first.get(d.id)]);
-    });
+  if(mesh.sharpEdges||mesh.seams){
+    const marks=mesh.sharpEdges?.length||mesh.seams?.length?survivingMarks(mesh):mesh;
+    const rows=edges=>edges.map(([a,b])=>[first.get(a),first.get(b)]);
+    if(mesh.sharpEdges)extras.arachneSharpEdges=rows(marks.sharpEdges);
+    if(mesh.seams)extras.arachneSeams=rows(marks.seams);
   }
   const extra=writeCornerData(mesh,out),targets=[];
   for(const [name,id] of Object.entries(extra)){
