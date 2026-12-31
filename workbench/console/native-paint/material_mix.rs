@@ -181,6 +181,24 @@ impl FillBlend {
     ) {
         assert_eq!(alpha.len(), ids.len());
         assert_eq!(values.len(), C * ids.len());
+        // Plain RGB strokes already have typed, premultiplied rows. Read them
+        // directly when there is no anchor to publish. Keep normalization and
+        // per-level rounding in f32 before the final f64 blend.
+        if C == 3 && self.mode == NORMAL && !input_only
+            && anchors.coverage.is_none() && anchors.luminance.is_none()
+        {
+            let rows = values.as_chunks::<C>().0;
+            for (i, (&id, &coverage)) in ids.iter().zip(weights).enumerate() {
+                let alpha = alpha[i];
+                let ink = if alpha > 0. { rows[i].map(|v| v / alpha) } else { [0.; C] };
+                let ink = apply_levels(ink, &self.levels, |v| v as f32);
+                let weight = coverage * self.opacity * f64::from(alpha);
+                if weight > 0. { written[id as usize] = 1; }
+                let backdrop = &mut target[id as usize][self.column..self.column + C];
+                mix(backdrop, ink.map(f64::from), weight);
+            }
+            return;
+        }
         let samples = |values: &[f32], stride: usize| GraphSamples {
             samples: values.as_ptr().cast(), row_stride: stride as isize * 4, channel_stride: 4, kind: 0,
         };
@@ -840,6 +858,36 @@ pub unsafe extern "C" fn arachne_mix_material_layer_v1(
 #[cfg(test)]
 mod fill_tests {
     use super::*;
+
+    #[test]
+    fn plain_strokes_match_anchor_replay_with_repeated_and_transparent_samples() {
+        fn verify<const C: usize>(column: usize) {
+            let mut blend = FillBlend::new(column, 0.713, "normal", None).unwrap();
+            let ids = [3, 1, 3, 4, 2, 3, 3, 0];
+            let weights = [0.74, 0., 0.6, 1.0, 0.01, 0., 1., 0.15];
+            let alpha = [0.5, 1., 0.8, 0., 0.32, -0., 0.7, 0.01];
+            let values = std::array::from_fn::<_, 8, _>(|i| {
+                std::array::from_fn::<_, C, _>(|j| alpha[i] * ((i + j * 3) % 11) as f32 / 11.)
+            });
+            for _ in 0..3 {
+                let render = |mut anchors: PaintAnchors| {
+                    let mut pixels = [[0.14; WIDTH]; 5];
+                    let mut written = [0, 1, 0, 0, 0];
+                    blend.apply_stroke::<C>(&mut pixels, &mut written, &ids, &weights,
+                        &alpha, values.as_flattened(), &mut anchors, false);
+                    (pixels.map(|p| p.map(f32::to_bits)), written)
+                };
+                assert_eq!(render(PaintAnchors::default()), render(PaintAnchors {
+                    coverage: Some(vec![0.; 5]), ..Default::default()
+                }));
+                blend.levels.push((Levels {
+                    black: 0.02, white: 0.97, gamma: 1.34, low: 0.01, high: 0.79,
+                }, 0.785));
+            }
+        }
+        verify::<3>(6);
+        verify::<3>(0);
+    }
 
     #[test]
     fn varying_normal_fills_match_generic_mix_at_repeated_and_masked_pixels() {
