@@ -1325,7 +1325,7 @@ const newProjectFromTemplate=setupProjectFiles({
     await load(project.id,{initialLayer:projectTemplate==='texture'?project.paint.layers.at(-1)?.id:undefined});
   },error),
   restore:(archive,error)=>run(async()=>{
-    const response=await fetch('/api/projects/paint-import',{method:'POST',
+    const response=await fetch('/api/projects/paint-import?receipt=1',{method:'POST',
       headers:{'Content-Type':'application/zip'},body:archive});
     const project=await responseJson(response);
     await load(project.id);

@@ -2577,7 +2577,7 @@ export async function prepareLinkedMaterialFiles(source,stage,assets,fonts,reuse
 export async function inspectPaint(archive){
   return JSON.parse(await runPaintToolJson(['inspect-archive',archive],'工程清单无效',{maxBuffer:4*1024**2}));
 }
-export async function restorePaint(archive,scratch){
+export async function restorePaint(archive,scratch,{receiptOnly=false}={}){
   const folder=path.join(scratch,'editable');
   const {manifest,source,hasRegistration,checkedMedia}=JSON.parse(await runPaintToolJson(
     ['prepare-archive-restore',archive,folder,path.dirname(projectDir(nativeDemoProjectId))],'无法读取涂装 ZIP',{
@@ -2612,7 +2612,7 @@ export async function restorePaint(archive,scratch){
       // Large clips and 4K skies stay in the private directory between the two
       // native steps. Their digest must match before publishing the copy.
       restoredPaintSource:checkedMedia||manifest.composition||Object.keys(assets).length?folder:undefined,
-      restoreCheck:{geometry,scene,glbSource,checkedMedia}
+      restoreCheck:{geometry,scene,glbSource,checkedMedia,receiptOnly}
     });
   };
   if(source)return restore(source);

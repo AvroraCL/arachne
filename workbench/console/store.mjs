@@ -559,6 +559,6 @@ export async function forkProject(sourceId,snapshot,name,{prepareAssets,copyPain
       throw error;
     }
   }
-  document.source=source;
+  if(stage||!restoreCheck?.receiptOnly)document.source=source;
   return document;
 }

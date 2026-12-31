@@ -721,6 +721,8 @@ pub fn install_registration(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SnapshotCheck {
+    #[serde(default)]
+    pub(crate) receipt_only: bool,
     geometry: Value,
     scene: Option<RegisteredScene>,
     glb_source: Option<PathBuf>,

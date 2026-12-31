@@ -39,7 +39,7 @@ async function execute(){
   }else if(request.archive){
     const dir=await fs.mkdtemp(path.join(DATA,'.open-project-'));
     try{
-      const {id,name,revision}=await restorePaint(request.archive,dir);
+      const {id,name,revision}=await restorePaint(request.archive,dir,{receiptOnly:true});
       console.log(JSON.stringify({id,name,revision}));
     }finally{await fs.rm(dir,{recursive:true,force:true})}
   }else if(request.preparedAsset){

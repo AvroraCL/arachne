@@ -23,6 +23,11 @@ test('a registered model can be reused without inheriting its project state',asy
     const restored=await restorePaint(archive,await fs.mkdtemp(path.join(store.path,'restore-')));
     assert.equal(restored.composition,undefined);
     assert.equal(restored.untitled,undefined);
+    const receipt=await restorePaint(archive,await fs.mkdtemp(path.join(store.path,'receipt-')),{receiptOnly:true});
+    const {id,name,revision,updated,paint}=read(receipt.id);
+    assert.deepEqual(receipt,{id,name,revision,updated});
+    assert.notEqual(id,restored.id);
+    assert.deepEqual(paint,restored.paint);
   });
   const created=await createPaint({sourceProjectId,name:'新涂装'});
   await t.test('new paint starts clean while Save As keeps the edited sequence',async()=>{

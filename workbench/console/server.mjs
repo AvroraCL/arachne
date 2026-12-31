@@ -229,7 +229,7 @@ function diskAllowance(dir,copies){
 const maxPaintArchive=capacity.archiveMiB*1024**2;
 const paintArchiveSizeError='工程文件不能超过 '+capacity.archiveMiB+' MiB';
 let importingPaintArchive=false;
-async function receivePaintArchive(req,inspect=false){
+async function receivePaintArchive(req,{inspect,receiptOnly}){
   if(Number(req.headers['content-length'])>maxPaintArchive)
     throw Object.assign(Error(paintArchiveSizeError),{status:413});
   if(importingPaintArchive)throw Object.assign(Error('已有涂装交付包正在导入'),{status:429});
@@ -242,7 +242,7 @@ async function receivePaintArchive(req,inspect=false){
     const error=limit<maxPaintArchive?'工程导入磁盘空间不足，请清理临时目录或工程磁盘':paintArchiveSizeError;
     if(Number(req.headers['content-length'])>limit)throw Object.assign(Error(error),{status:413});
     await stageRawUpload(req.iterator({destroyOnReturn:false}),archive,limit,error);
-    return inspect?await inspectPaint(archive):await restorePaint(archive,scratch);
+    return inspect?await inspectPaint(archive):await restorePaint(archive,scratch,{receiptOnly});
   }finally{
     try{if(scratch)await fs.promises.rm(scratch,{recursive:true,force:true});}
     finally{importingPaintArchive=false;}
@@ -464,7 +464,8 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='POST'&&['/api/projects/paint-import','/api/archive-inspect'].includes(url.pathname)){
       if(req.headers['content-type']!=='application/zip'){send(res,415,{error:'请选择涂装交付 ZIP'});return;}
       const inspect=url.pathname==='/api/archive-inspect';
-      send(res,inspect?200:201,await receivePaintArchive(req,inspect));return;
+      const receiptOnly=url.searchParams.get('receipt')==='1';
+      send(res,inspect?200:201,await receivePaintArchive(req,{inspect,receiptOnly}));return;
     }
     const layered=req.method==='POST'&&/^\/api\/projects\/([\w-]{1,100})\/paint\/image-layered$/.exec(url.pathname);
     if(layered){

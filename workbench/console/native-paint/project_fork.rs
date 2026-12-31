@@ -342,6 +342,11 @@ fn execute(projects: &Path, mut request: Request) -> Result<Fork> {
         let mut bytes = serde_json::to_vec_pretty(document).map_err(io::Error::other)?;
         bytes.push(b'\n');
         arachne_project_transaction::publish_project(projects, &stage.name, &bytes)?;
+        // Offline opening only needs the receipt. Always validate and publish
+        // the full project first, and keep drafts complete for prepareAssets.
+        if request.restore_check.is_some_and(|check| check.receipt_only) {
+            document.retain(|key, _| matches!(key.as_str(), "id" | "name" | "revision" | "updated"));
+        }
     }
     stage.directory = None;
     Ok(Fork {

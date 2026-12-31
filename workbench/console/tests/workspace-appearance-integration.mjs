@@ -252,10 +252,16 @@ async function verify(){
       await fileMenu.click();
       await page.locator('#open-paint-import').click();
       await page.locator('#paint-import-file').setInputFiles({name:'工程.'+suffix,mimeType:'application/octet-stream',buffer:await fs.readFile(archive)});
-      await page.locator('#paint-import-submit').click();
+      const [response]=await Promise.all([
+        page.waitForResponse(r=>new URL(r.url()).pathname==='/api/projects/paint-import'&&r.request().method()==='POST'),
+        page.locator('#paint-import-submit').click()
+      ]);
+      const receipt=await response.json();
+      assert.deepEqual(Object.keys(receipt).sort(),['id','name','revision','updated']);
       await page.waitForURL(url=>url.href!==previous&&url.searchParams.has('project'));
       await page.locator('#paint-import-dialog').waitFor({state:'hidden'});
       const reopened=await api('/api/projects/'+new URL(page.url()).searchParams.get('project'));
+      assert.equal(receipt.id,reopened.id);
       assert.deepEqual(reopened.paint,original.paint);
     }
     assert.deepEqual(errors,[]);
