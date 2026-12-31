@@ -35,7 +35,7 @@ fn render(
     nodes: &[scene::Node],
     params: [u32; 4],
     studio: &studio::Studio,
-    atlas: &atlas::Atlas,
+    textures: &wgpu::Buffer,
 ) -> Result<Vec<[u8; 4]>> {
     let [width, height, samples, _] = params;
     let device = &gpu.device;
@@ -64,7 +64,6 @@ fn render(
         accel.as_entire_binding()
     };
     let config = init(bytemuck::cast_slice(&params), Usage::UNIFORM);
-    let textures = atlas.upload(device)?;
     let rig = init(bytemuck::cast_slice(&studio.uniforms), Usage::STORAGE);
     let size = u64::from(width) * u64::from(height) * 16;
     let create = |usage| {
@@ -188,6 +187,29 @@ pub fn trace_frame(mut reader: impl std::io::Read, output: &Path) -> Result<()> 
     Ok(())
 }
 
+// Driver work and independent scene preparation can overlap. Always join
+// before returning (including validation errors), and keep a serial path
+// when a helper thread is not available.
+fn prepare_pair<A: Send, B>(
+    parallel: bool,
+    gpu: impl Fn() -> A + Sync,
+    cpu: impl FnOnce() -> Result<B>,
+) -> Result<(A, B)> {
+    std::thread::scope(|scope| {
+        let worker = parallel
+            .then(|| std::thread::Builder::new().spawn_scoped(scope, &gpu).ok())
+            .flatten();
+        let scene = cpu();
+        let prepared = worker.map(|job| job.join());
+        let result = scene?;
+        let ready = match prepared {
+            Some(job) => job.map_err(|_| "GPU preparation failed")?,
+            None => gpu(),
+        };
+        Ok((ready, result))
+    })
+}
+
 fn trace(
     model: &Path,
     output: &Path,
@@ -210,31 +232,47 @@ fn trace(
         return Err("preview output already exists".into());
     }
     let start = Instant::now();
-    let atlas = atlas::Atlas::new(input, files)?;
-    let texture_ms = start.elapsed().as_millis();
-    let (mut triangles, bounds) = scene::triangles(model, input, &atlas)?;
-    let studio = studio::Studio::new(input, bounds, width, height)?;
+    let requested = traversal != "bvh";
+    let parallel =
+        !files.is_null() && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1);
+    let (device, (atlas, texture_ms, mut triangles, studio)) = prepare_pair(
+        parallel,
+        || Worker::for_preview(preference(), requested),
+        || {
+            let atlas = atlas::Atlas::new(input, files)?;
+            let texture_ms = start.elapsed().as_millis();
+            let (triangles, bounds) = scene::triangles(model, input, &atlas)?;
+            let studio = studio::Studio::new(input, bounds, width, height)?;
+            Ok((atlas, texture_ms, triangles, studio))
+        },
+    )?;
     let params = [width, height, samples, bounces];
+    let primary_rays = u64::from(width) * u64::from(height) * u64::from(samples);
     let attempt = |gpu: &Worker, triangles: &mut [scene::Triangle], ray: bool| -> Result<_> {
-        let nodes = if ray {
-            Vec::new()
-        } else {
-            bvh::build(
-                triangles,
-                u64::from(width) * u64::from(height) * u64::from(samples),
-            )
-        };
+        // Each attempt needs buffers belonging to its own device. Never
+        // reuse an upload from a failed hardware ray-query attempt.
+        let (textures, nodes) = prepare_pair(
+            parallel && !ray && triangles.len() >= 8192 && atlas.byte_len() >= 1024 * 1024,
+            || atlas.upload(&gpu.device),
+            || {
+                Ok(if ray {
+                    Vec::new()
+                } else {
+                    bvh::build(triangles, primary_rays)
+                })
+            },
+        )?;
+        let textures = textures?;
         let ready = start.elapsed().as_millis();
         Ok((
-            render(gpu, triangles, &nodes, params, &studio, &atlas)?,
+            render(gpu, triangles, &nodes, params, &studio, &textures)?,
             ready,
             format!("{:?}", gpu.info.backend),
             if ray { "hardware" } else { "bvh" },
         ))
     };
-    let requested = traversal != "bvh";
     let mut retry = requested;
-    let first = Worker::for_preview(preference(), requested)
+    let first = device
         .ok_or("native GPU unavailable".into())
         .and_then(|gpu| {
             let ray = gpu
@@ -276,6 +314,22 @@ fn validates_shader() {
         Validator::new(ValidationFlags::all(), Capabilities::all())
             .validate(&module)
             .unwrap();
+    }
+}
+
+#[test]
+fn preparation_joins_on_success_and_on_invalid_scenes() {
+    use std::sync::atomic::AtomicUsize;
+    for parallel in [false, true] {
+        let calls = AtomicUsize::new(0);
+        let job = || calls.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(prepare_pair(parallel, job, || Ok(42)).unwrap(), (0, 42));
+        let invalid = || -> Result<()> { Err("invalid model".into()) };
+        let err = prepare_pair(parallel, job, invalid).unwrap_err();
+        assert_eq!(err.to_string(), "invalid model");
+        let count = calls.load(Ordering::Relaxed);
+        // With no helper the rejected model never needs a device.
+        assert!(count == 1 || (parallel && count == 2));
     }
 }
 

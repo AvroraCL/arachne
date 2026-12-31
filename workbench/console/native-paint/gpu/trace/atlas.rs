@@ -222,7 +222,7 @@ impl Atlas {
 
     // The shader sees one contiguous table. Write the header and individual
     // PNGs straight into its mapped buffer, retaining CPU pages for GPU retry.
-    pub fn upload(&self, device: &wgpu::Device) -> Result<wgpu::Buffer> {
+    pub fn upload(&self, device: &wgpu::Device) -> std::io::Result<wgpu::Buffer> {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Native trace texture atlas"),
             size: self.byte_len() as u64,
