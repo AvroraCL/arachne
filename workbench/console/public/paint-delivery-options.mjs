@@ -176,12 +176,18 @@ export const restoreArchivedPaint=paint=>prepareArchivedPaint(paint,renderOption
 // dependencies in render_project::edit here, before encoding a large timeline
 // or embedded HDR into the WASM request.
 const editDependencies=new Map([
-  ['renderCamera','renderPreset'],['animation','animation'],
+  ['renderCamera','renderPreset'],
   ['renderBookmarks','renderBookmarks'],['renderVisibility','renderVisibility']
 ]);
 function editState(paint,op,field){
   if(op==='environmentPatch')return {renderLighting:paint.renderLighting??renderLightingDefaults};
   if(op==='animationPatch')return {animation:paint.animation??{start:1,end:120,fps:24,tracks:[]}};
+  // A full replacement only compares deformation counts against the old
+  // clip. Rust still validates all new tracks and computes both budgets.
+  if(op==='animation'&&paint.animation){
+    const {bones,shapes}=paint.animation;
+    return {animation:{bones,shapes}};
+  }
   const key=editDependencies.get(field);
   return !key||paint[key]===undefined?{}:{[key]:encodeRenderField(key,paint[key])};
 }

@@ -1507,7 +1507,7 @@ mod wasm {
     pub unsafe extern "C" fn process_render_options(pointer: *const u8, length: usize) -> u64 {
         let bytes = unsafe { std::slice::from_raw_parts(pointer, length) };
         match render_options::process(bytes) {
-            Ok(value) => reply(&serde_json::json!({"value": value})),
+            Ok(value) => reply(&super::render_project::field_value("value", value)),
             Err(error) => reply(&serde_json::json!({"error": error})),
         }
     }

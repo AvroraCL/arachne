@@ -307,3 +307,23 @@ test('one existing track flag can change independently, even on a locked track',
   assert.equal(animationCommand(clip,{...clip,tracks:[{...camera,muted:true},{...other,solo:true}]}).op,'animation');
   assert.equal(camera.locked,true);
 });
+
+test('replacing a clip keeps the previous deformation budget without reading its keys',async t=>{
+  const {applyCapacity,capacity}=await import('../public/uv-selection-geometry.mjs');
+  const previous=capacity.weights;
+  t.after(()=>applyCapacity({limitWeights:previous}));
+  applyCapacity({limitWeights:2});
+  const bone={id:'root',name:'Root',object:'body',head:[0,0,0],tail:[0,1,0],weight:0,
+    weights:{0:.5},bindings:{arm:{weight:0,weights:{1:.25}}}};
+  const shape={id:'blink',name:'Blink',object:'body',deltas:{2:[1,0,0]}};
+  const clip={start:1,end:24,fps:24,tracks:[],bones:[bone],shapes:[shape]};
+  const paint={animation:{...clip,get tracks(){throw Error('old keyframes were read');}}};
+  applyProjectRender(paint,{op:'animation',clip});
+  assert.deepEqual(paint.animation.bones[0].bindings,bone.bindings);
+  const old=paint.animation;
+  const extra={...shape,deltas:{...shape.deltas,3:[0,.1,0]}};
+  assert.throws(()=>applyProjectRender(paint,{op:'animation',clip:{...clip,shapes:[extra]}}),/超过本机预算/);
+  assert.throws(()=>applyProjectRender(paint,{op:'animation',clip:{...clip,fps:0}}),/帧率/);
+  assert.equal(paint.animation,old);
+  assert.throws(()=>applyProjectRender({}, {op:'animation',clip}),/超过本机预算/);
+});
