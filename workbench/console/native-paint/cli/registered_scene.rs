@@ -543,18 +543,26 @@ fn list_parts(data: &Path, id: &str) -> Result<Value> {
 
 pub fn snapshot(project: Option<&str>, configured: Option<PathBuf>) -> Result<(Value, PathBuf)> {
     let (doc, data, _) = raw_snapshot(project, configured)?;
-    Ok((serde_json::from_str(doc.get())?, data))
+    Ok((serde_json::from_slice(&doc)?, data))
 }
 
 pub(super) fn raw_snapshot(
     project: Option<&str>,
     configured: Option<PathBuf>,
-) -> Result<(Box<serde_json::value::RawValue>, PathBuf, String)> {
+) -> Result<(Vec<u8>, PathBuf, String)> {
     let (data, id) = location(project, configured, false)?;
     let data = data.canonicalize()?;
     let doc = match access(&data)? {
-        Access::Desktop(lock) => Workbench::from_url(&lock.url)?.project_json(&id)?,
-        Access::Offline(_guard) => offline_snapshot(&data, &id)?,
+        Access::Desktop(lock) => {
+            let raw: Box<str> = Workbench::from_url(&lock.url)?.project_json(&id)?.into();
+            String::from(raw).into_bytes()
+        }
+        Access::Offline(_guard) => {
+            let layout = super::offline_layout(&workspace()?)?;
+            arachne_project_transaction::registered_snapshot_bytes(
+                &data.join("projects"), &id, &serde_json::value::to_raw_value(&layout)?,
+            )?.ok_or_else(|| super::Error::new("not_found", "工程不存在"))?
+        }
     };
     Ok((doc, data, id))
 }

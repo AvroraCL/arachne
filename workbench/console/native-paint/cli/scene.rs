@@ -518,7 +518,7 @@ pub fn save(c: Save, project: Option<&str>, data: Option<PathBuf>) -> Result<Val
     } else {
         let (doc, data, id) = super::registered_scene::raw_snapshot(project, data)?;
         let assets = data.join("projects").join(&id).join("assets");
-        let (archive, name, revision) = arachne_paint::paint_archive::pack_registered_snapshot(
+        let (archive, name, revision) = arachne_paint::paint_archive::pack_registered_bytes(
             doc, &id, &assets, &root,
         )?;
         (archive, json!({"project":id,"name":name,"revision":revision}))

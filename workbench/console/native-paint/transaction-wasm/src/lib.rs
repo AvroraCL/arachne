@@ -106,7 +106,11 @@ mod storage;
 #[cfg(not(target_arch = "wasm32"))]
 pub use transaction::{parse_project_revision, valid_project_id};
 #[cfg(not(target_arch = "wasm32"))]
-pub use storage::{history_limit, storage_reply, storage_value, workspace_layout, open_registered_project, publish_project, registered_project_sources, run, run_worker};
+pub use storage::{
+    history_limit, inspect_registered_project, open_registered_project, publish_project,
+    registered_project_sources, registered_snapshot_bytes, run, run_worker, storage_reply,
+    storage_value, workspace_layout,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use project_assets::{describe_font, PreparedFont, FONT_UPLOAD_LIMIT, INVALID_FONT_UPLOAD};
 #[cfg(not(target_arch = "wasm32"))]

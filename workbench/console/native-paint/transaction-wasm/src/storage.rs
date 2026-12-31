@@ -153,21 +153,47 @@ pub fn registered_project_sources(
         .ok_or_else(|| io::Error::other("登记路径无效或越出工作区"))
 }
 
+/// Run a read-only projection while the validated fields still borrow the
+/// working file. Do not re-enter storage inside the callback.
+pub fn inspect_registered_project<T>(
+    root: &Path,
+    id: &str,
+    layout: &RawValue,
+    visit: impl FnOnce(indexmap::IndexMap<String, &RawValue>) -> T,
+) -> io::Result<Result<T, &'static str>> {
+    let layout = serde_json::from_str(layout.get())?;
+    call_in(root, "read", || project_catalog::with_document(id, &layout, visit))
+        .map_err(|error| io::Error::other(error.message))
+}
+
+fn opened<T>(result: Result<T, &'static str>) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err("missing" | "document") => Ok(None),
+        Err("pending") => Err(io::Error::other("工程的待恢复保存记录损坏，原文件已保留")),
+        Err("source") => Err(io::Error::other("登记路径无效或越出工作区")),
+        Err(_) => Err(io::Error::other("无法读取工程")),
+    }
+}
+
 pub fn open_registered_project(
     root: &Path, id: &str, layout: &RawValue,
 ) -> io::Result<Option<Box<RawValue>>> {
+    let result = inspect_registered_project(root, id, layout, |fields| {
+        serde_json::value::to_raw_value(&fields)
+    })?;
+    Ok(opened(result)?.transpose()?)
+}
+
+/// Archive callers compact in place. Preserve the original buffer when the
+/// source is local, and reserialize only when portable paths had to be mapped.
+pub fn registered_snapshot_bytes(
+    root: &Path, id: &str, layout: &RawValue,
+) -> io::Result<Option<Vec<u8>>> {
     let layout = serde_json::from_str(layout.get())?;
-    // Serialize the borrowed fields once. Going through the wire envelope here
-    // would parse and allocate a second full copy of every clip and panorama.
-    call_in(root, "read", || {
-        project_catalog::with_document(id, &layout, |record| match record {
-            Ok(document) => Ok(Some(serde_json::value::to_raw_value(&document)?)),
-            Err("missing" | "document") => Ok(None),
-            Err("pending") => Err(io::Error::other("工程的待恢复保存记录损坏，原文件已保留")),
-            Err("source") => Err(io::Error::other("登记路径无效或越出工作区")),
-            Err(_) => Err(io::Error::other("无法读取工程")),
-        })
-    }).map_err(|error| io::Error::other(error.message))?
+    let result = call_in(root, "read", || project_catalog::snapshot_bytes(id, &layout))
+        .map_err(|error| io::Error::other(error.message))?;
+    opened(result)
 }
 
 pub fn publish_project(root: &Path, stage: &str, project: &[u8]) -> io::Result<()> {
@@ -326,6 +352,7 @@ mod registered_tests {
         }))
         .unwrap();
         let read = || open_registered_project(&root, "robot", &layout);
+        let bytes = || registered_snapshot_bytes(&root, "robot", &layout);
         assert!(read().unwrap().is_none());
         assert!(open_registered_project(&root, "../robot", &layout).is_err());
 
@@ -337,6 +364,7 @@ mod registered_tests {
         let wire: Box<RawValue> = storage_reply(&root, "read", ("robot", &layout)).unwrap();
         let direct = read().unwrap().unwrap();
         assert_eq!(direct.get(), content.replace("/old/", "/here/"));
+        assert_eq!(bytes().unwrap().unwrap(), direct.get().as_bytes());
         assert_eq!(wire.get(), format!(r#"{{"document":{}}}"#, direct.get()));
         let head = storage_value(&root, "revision", ("robot", &layout)).unwrap();
         assert_eq!(head, json!({"revision":{"value":2,"paint":true}}));
@@ -346,10 +374,14 @@ mod registered_tests {
         assert!(read().unwrap().is_none());
         fs::write(&draft, content.replace("/old/data/x", "/old/../bad")).unwrap();
         assert!(read().unwrap_err().to_string().contains("登记路径"));
-        fs::write(&draft, content.replace("巡检", "draft")).unwrap();
+        assert!(bytes().is_err());
+        let local = format!("  {}\n", content.replace("巡检", "draft").replace("/old/", "/here/"));
+        fs::write(&draft, &local).unwrap();
+        assert_eq!(bytes().unwrap().unwrap(), local.as_bytes());
         assert!(read().unwrap().unwrap().get().contains("draft"));
         fs::write(dir.join(".save-pending.json"), "{").unwrap();
         assert!(read().unwrap_err().to_string().contains("待恢复"));
+        assert!(bytes().is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), content);
         fs::remove_dir_all(root).unwrap();
     }

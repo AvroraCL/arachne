@@ -300,6 +300,15 @@ pub fn pack_checked_snapshot(doc: &Value, asset_root: &Path, staging: &Path) -> 
 pub fn pack_registered_snapshot(
     doc: Box<serde_json::value::RawValue>, id: &str, asset_root: &Path, staging: &Path,
 ) -> Result<(PathBuf, String, u64)> {
+    let raw: Box<str> = doc.into();
+    pack_registered_bytes(String::from(raw).into_bytes(), id, asset_root, staging)
+}
+
+/// The file-backed CLI already owns a validated working buffer. Check its
+/// identity and JSON syntax again before compacting it in place.
+pub fn pack_registered_bytes(
+    mut bytes: Vec<u8>, id: &str, asset_root: &Path, staging: &Path,
+) -> Result<(PathBuf, String, u64)> {
     #[derive(Deserialize)]
     struct Header {
         id: String,
@@ -307,12 +316,10 @@ pub fn pack_registered_snapshot(
         revision: u64,
         source: Value,
     }
-    let header: Header = serde_json::from_str(doc.get())?;
+    let header: Header = serde_json::from_slice(&bytes)?;
     if header.id != id {
         return Err("工程 ID 与登记目录不匹配".into());
     }
-    let raw: Box<str> = doc.into();
-    let mut bytes = String::from(raw).into_bytes();
     crate::compact_json::compact_json(&mut bytes);
     let mut expected = json!({"name": header.name, "revision": header.revision});
     expected["source"] = header.source;
