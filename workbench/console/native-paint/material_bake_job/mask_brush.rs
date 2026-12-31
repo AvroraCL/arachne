@@ -4,9 +4,7 @@ use super::Result;
 use crate::material_atlas::Positions;
 use crate::material_mesh::MaterialMesh;
 use crate::mesh_pick::{cross, difference, dot, normalized, RegisteredFacePicker};
-use crate::paint_channel::{
-    spatial_records, spatial_span, spatial_stamp_distance, spatial_stamp_opacity,
-};
+use crate::paint_channel::{spatial_stamp_distance, spatial_stamp_opacity};
 use crate::registration_cache::FaceIndices;
 use serde::Deserialize;
 
@@ -58,7 +56,7 @@ pub(super) struct BrushIndex {
 }
 
 enum Coordinates {
-    Narrow(Vec<u64>),
+    Narrow(BrushGrid),
     Wide(Vec<i32>),
 }
 
@@ -68,10 +66,102 @@ pub(super) struct BrushScratch {
     candidates: Vec<usize>,
 }
 
+// Pack texels from neighbouring cells together. Unlike a sorted X slab,
+// a small dab only visits nearby rows in all three dimensions. The fixed
+// grid adds 32 KiB on 64-bit targets and each texel needs just its i32 ID.
+struct BrushGrid {
+    origin: Point,
+    scale: Point,
+    offsets: Vec<usize>,
+    ids: Vec<i32>,
+}
+
+impl BrushGrid {
+    const SIDE: usize = 16;
+
+    fn cell(&self, point: Point) -> [usize; 3] {
+        std::array::from_fn(|i| {
+            let t = (point[i] - self.origin[i]) * self.scale[i];
+            (t as usize).min(Self::SIDE - 1)
+        })
+    }
+
+    fn index([x, y, z]: [usize; 3]) -> usize {
+        (z * Self::SIDE + y) * Self::SIDE + x
+    }
+
+    fn new(positions: &[Point], ids: &[i32], [origin, end]: [Point; 2]) -> Self {
+        let mut grid = Self {
+            origin,
+            scale: std::array::from_fn(|axis| {
+                let scale = Self::SIDE as f32 / (end[axis] - origin[axis]);
+                if scale.is_finite() {
+                    scale
+                } else {
+                    0.
+                }
+            }),
+            offsets: vec![0; Self::SIDE.pow(3) + 1],
+            ids: vec![0; ids.len()],
+        };
+        for &id in ids {
+            let bucket = Self::index(grid.cell(positions[id as usize]));
+            grid.offsets[bucket] += 1;
+        }
+        // Prefix sums are the end of each bucket. Filling backwards leaves
+        // its start in the same slot, with one sentinel at the very end.
+        let mut end = 0;
+        for offset in &mut grid.offsets {
+            end += *offset;
+            *offset = end;
+        }
+        for &id in ids.iter().rev() {
+            let bucket = Self::index(grid.cell(positions[id as usize]));
+            let cursor = &mut grid.offsets[bucket];
+            *cursor -= 1;
+            grid.ids[*cursor] = id;
+        }
+        grid
+    }
+
+    fn visit(
+        &self,
+        positions: &[Point],
+        center: Point,
+        radius: f32,
+        mut emit: impl FnMut(i32, Point),
+    ) {
+        let low = center.map(|v| v - radius);
+        let high = center.map(|v| v + radius);
+        let [x0, y0, z0] = self.cell(low);
+        let [x1, y1, z1] = self.cell(high);
+        for z in z0..=z1 {
+            for y in y0..=y1 {
+                let start = self.offsets[Self::index([x0, y, z])];
+                let end = self.offsets[Self::index([x1, y, z]) + 1];
+                for &id in &self.ids[start..end] {
+                    let point = positions[id as usize];
+                    // Retain the exact half-open X window of spatial_span
+                    // and the original strict f32 Y/Z offset comparisons.
+                    if !(low[0] <= point[0] && point[0] < high[0]) {
+                        continue;
+                    }
+                    let offset = difference(point, center);
+                    if offset[1].abs() < radius && offset[2].abs() < radius {
+                        emit(id, offset);
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl BrushIndex {
     pub(super) fn new(positions: &Positions, ids: &[i32], mesh: &MaterialMesh) -> Self {
         let index = match positions {
-            Positions::Narrow(positions) => Coordinates::Narrow(spatial_records(positions, ids)),
+            Positions::Narrow(positions) => {
+                Coordinates::Narrow(BrushGrid::new(positions, ids, mesh.bounds))
+            }
             Positions::Wide(positions) => {
                 let mut ids = ids.to_vec();
                 ids.sort_unstable_by(|&a, &b| {
@@ -202,16 +292,10 @@ impl BrushIndex {
         let radius = stroke.radius as f32;
         let softness = (1.0 - stroke.hardness).max(0.001);
         match (&self.index, positions) {
-            (Coordinates::Narrow(keys), Positions::Narrow(positions)) => {
+            (Coordinates::Narrow(grid), Positions::Narrow(positions)) => {
                 let depth_limit = (stroke.radius * 0.43) as f32;
                 self.hits(stroke, mesh, candidates, |hit| {
-                    let [start, end] = spatial_span(keys, hit.point[0], radius);
-                    for &key in &keys[start..end] {
-                        let id = key as i32;
-                        let offset = difference(positions[id as usize], hit.point);
-                        if offset[1].abs() >= radius || offset[2].abs() >= radius {
-                            continue;
-                        }
+                    grid.visit(positions, hit.point, radius, |id, offset| {
                         if let Some(distance) = spatial_stamp_distance(
                             offset,
                             dot(offset, hit.normal),
@@ -229,7 +313,7 @@ impl BrushIndex {
                                 );
                             }
                         }
-                    }
+                    });
                 });
             }
             (Coordinates::Wide(order), Positions::Wide(positions)) => {
@@ -274,4 +358,47 @@ pub(super) struct BrushSurface<'a> {
     pub(super) mesh: &'a MaterialMesh,
     // Historically bound strokes may only write to currently writable UVs.
     pub(super) allowed: &'a [u8],
+}
+
+#[test]
+fn grid_candidates_match_sorted_slabs_for_clamped_and_flat_surfaces() {
+    use crate::paint_channel::{spatial_records, spatial_span};
+    let mut points = vec![
+        [-0., 0., 0.],
+        [0., -0., 0.],
+        [-0.5, 0., 0.],
+        [0.5, 0., 0.],
+        [0., 0.5, 0.],
+        [0., 0., -0.5],
+        [1., 1., 1.],
+        [f32::NAN, 0., 0.],
+    ];
+    for i in 0..4201 {
+        points.push([3, 11, 19].map(|k| (i * k % 197) as f32 / 91. - 1.));
+    }
+    let ids: Vec<_> = (0..points.len() as i32).rev().collect();
+    let keys = spatial_records(&points, &ids);
+    for bounds in [[[-1.; 3], [1.; 3]], [[-0.6, 0., 0.], [0.6, 0., 0.]]] {
+        let grid = BrushGrid::new(&points, &ids, bounds);
+        for center in points.iter().copied().step_by(101) {
+            for radius in [0.01, 0.113, 0.5, 2.] {
+                let [start, end] = spatial_span(&keys, center[0], radius);
+                let mut expected = Vec::new();
+                for &key in &keys[start..end] {
+                    let id = key as i32;
+                    let delta = difference(points[id as usize], center);
+                    if delta[1].abs() < radius && delta[2].abs() < radius {
+                        expected.push((id, delta.map(f32::to_bits)));
+                    }
+                }
+                let mut actual = Vec::new();
+                grid.visit(&points, center, radius, |id, delta| {
+                    actual.push((id, delta.map(f32::to_bits)));
+                });
+                expected.sort_unstable();
+                actual.sort_unstable();
+                assert_eq!(actual, expected);
+            }
+        }
+    }
 }

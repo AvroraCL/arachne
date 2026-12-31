@@ -16,6 +16,7 @@ fn spatial_record(x: f32, id: i32) -> u64 {
     (u64::from(spatial_coordinate_key(x)) << 32) | id as u64
 }
 
+#[cfg(test)]
 pub(crate) fn spatial_records(atlas: &[[f32; 3]], ids: &[i32]) -> Vec<u64> {
     let mut records: Vec<_> = ids.iter().map(|&id| spatial_record(atlas[id as usize][0], id)).collect();
     records.sort_unstable();
