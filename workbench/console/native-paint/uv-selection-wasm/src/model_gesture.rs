@@ -171,19 +171,34 @@ fn pivot_center(accumulator: &[f64], bounds: bool) -> Point {
     })
 }
 
+#[derive(Default)]
 struct PivotRows {
+    samples: usize,
     dense: Vec<u32>,
     sparse: HashSet<u32>,
 }
 
 impl PivotRows {
     fn scope(scopes: &mut HashMap<u32, Self>, id: u32, count: usize) -> &mut Self {
-        // Freeze the split for this scope on its first batch. Sparse IDs
-        // must not move onto a fresh bitmap when the next batch is larger.
-        scopes.entry(id).or_insert_with(|| Self {
-            dense: vec![0; count],
-            sparse: HashSet::new(),
-        })
+        let rows = scopes.entry(id).or_default();
+        rows.samples = rows.samples.saturating_add(count);
+        // A small material can precede a large primitive. Size the bitmap
+        // from the streamed rows, never from the largest authored ID.
+        let words = count.max(rows.samples.div_ceil(32));
+        let dense = &mut rows.dense;
+        if words > dense.len() {
+            dense.resize(words.max(dense.len() * 2), 0);
+            // An earlier sparse ID can now land inside the bitmap. Keep its
+            // original representative even across UV and material splits.
+            rows.sparse.retain(|&id| {
+                if (id / 32) as usize >= dense.len() {
+                    return true;
+                }
+                first_visit(dense, id);
+                false
+            });
+        }
+        rows
     }
 
     fn insert(&mut self, id: u32) -> bool {
@@ -710,6 +725,29 @@ pub unsafe extern "C" fn model_origin_deltas(
     for (matrix, &offset) in from_raw_parts_mut(out, count).iter_mut().zip(offsets) {
         *matrix = transpose(about(offset, delta));
     }
+}
+
+#[test]
+fn pivot_remembers_aliases_when_material_batches_grow() {
+    let mut scopes = HashMap::new();
+    let small = PivotRows::scope(&mut scopes, 1, 3);
+    for id in [96, 131072, u32::MAX] {
+        assert!(small.insert(id));
+    }
+    let large = PivotRows::scope(&mut scopes, 1, 4096);
+    assert!(!large.insert(96));
+    assert!(large.insert(97));
+    assert_eq!(large.sparse.len(), 2);
+    for _ in 1..32 {
+        PivotRows::scope(&mut scopes, 1, 4096);
+    }
+    let rows = PivotRows::scope(&mut scopes, 1, 5);
+    assert_eq!(rows.sparse.len(), 1);
+    for id in [96, 97, 131072, u32::MAX] {
+        assert!(!rows.insert(id));
+    }
+    assert!(rows.insert(131073));
+    assert!(PivotRows::scope(&mut scopes, 2, 1).insert(131072));
 }
 
 #[test]
