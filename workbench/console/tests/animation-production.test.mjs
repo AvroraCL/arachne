@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import {animationFrames,sampleAnimation,applyProjectRender} from '../public/paint-delivery-options.mjs';
+import {authoredTrackClip,animationFrames,sampleAnimation,applyProjectRender} from '../public/paint-delivery-options.mjs';
 import {poseKeys,snapFrame,framePlan,simplifyChannel,editFrame} from '../public/animation-edit.mjs';
 import {weightStroke} from '../public/animation-skin.mjs';
 import {bindData} from '../public/animation-rig-data.mjs';
@@ -435,4 +435,20 @@ test('FBX node offsets survive multiple output blocks and large shared key times
   assert.equal(tracks[0].values[8192*3],200);
   assert.equal(tracks[0].values.at(-3),400);
   assert.deepEqual([...tracks[2].values.slice(-3)],[1,1,1]);
+});
+
+test('isolated inspector tracks keep the bound rig and IK ancestors without sampling unrelated bones',()=>{
+  const shape={id:'blink',object:'a',name:'Blink'};
+  const rig={...clip,armatures:[{id:'rig',name:'Rig'}],shapes:[shape],
+    bones:[upper,lower,{...upper,id:'other'}].map(b=>({...b,armature:'rig'}))};
+  for(const track of [clip.tracks[0],
+    {kind:'bone',target:'R',keys:[key(1,0,0,0,45,0,0),key(14,1,0,0,0,30,0)]},
+    {kind:'shape',target:'blink',keys:[key(1,.5),key(8,.9)]}]){
+    const one=authoredTrackClip(rig,track);
+    assert.deepEqual(one.bones?.map(b=>b.id),track.kind==='shape'?undefined:['L','R']);
+    const bound=row=>row.kind===track.kind&&row.target===track.target;
+    const full={...rig,tracks:[track]};
+    for(const frame of [1,3.5,25])
+      assert.deepEqual(sampleAnimation(one,frame).find(bound),sampleAnimation(full,frame).find(bound));
+  }
 });

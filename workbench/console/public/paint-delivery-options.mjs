@@ -105,9 +105,9 @@ function motionData(clip){
 }
 export const animationCurve=(clip,index,count,view)=>projectRender({action:'curve',clip:motionData(clip),index,count,view});
 export const animationCurves=(clip,indices,count,view)=>projectRender({action:'curves',clip:motionData(clip),indices,count,view});
-// The graph edits one authored track of a validated project, before layers,
+// The graph and property editor can read one authored track of a validated project, before layers,
 // drivers or IK. Preserve its real binding and ancestors for Clip::read.
-export function graphTrackCurves(source,track,indices,count,view){
+export function authoredTrackClip(source,track){
   const {start,end,fps,bones,shapes,armatures}=source;
   const clip={start,end,fps,tracks:[track]};
   if(track.kind==='shape')clip.shapes=shapes?.filter(b=>b.id===track.target);
@@ -120,6 +120,10 @@ export function graphTrackCurves(source,track,indices,count,view){
     }
     clip.bones=chain.reverse();clip.armatures=armatures;
   }
+  return clip;
+}
+export function graphTrackCurves(source,track,indices,count,view){
+  const clip=authoredTrackClip(source,track);
   // A drag previews just one channel. For dense linear tracks, reuse the
   // playback row validator instead of encoding every key as JSON per move.
   const {keys}=track;

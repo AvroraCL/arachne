@@ -6,7 +6,7 @@ import {sequenceResolution,animationPaintRequest,readAnimationPaint} from './seq
 import {capacity,createExposure} from './uv-selection-geometry.mjs';
 import {poseKeys,applyPose,framePlan,editFrame} from './animation-edit.mjs';
 import {animationCommand,editTrack,previewTrack,blankClip,channelKey,editSelectedKeys,splitKeys,keyId,hasChannel} from './animation-keys.mjs';
-import {sampleAnimation,motionWindow,liveMotion} from './paint-delivery-options.mjs';
+import {sampleAnimation,motionWindow,liveMotion,authoredTrackClip} from './paint-delivery-options.mjs';
 import {soundtrack,audioTracks} from './animation-audio.mjs';
 import {packCamera} from './animation-view.mjs';
 import {compositionKey} from './text-input.mjs';
@@ -76,7 +76,8 @@ export function createSession(project,getView,error,previewPending){
   function title(t){return entries(t.kind).find(([v])=>v===t.target)?.[1]||'未找到 · '+t.target;}
   const camera=()=>getView()?.readCamera()||doc()?.paint.renderCamera||fallback;
   const enabledTrack=t=>!t?.muted&&(t?.solo||!clip.tracks.some(o=>o.solo));
-  const isolated=tracks=>sampleAnimation({...clip,markers:[],strips:[],drivers:[],tracks},frame);
+  const isolated=tracks=>sampleAnimation(tracks.length===1?authoredTrackClip(clip,tracks[0]):
+    {...clip,markers:[],strips:[],drivers:[],tracks},frame);
   function values(){
     if(draft)return draft;
     const found=pose.find(p=>same(p,current));
