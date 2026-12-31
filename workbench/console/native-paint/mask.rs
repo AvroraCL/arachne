@@ -8,7 +8,49 @@ pub(crate) const DOCUMENT_TILE_PIXELS: usize = 131_072;
 
 pub(crate) fn occupied_ids(tile: &[[f32; 4]], offset: usize, output: &mut Vec<isize>) {
     output.clear();
-    output.extend(tile.iter().enumerate().filter_map(|(i, rgba)| (rgba[3] > 0.0).then_some((offset + i) as isize)));
+    // Gather positive alpha in document order. Full groups emit a
+    // contiguous range; partially covered groups visit only the set bits.
+    let (groups, tail) = tile.as_chunks::<8>();
+    for (i, pixels) in groups.iter().enumerate() {
+        let mut flags = 0_u8;
+        for (bit, rgba) in pixels.iter().enumerate() {
+            flags |= u8::from(rgba[3] > 0.0) << bit;
+        }
+        let start = offset + 8 * i;
+        if flags == u8::MAX {
+            output.extend((start..start + 8).map(|i| i as isize));
+        } else {
+            while flags != 0 {
+                output.push((start + flags.trailing_zeros() as usize) as isize);
+                flags &= flags - 1;
+            }
+        }
+    }
+    let end = offset + 8 * groups.len();
+    for (i, rgba) in tail.iter().enumerate() {
+        if rgba[3] > 0.0 {
+            output.push((end + i) as isize);
+        }
+    }
+}
+
+#[test]
+fn occupied_groups_preserve_document_offsets_and_positive_alpha_order() {
+    let alpha = [0., 1., f32::NAN, -0., 0.125, -1., f32::from_bits(1), 0.];
+    let mut pixels = [[0.; 4]; 27];
+    for (i, pixel) in pixels.iter_mut().enumerate() {
+        pixel[3] = if (8..16).contains(&i) { 1. } else { alpha[i % 8] };
+    }
+    let offset = DOCUMENT_TILE_PIXELS + 5;
+    let mut actual = vec![-1];
+    for len in (0..=pixels.len()).rev() {
+        occupied_ids(&pixels[..len], offset, &mut actual);
+        let expected: Vec<_> = (0..len)
+            .filter(|&i| pixels[i][3] > 0.)
+            .map(|i| (offset + i) as isize)
+            .collect();
+        assert_eq!(actual, expected);
+    }
 }
 
 pub(crate) struct Mask<'a> {
