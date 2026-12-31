@@ -933,9 +933,12 @@ export function createPaintModeling(report, project = {}) {
       }
       if(cached.connectivity.select(group.seeds))ready.push(cached);
     }
-    for(const {meshes,connectivity} of ready){
-      for(const mesh of meshes)for(const kind of kinds())applyElements(mesh,{connectivity},subtract?'subtract':'extend',kind);
-    }
+    const action=subtract?'subtract':'extend';
+    selected.batchBox(action,()=>{
+      for(const {meshes,connectivity} of ready){
+        for(const mesh of meshes)for(const kind of kinds())applyElements(mesh,{connectivity},action,kind);
+      }
+    });
     error='';selectionVersion++;updateSelection();return true;
   }
 
@@ -972,19 +975,21 @@ export function createPaintModeling(report, project = {}) {
     const transform=new THREE.Matrix4();
     if(action==='replace'&&mode==='edit')selected.clear();
     const hits=new Set();
-    for(const mesh of meshes){
-      if(!isVisible(mesh)||!inLocalView(mesh)||!isSelectable(mesh))continue;
-      const owner=ownerOf(mesh);
-      if(!owner||(mode==='edit'?!selectedObjects.has(owner):hits.has(owner)))continue;
-      const matrix=transform.multiplyMatrices(clip,mesh.matrixWorld);
-      if(mode==='edit'){
-        for(const kind of kinds())applyElements(mesh,{hits:queryModelMarquee(mesh.geometry,meshTopology(mesh),kind,matrix,rect)},
-          action==='replace'||action==='extend'?'add':action,kind);
+    const collect=()=>{
+      for(const mesh of meshes){
+        if(!isVisible(mesh)||!inLocalView(mesh)||!isSelectable(mesh))continue;
+        const owner=ownerOf(mesh);
+        if(!owner||(mode==='edit'?!selectedObjects.has(owner):hits.has(owner)))continue;
+        const matrix=transform.multiplyMatrices(clip,mesh.matrixWorld);
+        if(mode==='edit'){
+          for(const kind of kinds())applyElements(mesh,{hits:queryModelMarquee(mesh.geometry,meshTopology(mesh),kind,matrix,rect)},
+            action==='replace'||action==='extend'?'add':action,kind);
+        }
+        else if(queryModelMarquee(mesh.geometry,null,'object',matrix,rect))hits.add(owner);
       }
-      else if(queryModelMarquee(mesh.geometry,null,'object',matrix,rect))hits.add(owner);
-    }
-    if(mode==='object')assignObjectSelection(action,hits);
-    else if(action==='toggle'||action==='intersect')selected.finishBox(action);
+    };
+    if(mode==='object'){collect();assignObjectSelection(action,hits);}
+    else selected.batchBox(action,collect);
     error='';selectionVersion++;
     updateSelection();
     return true;

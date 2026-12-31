@@ -1117,6 +1117,18 @@ export function createModelEditSelection(resolveItem){
       snapshot=null;
       return true;
     },
+    // Keep removal indices stable until the final material. Older kernels
+    // ignore this hint and still apply each primitive immediately.
+    batchBox(action,collect){
+      const defer=action==='toggle'||action==='subtract';
+      if(defer)reset(4);
+      let complete=false;
+      try{collect();complete=true;}
+      finally{
+        // A failed intersection must drop partial hits, not trim the selection.
+        if(defer||action==='intersect')this.finishBox(complete?action:null);
+      }
+    },
     finishBox(action){reset(action==='intersect'?3:2);},
     retain(meshes){
       if(!this.size)return;

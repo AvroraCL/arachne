@@ -109,6 +109,34 @@ test('bulk edit selection follows hit order, authored polygons and connected com
   assert.deepEqual(collect('edge', {hits: [0,0,1,0,0,0]}, null), [[undefined,2,0]]);
 });
 
+test('marquee batches deduplicate material aliases and finalize partial hits before another action',()=>{
+  const g=new BufferGeometry();
+  g.setAttribute('position',new Float32BufferAttribute(new Float32Array(12),3));
+  const selection=createModelEditSelection((...item)=>item);
+  const sources=[[2,4,6,8],[6,2,9,1]];
+  const apply=(mesh,action,hits)=>selection.apply(g,null,'vertex',{hits},action,mesh,10,sources[mesh]);
+  try{
+    apply(0,'add',[1,1,1,0]);
+    selection.batchBox('toggle',()=>{
+      apply(0,'toggle',[1,0,1,0]);
+      apply(1,'toggle',[1,1,1,1]);
+    });
+    assert.deepEqual([...selection.values()],[[0,0,1,0],[1,0,2,0],[1,0,3,0]]);
+    assert.throws(()=>selection.batchBox('intersect',()=>{
+      apply(1,'intersect',[0,0,1,0]);
+      throw Error('interrupted');
+    }),/interrupted/);
+    assert.equal(selection.size,3);
+    assert.throws(()=>selection.batchBox('subtract',()=>{
+      apply(1,'subtract',[0,0,1,0]);
+      throw Error('interrupted');
+    }),/interrupted/);
+    assert.deepEqual([...selection.values()],[[0,0,1,0],[1,0,3,0]]);
+    selection.batchBox('toggle',()=>apply(1,'toggle',[0,0,1,1]));
+    assert.deepEqual([...selection.values()],[[0,0,1,0],[1,0,2,0]]);
+  }finally{selection.dispose();}
+});
+
 test('edit selection keeps authored aliases, local weld scopes and ordered representatives',()=>{
   const geometry=new BufferGeometry();
   geometry.setAttribute('position',new Float32BufferAttribute([0,0,0,1,0,0,0,1,0],3));

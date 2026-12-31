@@ -2,7 +2,7 @@
 
 mod neighborhood;
 
-use indexmap::IndexMap;
+use indexmap::{map::Entry, IndexMap};
 use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
@@ -51,6 +51,7 @@ impl Key {
 pub struct EditSelection {
     items: IndexMap<Key, [u32; 4]>,
     excluded: HashSet<Key>,
+    pending: Option<Vec<bool>>,
     output: Vec<[u32; 4]>,
 }
 
@@ -60,14 +61,15 @@ impl EditSelection {
             0 => {
                 self.items.insert(key, item);
             }
-            1 if !self.items.contains_key(&key) => {
-                self.items.insert(key, item);
+            1 => {
+                self.items.entry(key).or_insert(item);
             }
-            3 if !self.excluded.contains(&key) && !self.items.contains_key(&key) => {
-                self.items.insert(key, item);
+            3 if !self.excluded.contains(&key) => {
+                self.items.entry(key).or_insert(item);
             }
-            5 if self.excluded.insert(key) => self.apply(4, key, item),
-            6 => { self.excluded.insert(key); }
+            6 => {
+                self.excluded.insert(key);
+            }
             4 => {
                 if self.items.shift_remove(&key).is_none() {
                     self.items.insert(key, item);
@@ -77,12 +79,41 @@ impl EditSelection {
         }
     }
 
+    fn compact(&mut self, removed: Vec<bool>) {
+        if !removed.is_empty() {
+            let mut flags = removed.into_iter();
+            self.items.retain(|_, _| !flags.next().unwrap_or(false));
+        }
+    }
+
     fn apply_batch(&mut self, action: u32, entries: impl Iterator<Item = (Key, [u32; 4])>) {
-        if action == 2 {
-            let removed: HashSet<_> = entries.map(|(key, _)| key).collect();
-            if !removed.is_empty() {
-                self.items.retain(|key, _| !removed.contains(key));
+        if action == 2 || action == 5 {
+            let toggle = action == 5;
+            // A marquee may toggle thousands of rows. Keep original indices
+            // stable until all hits have been processed, then compact once.
+            let original = self.items.len();
+            let mut local = Vec::new();
+            let removed = self.pending.as_mut().unwrap_or(&mut local);
+            for (key, item) in entries {
+                // Aliases in this or another material share a single toggle.
+                if toggle && !self.excluded.insert(key) {
+                    continue;
+                }
+                match self.items.entry(key) {
+                    Entry::Occupied(entry) => {
+                        if removed.len() <= entry.index() {
+                            removed.resize(original, false);
+                        }
+                        removed[entry.index()] = true;
+                    }
+                    Entry::Vacant(entry) => {
+                        if toggle {
+                            entry.insert(item);
+                        }
+                    }
+                }
             }
+            self.compact(local);
         } else {
             for (key, item) in entries {
                 self.apply(action, key, item);
@@ -107,7 +138,15 @@ pub extern "C" fn reset_model_edit_selection(state: &mut EditSelection, action: 
     match action {
         0 => state.items.clear(),
         1 => state.excluded = std::mem::take(&mut state.items).into_keys().collect(),
-        2 => state.excluded.clear(),
+        2 => {
+            if let Some(removed) = state.pending.take() {
+                state.compact(removed);
+            }
+            state.excluded.clear();
+        }
+        // One box operation can span many material primitives. Callers
+        // without this hint still receive immediate, per-primitive updates.
+        4 => state.pending = Some(Vec::new()),
         3 => {
             state.items.retain(|key, _| state.excluded.contains(key));
             state.excluded.clear();
@@ -236,5 +275,34 @@ pub unsafe extern "C" fn select_model_edit_items(
             }),
         ),
         _ => (),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_toggle_keeps_survivor_order_and_first_representatives_across_materials() {
+        let mut state = EditSelection::default();
+        let row = |mesh, id| {
+            (
+                Key::Vertex(VertexKey::new(mesh, 8, id, 0)),
+                [mesh, 0, id as u32, 0],
+            )
+        };
+        state.apply_batch(0, (0..7).map(|id| row(1, id)));
+        reset_model_edit_selection(&mut state, 4);
+        state.apply_batch(5, [3, 8, 3, 1, 9, 0, 8].map(|id| row(2, id)).into_iter());
+        state.apply_batch(5, [8, 3, 10, 6, 9].map(|id| row(3, id)).into_iter());
+        reset_model_edit_selection(&mut state, 2);
+        let selected =
+            |s: &EditSelection| s.items.values().map(|v| (v[0], v[2])).collect::<Vec<_>>();
+        assert_eq!(
+            selected(&state),
+            [(1, 2), (1, 4), (1, 5), (2, 8), (2, 9), (3, 10)]
+        );
+        state.apply_batch(2, [9, 4, 14, 9].map(|id| row(1, id)).into_iter());
+        assert_eq!(selected(&state), [(1, 2), (1, 5), (2, 8), (3, 10)]);
     }
 }
