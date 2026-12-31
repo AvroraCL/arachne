@@ -125,8 +125,13 @@ fn read_open_material(
         .map(ToOwned::to_owned);
     if profile.is_none() && !info.interlaced {
         let format = png.output_color_type();
-        if channels == 1 && size == target && format == (png::ColorType::Grayscale, png::BitDepth::Eight) {
-            let mut pixels = vec![0; size[0] * size[1]];
+        // The decoder already expands palettes and tRNS. Only use its packed
+        // rows when no channel conversion or resampling is needed.
+        if size == target && format.1 == png::BitDepth::Eight && matches!(
+            (channels, format.0),
+            (1, png::ColorType::Grayscale) | (3, png::ColorType::Rgb) | (4, png::ColorType::Rgba)
+        ) {
+            let mut pixels = vec![0; size[0] * size[1] * usize::from(channels)];
             png.next_frame(&mut pixels)?;
             png.finish()?;
             return Ok((target, pixels));
@@ -208,6 +213,9 @@ mod tests {
             encoder.set_color(color);
             encoder.write_header().unwrap().write_image_data(source.as_flattened()).unwrap();
         }
+        let (full, unchanged) = read_material(Cursor::new(&encoded), N as u8, 0, "").unwrap();
+        assert_eq!(full, shape);
+        assert_eq!(unchanged, source.as_flattened());
         // Use the general fixed-point filter independently of the fast path.
         let mut expected = vec![[0; N]; target[0] * target[1]];
         resize(|y, row| {
@@ -223,6 +231,7 @@ mod tests {
         assert_eq!(actual, expected.as_flattened());
         encoded.truncate(encoded.len() - 10);
         assert!(read_material(Cursor::new(&encoded), N as u8, edge, "").is_err());
+        assert!(read_material(Cursor::new(&encoded), N as u8, 0, "").is_err());
     }
 
     #[test]
