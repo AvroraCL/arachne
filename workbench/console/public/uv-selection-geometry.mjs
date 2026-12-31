@@ -3537,6 +3537,28 @@ export function repeatTriangleIndices(xyz,source,copies,mirror){
   return rows.slice();
 }
 
+// The legacy path still handles desktops running an older cached kernel.
+export function viewportCreaseEdges(position,index,aliases,threshold){
+  if(!kernel?.viewport_crease_edges)return;
+  const count=position.count,n=Math.floor((index?.length??count)/3);
+  if(!n)return null;
+  const words=7*count+9*n;
+  if(!Number.isSafeInteger(count)||count<3||aliases.length!==count||words*4>0xffffffff)
+    throw Error('预览线框数据无效');
+  const format=sequentialFormat(position),staging=count*3;
+  const scratch=staging+modelReadWords(format,Math.min(count,modelReadBatch));
+  const data=coordinates(Math.max(scratch,Math.ceil(words/2))),pointer=coordinatePointer;
+  writeModelPositions(data,0,staging,position,format);
+  const welds=pointer+staging*8,triangles=welds+4*count,out=triangles+12*n;
+  new Uint32Array(data.buffer,welds,count).set(aliases);
+  const src=new Uint32Array(data.buffer,triangles,3*n);
+  if(index)src.set(index.length===src.length?index:index.slice(0,src.length));
+  else for(let i=0;i<src.length;i++)src[i]=i;
+  const used=kernel.viewport_crease_edges(pointer,welds,count,triangles,n,threshold,out);
+  if(used<0||used>6*n)throw Error('预览顶点索引无效');
+  return used?new Uint32Array(kernel.memory.buffer,out,used).slice():null;
+}
+
 // Returns detached copies. Allocating inside the Rust kernel may grow memory
 // and invalidate all views created before the call.
 export function viewportEdges(index,vertices,faces=null){

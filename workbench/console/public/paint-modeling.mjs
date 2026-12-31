@@ -28,7 +28,7 @@ import {loadModelTopology,primitiveTopology,buildModelConnectivity,linkedEditGro
 import {moveKernelReady,prepareMoveKernel,queryModelMarquee} from './image-move-kernel.mjs';
 import {applyModelFrameMatrices,captureModelFrames,captureVertexPositions,disposeIndexedModelOverlay,indexedModelOverlay,rebuildModelGeometry,transformVertexPositions,updateModelWorldBounds,writeVertexPositions} from './model-edit-steps.mjs';
 import {captureModelHistory,replayModelVertices} from './paint-model-state.mjs';
-import {viewportEdges,createModelEditSelection,extendModelVertexBounds,modelEditPivotGeometry,openModelAliases,openModelVertexDrag,openModelVisibility,queryNearestModelElement,recoverModelStepsGeometry,smoothModelTopology,weldModelPositions} from './uv-selection-geometry.mjs';
+import {viewportCreaseEdges,viewportEdges,createModelEditSelection,extendModelVertexBounds,modelEditPivotGeometry,openModelAliases,openModelVertexDrag,openModelVisibility,queryNearestModelElement,recoverModelStepsGeometry,smoothModelTopology,weldModelPositions} from './uv-selection-geometry.mjs';
 
 const elementNames = {vertex:'点',edge:'边',face:'面'};
 const identity = new THREE.Matrix4();
@@ -445,8 +445,10 @@ export function createPaintModeling(report, project = {}) {
     const triCount = Math.floor((index ? index.length : position.count) / 3);
     if (!triCount) return null;
     const alias = mesh.userData.original ? welded(mesh) : weldModelPositions(position);
-    const vertexCount = alias.length;
     const threshold = Math.cos(thresholdDegrees * Math.PI / 180);
+    const visible=viewportCreaseEdges(position,index,alias,threshold);
+    if(visible!==undefined)return visible;
+    const vertexCount = alias.length;
     const ax = new THREE.Vector3(), bx = new THREE.Vector3(), cx = new THREE.Vector3();
     const ab = new THREE.Vector3(), ac = new THREE.Vector3();
     const edges = new Map();

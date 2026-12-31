@@ -60,6 +60,92 @@ pub unsafe extern "C" fn viewport_edges(
     used
 }
 
+/// # Safety
+/// Positions and welds have vertices rows. Triangles has n triples. Out
+/// reserves three disjoint pairs per triangle, also used for sorting.
+#[no_mangle]
+pub unsafe extern "C" fn viewport_crease_edges(
+    positions: *const [f64; 3],
+    welds: *const u32,
+    vertices: usize,
+    triangles: *const [u32; 3],
+    n: usize,
+    threshold: f64,
+    out: *mut [u32; 2],
+) -> usize {
+    use crate::mesh_vectors::{cross, difference, dot};
+
+    let points = unsafe { slice::from_raw_parts(positions, vertices) };
+    let aliases = unsafe { slice::from_raw_parts(welds, vertices) };
+    let tris = unsafe { slice::from_raw_parts(triangles, n) };
+    let dst = unsafe { slice::from_raw_parts_mut(out, 3 * n) };
+    if tris.iter().flatten().any(|&i| i as usize >= vertices)
+        || aliases.iter().any(|&i| i as usize >= vertices)
+    {
+        return usize::MAX;
+    }
+
+    let edges = |tri: &[u32; 3]| {
+        let [a, b, c] = tri.map(|i| aliases[i as usize]);
+        [(a, b), (b, c), (c, a)].map(|(a, b)| (a.min(b) as usize, a.max(b)))
+    };
+    let mut starts = vec![0usize; vertices + 1];
+    for tri in tris {
+        for (a, b) in edges(tri) {
+            if a != b as usize {
+                starts[a] += 1;
+            }
+        }
+    }
+    let mut end = 0;
+    for offset in &mut starts {
+        end += *offset;
+        *offset = end;
+    }
+    for (face, tri) in tris.iter().enumerate() {
+        for (side, (a, b)) in edges(tri).into_iter().enumerate() {
+            if a != b as usize {
+                starts[a] -= 1;
+                dst[starts[a]] = [b, (3 * face + side) as u32];
+            }
+        }
+    }
+
+    let normal = |side: u32| {
+        let [a, b, c] = tris[side as usize / 3].map(|i| points[i as usize]);
+        let v = cross(difference(c, a), difference(b, a));
+        let length = dot(v, v).sqrt();
+        if length > 1e-12 {
+            v.map(|x| x / length)
+        } else {
+            [0.0; 3]
+        }
+    };
+    // A seam can have different local indices on each side. Mark the
+    // earliest original occurrence to preserve orientation and draw order.
+    let mut keep = vec![0u8; n];
+    for range in starts.windows(2) {
+        let row = &mut dst[range[0]..range[1]];
+        row.sort_unstable();
+        for group in row.chunk_by(|a, b| a[0] == b[0]) {
+            let side = group[0][1];
+            if group.len() != 2 || dot(normal(side), normal(group[1][1])) < threshold {
+                keep[side as usize / 3] |= 1 << (side % 3);
+            }
+        }
+    }
+    let mut used = 0;
+    for (tri, mask) in tris.iter().zip(keep) {
+        for side in 0..3 {
+            if mask & (1 << side) != 0 {
+                dst[used] = [tri[side], tri[(side + 1) % 3]];
+                used += 1;
+            }
+        }
+    }
+    2 * used
+}
+
 fn root(ids: &mut [u32], mut i: usize) -> usize {
     while ids[i] as usize != i {
         ids[i] = ids[ids[i] as usize];
@@ -185,6 +271,60 @@ pub unsafe extern "C" fn viewport_lod_bounds(
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn crease_edges_use_original_seam_rows_and_keep_winding_changes() {
+        let p = [
+            [0., 0., 0.],
+            [1., 0., 0.],
+            [0., 1., 0.],
+            [1., 0., 0.],
+            [1., 1., 0.],
+            [0., 1., 0.],
+        ];
+        let welds = [0, 1, 2, 1, 4, 2];
+        let draw = |triangles: &[[u32; 3]]| {
+            let mut pairs = vec![[0u32; 2]; triangles.len() * 3];
+            let used = unsafe {
+                viewport_crease_edges(
+                    p.as_ptr(),
+                    welds.as_ptr(),
+                    p.len(),
+                    triangles.as_ptr(),
+                    triangles.len(),
+                    1f64.to_radians().cos(),
+                    pairs.as_mut_ptr(),
+                )
+            };
+            assert!(used <= pairs.len() * 2);
+            pairs.truncate(used / 2);
+            pairs
+        };
+        let flat = [[0, 1, 2], [3, 4, 5]];
+        assert_eq!(draw(&flat), [[0, 1], [2, 0], [3, 4], [4, 5]]);
+        assert_eq!(
+            draw(&[[0, 1, 2], [5, 4, 3]]),
+            [[0, 1], [1, 2], [2, 0], [5, 4], [4, 3]]
+        );
+        assert_eq!(
+            draw(&[[0, 1, 2], [3, 4, 5], [3, 4, 5]]),
+            [[0, 1], [1, 2], [2, 0]]
+        );
+        assert!(draw(&[[1, 3, 1]]).is_empty());
+    }
+
+    #[test]
+    fn crease_edges_reject_bad_indices_before_writing() {
+        let p = [[0.; 3]; 3];
+        for (welds, t) in [([0, 1, 2], [0, 3, 2]), ([0, u32::MAX, 2], [0, 1, 2])] {
+            let mut out = [[99; 2]; 3];
+            let used = unsafe {
+                viewport_crease_edges(p.as_ptr(), welds.as_ptr(), 3, &t, 1, 0.99, out.as_mut_ptr())
+            };
+            assert_eq!(used, usize::MAX);
+            assert_eq!(out, [[99; 2]; 3]);
+        }
+    }
 
     #[test]
     fn in_place_bucket_expansion_never_overwrites_pending_edges() {
