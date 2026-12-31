@@ -21,9 +21,9 @@ impl ProjectionSettings {
                 let r = x.hypot(y);
                 let theta = if r < 1e-12 { 0. } else { y.atan2(x) };
                 let (s, c) = theta.sin_cos();
-                let phi = if r.hypot(z) < 1e-12 { 0. } else { z.atan2(r) };
-                let (t, h) = phi.sin_cos();
                 let (v, up) = if self.mode == Mode::Spherical {
+                    let phi = if r.hypot(z) < 1e-12 { 0. } else { z.atan2(r) };
+                    let (t, h) = phi.sin_cos();
                     (
                         phi / (std::f64::consts::PI * self.scale),
                         [-t * c, -t * s, h],

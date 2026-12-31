@@ -201,7 +201,7 @@ fn rotated_bitangent<T: Float>([x, y, z]: Vector<T>, [a, b, c]: Vector<T>, hande
     [y * c - z * b, z * a - x * c, x * b - y * a].map(|part| part * handed)
 }
 
-unsafe fn tile<P: Float, T: Float + From<P>>(
+unsafe fn tile<P: Float, T: Float + From<P>, const TRIPLANAR: bool>(
     source: &TileInput,
     pixels: *mut c_void,
     output_tangent: *mut c_void,
@@ -257,6 +257,20 @@ unsafe fn tile<P: Float, T: Float + From<P>>(
         if face >= triangles.len() {
             return false;
         }
+        let coordinates = || {
+            let local = std::array::from_fn(|i| point[i] - center[i]);
+            rotate(local, &basis).map(|coordinate| coordinate / divisor)
+        };
+        // A wrap/warp projection samples a single plane. Without a normal
+        // map it only uses position, but still validates the ID and owner.
+        if !TRIPLANAR && normal_map.is_none() {
+            pixel.write(Pixel {
+                coordinates: coordinates(),
+                normal: [P::from(0.0); 3],
+                weights: [P::from(0.0); 3],
+            });
+            continue;
+        }
         let delta = std::array::from_fn(|i| point[i] - P::from(triangles[face][0][i]));
         let [b, c] = gradients[face].map(|g| dot(g.map(P::from), delta));
         let a = (P::from(1.0) - b) - c;
@@ -265,11 +279,10 @@ unsafe fn tile<P: Float, T: Float + From<P>>(
             (P::from(p[i]) * a + P::from(q[i]) * b) + P::from(r[i]) * c
         }));
         let rotated = rotate(normal, &basis);
-        let local = std::array::from_fn(|i| point[i] - center[i]);
         pixel.write(Pixel {
-            coordinates: rotate(local, &basis).map(|coordinate| coordinate / divisor),
+            coordinates: coordinates(),
             normal: rotated,
-            weights: weights(rotated, exponent),
+            weights: if TRIPLANAR { weights(rotated, exponent) } else { [P::from(0.0); 3] },
         });
         if let Some(map) = &mut normal_map {
             let tangent =
@@ -300,13 +313,24 @@ pub unsafe extern "C" fn arachne_project_fill_tile_v2(
     tangent: *mut c_void,
     bitangent: *mut c_void,
 ) -> bool {
+    unsafe { project::<true>(source, pixels, tangent, bitangent) }
+}
+
+// Same pointer and length requirements as arachne_project_fill_tile_v2.
+// Non-triplanar outputs must pass through ProjectionSettings::remap.
+unsafe fn project<const TRIPLANAR: bool>(
+    source: &TileInput,
+    pixels: *mut c_void,
+    tangent: *mut c_void,
+    bitangent: *mut c_void,
+) -> bool {
     unsafe {
         if source.wide_positions {
-            tile::<f64, f64>(source, pixels, tangent, bitangent)
+            tile::<f64, f64, TRIPLANAR>(source, pixels, tangent, bitangent)
         } else if source.wide_tangents {
-            tile::<f32, f64>(source, pixels, tangent, bitangent)
+            tile::<f32, f64, TRIPLANAR>(source, pixels, tangent, bitangent)
         } else {
-            tile::<f32, f32>(source, pixels, tangent, bitangent)
+            tile::<f32, f32, TRIPLANAR>(source, pixels, tangent, bitangent)
         }
     }
 }
@@ -477,16 +501,23 @@ impl ProjectedTile {
         };
         // The checked mesh, projection frames and atlas own every borrowed
         // table. The dispatch flags correspond to the allocated output types.
-        if !unsafe { arachne_project_fill_tile_v2(&input, output, tangent, bitangent) } {
+        let triplanar = settings.mode == curved::Mode::Triplanar;
+        let valid = unsafe {
+            if triplanar {
+                project::<true>(&input, output, tangent, bitangent)
+            } else {
+                project::<false>(&input, output, tangent, bitangent)
+            }
+        };
+        if !valid {
             return Err("三平面投影的原 UV 图集索引与登记三角面不一致");
         }
-        if settings.mode != curved::Mode::Triplanar {
+        if !triplanar {
             match &mut pixels {
                 ProjectedPixels::Single(p) => settings.remap(p, &mut basis),
                 ProjectedPixels::Double(p) => settings.remap(p, &mut basis),
             }
-        }
-        if settings.mode == curved::Mode::Triplanar && settings.offset != [0.;3] {
+        } else if settings.offset != [0.;3] {
             match &mut pixels {
                 ProjectedPixels::Single(p) => settings.translate(p),
                 ProjectedPixels::Double(p) => settings.translate(p),
@@ -580,6 +611,53 @@ pub unsafe extern "C" fn arachne_fill_axis_samples_v2(
             axis_samples::<f64>(pixels, rows, axis, output)
         } else {
             axis_samples::<f32>(pixels, rows, axis, output)
+        }
+    }
+}
+
+#[test]
+fn curved_tiles_keep_the_same_coordinates_and_tangent_frame_without_axis_weights() {
+    let points = [[0.5_f32, -0.125, 0.7], [0., 0., 0.], [-0.4, 0.48, 0.2]];
+    let owners = [0_i32, 0, 0];
+    let ids = [2_isize, 1, 0, 1];
+    let triangles = [[[0.; 3], [1., 0., 0.], [0., 1., 0.]]];
+    let gradients = [[[1., 0., 0.], [0., 1., 0.]]];
+    let shading = [[[0.75, 0., 1.], [0.01, 1., 0.1], [0.02, 0.4, 1.]]];
+    let tangents = [[0.5_f32, 0.3, 0.2]];
+    let handed = [-1.];
+    let mut input = TileInput {
+        positions: points.as_ptr().cast(), owners: owners.as_ptr().cast(),
+        triangles: triangles.as_ptr(), shading: shading.as_ptr(), gradients: gradients.as_ptr(),
+        tangents: std::ptr::null(), handed: handed.as_ptr(), ids: ids.as_ptr(),
+        points: points.len(), faces: triangles.len(), rows: ids.len(),
+        low: [-1.; 3], high: [1.; 3], scale: 0.57, rotation: [22., -16., 35.], blend: 0.8,
+        wide_owners: false, wide_positions: false, wide_tangents: false,
+    };
+    for normals in [false, true] {
+        if normals { input.tangents = tangents.as_ptr().cast(); }
+        for mode in [curved::Mode::Cylindrical, curved::Mode::Spherical, curved::Mode::Warp] {
+            let settings = ProjectionSettings {
+                mode, scale: input.scale, rotation: input.rotation, blend: input.blend,
+                offset: [0.05, -0.12, 0.19], corners: [[0.05, 0.13]; 4], bend: 0.3,
+            };
+            let render = |full| {
+                let mut pixels = [Pixel::<f32>::default(); 4];
+                let mut basis = normals.then(|| Basis::Single(std::array::from_fn(|_| vec![[0.; 3]; 4])));
+                let [t, b] = match &mut basis {
+                    Some(Basis::Single(v)) => v.each_mut().map(|rows| rows.as_mut_ptr().cast()),
+                    _ => [std::ptr::null_mut(); 2],
+                };
+                let output = pixels.as_mut_ptr().cast();
+                // The same checked single-precision buffers back both calls.
+                assert!(unsafe {
+                    if full { arachne_project_fill_tile_v2(&input, output, t, b) }
+                    else { project::<false>(&input, output, t, b) }
+                });
+                settings.remap(&mut pixels, &mut basis);
+                let axes = pixels.map(|p| std::array::from_fn::<_, 3, _>(|axis| projected_row(&p, axis)));
+                (axes, match basis { Some(Basis::Single(v)) => Some(v), _ => None })
+            };
+            assert_eq!(render(false), render(true));
         }
     }
 }
