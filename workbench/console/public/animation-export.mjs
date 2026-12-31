@@ -70,14 +70,21 @@ function movie(width,height,fps,step,duration,packets,priming,credits){
 
 // WebM timecodes are relative to each cluster and use milliseconds.
 const bytes=(n,size=1)=>Uint8Array.from({length:size},(_,i)=>Math.floor(n/256**(size-i-1))&255);
-function element(id,body){
-  const data=typeof body==='string'?new TextEncoder().encode(body):body;
-  const length=data instanceof Blob?data.size:data.length;
+function headerBytes(id,length){
   let n=1;
   while(length>=128**n-1)n++;
-  return new Blob([bytes(id,Math.ceil(id.toString(16).length/2)),bytes(128**n+length,n),data]);
+  return [bytes(id,Math.ceil(id.toString(16).length/2)),bytes(128**n+length,n)];
 }
-const group=(id,...children)=>element(id,new Blob(children));
+function element(id,body){
+  const data=typeof body==='string'?new TextEncoder().encode(body):body;
+  return new Blob([...headerBytes(id,data instanceof Blob?data.size:data.length),data]);
+}
+// Stage the encoded bytes until their cluster is flushed. Registering two
+// nested Blobs for each video frame and every Opus packet stalls the browser.
+function blockParts(id,track,time,flags,data){
+  return [...headerBytes(id,4+data.length),Uint8Array.of(track,time>>8,time,flags),data];
+}
+const group=(id,...children)=>element(id,new Blob(children.flat()));
 const num=(id,n)=>element(id,bytes(n,Math.max(1,Math.ceil(n.toString(16).length/2))));
 // VP8 does not carry the encoder's complete RGB conversion metadata.
 // RFC 9559, Colour. Leave unspecified values to the decoder.
@@ -116,9 +123,9 @@ export function webm(width,height,fps,count,packets,durationFrames=count){
       if(ms>=before)break;
       if(ms-start>30000){flush(false);start=ms;}
       if(cursor===packets.length-1&&pad>0){
-        const block=element(0xa1,new Blob([bytes(130),bytes(ms-start,2),bytes(0),data]));
+        const block=blockParts(0xa1,130,ms-start,0,data);
         blocks.push(group(0xa0,block,element(0x75a2,bytes(Math.round(pad*1e9/rate),4))));
-      }else blocks.push(element(0xa3,new Blob([bytes(130),bytes(ms-start,2),bytes(128),data])));
+      }else blocks.push(blockParts(0xa3,130,ms-start,128,data));
       cursor++;
     }
   }
@@ -142,9 +149,9 @@ export function webm(width,height,fps,count,packets,durationFrames=count){
       if(written===count-1&&durationFrames<count){
         if(!key)throw Error('末帧编码失败，请调整帧步长');
         const ms=Math.max(1,Math.round(durationFrames*1000/fps)-time);
-        const block=element(0xa1,new Blob([bytes(129),bytes(time-start,2),bytes(0),data]));
+        const block=blockParts(0xa1,129,time-start,0,data);
         blocks.push(group(0xa0,block,num(0x9b,ms)));
-      }else blocks.push(element(0xa3,new Blob([bytes(129),bytes(time-start,2),bytes(key?128:0),data])));
+      }else blocks.push(blockParts(0xa3,129,time-start,key?128:0,data));
       written++;
     },
     finish(){
