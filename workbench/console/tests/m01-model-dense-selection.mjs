@@ -23,6 +23,12 @@ await withUVBrowser(async({base,project,page,a,until})=>{
   assert.ok(faces>64000);
   const faceTools=await tools();
   assert.deepEqual(faceTools,{extrude:true,inset:true,bevel:false,weld:true});
+  await keys('g','x','0','.','2');
+  const status=page.locator('.editor-area[data-editor=viewport]:visible .editor-preview-status').first();
+  await until(async()=>/全局 X.*0\.2/.test(await status.textContent()),'预览全选网格移动');
+  await keys('Escape');
+  assert.equal(await elements(),faces);
+  assert.deepEqual(await tools(),faceTools);
   await keys('Tab','Tab');
   await until(()=>ready.isEnabled(),'重新进入编辑模式');
   if(process.env.ARACHNE_UV_PROOF)await page.screenshot({path:process.env.ARACHNE_UV_PROOF+'-dense.png'});

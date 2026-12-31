@@ -600,7 +600,7 @@ export function createPaintModeling(report, project = {}) {
     }),kind==='bounds'));
   }
 
-  function updateSelection({elementsOnly=false}={}) {
+  function updateSelection({elementsOnly=false,restoredGeometry=false}={}) {
     if (!active) return;
     // Toggling off the last edge, for example, can leave only vertices.
     // Keep all enabled modes, but target the remaining kind for tools and menus.
@@ -611,9 +611,10 @@ export function createPaintModeling(report, project = {}) {
     root.updateMatrixWorld(true);
     // Changing picked elements leaves the edit owners, cage and visible
     // element modes intact. Refresh the highlight without rebuilding edges.
-    if(elementsOnly&&mode==='edit'&&helper)updateHelpers();
+    const reuse=mode==='edit'&&helper&&(elementsOnly||restoredGeometry);
+    if(reuse)updateHelpers();
     else makeHelpers();
-    makeSelectionOverlay();
+    if(!reuse||!restoredGeometry)makeSelectionOverlay();
     gizmo.detach();
     if (object && (mode === 'object' || selected.size)) {
       pivot.position.copy(selectionCenter());
@@ -1707,7 +1708,11 @@ export function createPaintModeling(report, project = {}) {
       replay();
       return;
     }
-    updateSelection();
+    // When cancelling a preview of the original mesh, setMeshGeometry
+    // has already rebound both overlays to the unchanged source attributes.
+    const restoredGeometry=!changed&&mode==='edit'&&captured.entries.every(
+      ({mesh,geometry})=>mesh&&geometry===mesh.userData.original.geometry);
+    updateSelection({restoredGeometry});
   }
 
   function updateKeyboardTransform(){
