@@ -1,6 +1,5 @@
 struct BoxPass {
     padding: usize,
-    width: usize,
     edge: f32,
     divisor: f64,
     write: std::ops::Range<usize>,
@@ -9,100 +8,103 @@ struct BoxPass {
 }
 
 impl BoxPass {
-    fn lines(
-        &mut self,
-        pixels: &mut [f32],
-        start: usize,
-        stride: usize,
-        length: usize,
-        lanes: usize,
-    ) {
-        let rows = length + 2 * self.padding;
-        let samples = &mut self.samples[..rows * lanes];
-        if stride == lanes {
-            let live_start = self.padding * lanes;
-            let live_end = live_start + length * lanes;
-            samples[live_start..live_end].copy_from_slice(&pixels[start..start + length * lanes]);
-            for row in samples[..live_start].chunks_exact_mut(lanes) {
-                row.copy_from_slice(&pixels[start..start + lanes]);
+    // Keep a running f64 prefix per channel, including replicated border
+    // samples. Only the outer taps are combined (and rounded) in f32.
+    fn prefix<const N: usize>(samples: &[f32], totals: &mut [f64]) {
+        let mut running = [0.0; N];
+        let rows = samples.as_chunks::<N>().0;
+        for (row, sum) in rows.iter().zip(totals.as_chunks_mut::<N>().0) {
+            for i in 0..N {
+                running[i] += f64::from(row[i]);
             }
-            let last = start + (length - 1) * lanes;
-            for row in samples[live_end..].chunks_exact_mut(lanes) {
-                row.copy_from_slice(&pixels[last..last + lanes]);
-            }
-        } else {
-            for (index, row) in samples.chunks_exact_mut(lanes).enumerate() {
-                let source = start + index.saturating_sub(self.padding).min(length - 1) * stride;
-                row.copy_from_slice(&pixels[source..source + lanes]);
-            }
-        }
-
-        self.finish(length, lanes, pixels[start..].chunks_mut(stride).take(length));
-    }
-
-    // Each vertical worker owns only its strip of each row.
-    fn columns(&mut self, rows: &mut [&mut [f32]], strip: usize) {
-        let height = rows.len();
-        for start in (0..rows[0].len()).step_by(strip) {
-            let end = (start + strip).min(rows[0].len());
-            let lanes = end - start;
-            let samples = &mut self.samples[..(height + 2 * self.padding) * lanes];
-            for (index, sample) in samples.chunks_exact_mut(lanes).enumerate() {
-                let y = index.saturating_sub(self.padding).min(height - 1);
-                sample.copy_from_slice(&rows[y][start..end]);
-            }
-            self.finish(height, lanes, rows.iter_mut().map(|r| &mut r[start..end]));
+            *sum = running;
         }
     }
 
-    fn finish<'a>(&mut self, length: usize, lanes: usize, output: impl Iterator<Item = &'a mut [f32]>) {
-        let end = length.min(self.write.end);
-        let rows = end + 2 * self.padding;
-        let samples = &self.samples[..rows * lanes];
-        let totals = &mut self.totals[..(rows + 1) * lanes];
-        // Preserve the reference's prefix order, including repeated edge
-        // samples. The outer taps round to f32 before joining the f64 sum.
+    fn line(&mut self, line: &mut [f32], lanes: usize) {
+        let pad = self.padding * lanes;
+        let samples = &mut self.samples[..line.len() + 2 * pad];
+        samples[pad..pad + line.len()].copy_from_slice(line);
+        for row in samples[..pad].chunks_exact_mut(lanes) {
+            row.copy_from_slice(&line[..lanes]);
+        }
+        for row in samples[pad + line.len()..].chunks_exact_mut(lanes) {
+            row.copy_from_slice(&line[line.len() - lanes..]);
+        }
+        let end = self.write.end.min(line.len() / lanes) * lanes;
+        let start = self.write.start.min(end / lanes) * lanes;
+        let samples = &samples[..end + 2 * pad];
+        let totals = &mut self.totals[..samples.len() + lanes];
         totals[..lanes].fill(0.0);
-        if lanes == 1 {
-            let mut total = 0.0;
-            for (&value, out) in samples.iter().zip(&mut totals[1..]) {
-                total += f64::from(value);
-                *out = total;
-            }
-        } else {
-            for (index, row) in samples.chunks_exact(lanes).enumerate() {
-                let (previous, next) = totals.split_at_mut((index + 1) * lanes);
-                let previous = &previous[index * lanes..];
-                for ((out, &total), &value) in next[..lanes].iter_mut().zip(previous).zip(row) {
-                    *out = total + f64::from(value);
+        match lanes {
+            1 => Self::prefix::<1>(samples, &mut totals[lanes..]),
+            4 => Self::prefix::<4>(samples, &mut totals[lanes..]),
+            8 => Self::prefix::<8>(samples, &mut totals[lanes..]),
+            _ => {
+                for (i, &value) in samples.iter().enumerate() {
+                    totals[i + lanes] = totals[i] + f64::from(value);
                 }
             }
         }
+        // All channels have the same window offsets, so the output spans
+        // are contiguous even when only a cropped portion is requested.
+        let out = &mut line[start..end];
+        let after_near = &totals[start + lanes..end + lanes];
+        let after_core = &totals[start + 2 * pad..end + 2 * pad];
+        let outer_near = &samples[start..end];
+        let outer_far = &samples[start + 2 * pad..end + 2 * pad];
+        for i in 0..out.len() {
+            let core = after_core[i] - after_near[i];
+            let edge = (outer_near[i] + outer_far[i]) * self.edge;
+            out[i] = ((core + f64::from(edge)) / self.divisor) as f32;
+        }
+    }
 
-        for (row, out) in output.enumerate().take(end).skip(self.write.start) {
-            let near = row * lanes;
-            let far = (row + self.width + 1) * lanes;
-            let after_near = &totals[near + lanes..near + 2 * lanes];
-            let after_core = &totals[far..far + lanes];
-            let outer_near = &samples[near..near + lanes];
-            let outer_far = &samples[far..far + lanes];
-            for lane in 0..lanes {
-                let core = after_core[lane] - after_near[lane];
-                let edge = (outer_near[lane] + outer_far[lane]) * self.edge;
-                out[lane] = ((core + f64::from(edge)) / self.divisor) as f32;
+    // A strip needs only the prefix at the near edge of each live window
+    // and its outer sample. Preserve the padded prefix order exactly.
+    fn columns(&mut self, rows: &mut [&mut [f32]], strip: usize) {
+        let height = rows.len();
+        let period = 2 * self.padding;
+        let mut input = vec![0.0; strip];
+        for start in (0..rows[0].len()).step_by(strip) {
+            let end = (start + strip).min(rows[0].len());
+            let lanes = end - start;
+            let (running, history) = self.totals.split_at_mut(lanes);
+            running.fill(0.0);
+            let input = &mut input[..lanes];
+            for index in 0..period + height.min(self.write.end) {
+                let source = index.saturating_sub(self.padding).min(height - 1);
+                input.copy_from_slice(&rows[source][start..end]);
+                let slot = (index % period) * lanes;
+                let near = &mut self.samples[slot..slot + lanes];
+                let previous = &mut history[slot..slot + lanes];
+                if index < period + self.write.start {
+                    for i in 0..lanes {
+                        running[i] += f64::from(input[i]);
+                        previous[i] = running[i];
+                        near[i] = input[i];
+                    }
+                } else {
+                    let out = &mut rows[index - period][start..end];
+                    for i in 0..lanes {
+                        let core = running[i] - previous[i];
+                        let edge = (near[i] + input[i]) * self.edge;
+                        out[i] = ((core + f64::from(edge)) / self.divisor) as f32;
+                        running[i] += f64::from(input[i]);
+                        previous[i] = running[i];
+                        near[i] = input[i];
+                    }
+                }
             }
         }
     }
-}
 
-impl BoxPass {
-    fn new(padding: usize, width: usize, edge: f64, scratch_size: usize, strip: usize) -> Self {
+    fn new(padding: usize, edge: f64, scratch_size: usize, strip: usize) -> Self {
         Self {
             padding,
-            width,
             edge: edge as f32,
             write: 0..usize::MAX,
-            divisor: width as f64 + 2.0 * edge,
+            divisor: (2 * padding - 1) as f64 + 2.0 * edge,
             samples: vec![0.0; scratch_size],
             totals: vec![0.0; scratch_size + strip],
         }
@@ -121,11 +123,10 @@ pub(crate) fn blur_occupied(
     half: usize, edge: f64, [mut top, mut bottom, mut left, mut right]: [usize; 4],
     output: Option<[usize; 4]>,
 ) {
+    if height == 0 || width == 0 || channels == 0 { return; }
     let padding = half + 1;
-    let box_width = 2 * half + 1;
     let row_length = width * channels;
     let strip = (32 * channels).min(row_length);
-    let scratch_size = ((height + 2 * padding) * strip).max((width + 2 * padding) * channels);
     let area = height.saturating_mul(width);
     let bands = (area / (64 * 1024)).min(8);
     let workers = if !cfg!(target_arch="wasm32") && bands > 1 {
@@ -134,16 +135,16 @@ pub(crate) fn blur_occupied(
         1
     };
     if workers <= 1 {
-        let mut pass = BoxPass::new(padding, box_width, edge, scratch_size, strip);
+        let scratch_size = (2 * padding * strip).max((width + 2 * padding) * channels);
+        let mut pass = BoxPass::new(padding, edge, scratch_size, strip);
+        let mut rows: Vec<_> = pixels.chunks_exact_mut(row_length).take(height).collect();
         for _ in 0..3 {
             if height > 1 {
-                for start in (0..row_length).step_by(strip) {
-                    pass.lines(pixels, start, row_length, height, strip.min(row_length - start));
-                }
+                pass.columns(&mut rows, strip);
             }
             if width > 1 {
-                for row in 0..height {
-                    pass.lines(pixels, row * row_length, channels, width, channels);
+                for row in &mut rows {
+                    pass.line(row, channels);
                 }
             }
         }
@@ -167,11 +168,11 @@ pub(crate) fn blur_occupied(
         let v_workers = workers.min(strip_count);
         if rows > 1 {
             if v_workers <= 1 {
-                let mut pass = BoxPass::new(padding, box_width, edge, scratch_size, strip);
+                let mut pass = BoxPass::new(padding, edge, 2 * padding * strip, strip);
                 pass.write = y0 - top..y1 - top;
-                for start in (first..end).step_by(strip) {
-                    pass.lines(band, start, row_length, rows, strip.min(end - start));
-                }
+                let mut group: Vec<_> = band.chunks_exact_mut(row_length)
+                    .map(|row| &mut row[first..end]).collect();
+                pass.columns(&mut group, strip);
             } else {
                 let strips_per = strip_count.div_ceil(v_workers);
                 let chunk = strips_per * strip;
@@ -185,7 +186,7 @@ pub(crate) fn blur_occupied(
                 std::thread::scope(|scope| {
                     for mut group in groups {
                         scope.spawn(move || {
-                            let mut pass = BoxPass::new(padding, box_width, edge, (rows + 2 * padding) * strip, strip);
+                            let mut pass = BoxPass::new(padding, edge, 2 * padding * strip, strip);
                             pass.write = y0 - top..y1 - top;
                             pass.columns(&mut group, strip);
                         });
@@ -203,25 +204,81 @@ pub(crate) fn blur_occupied(
         let h_workers = workers.min(rows);
         if columns > 1 {
             if h_workers <= 1 {
-                let mut pass = BoxPass::new(padding, box_width, edge, (columns + 2 * padding) * channels, channels);
+                let mut pass = BoxPass::new(padding, edge, (columns + 2 * padding) * channels, channels);
                 pass.write = x0..x1;
-                for row in 0..rows {
-                    pass.lines(band, row * row_length + left * channels, channels, columns, channels);
+                for row in band.chunks_exact_mut(row_length) {
+                    pass.line(&mut row[left * channels..right * channels], channels);
                 }
             } else {
                 let rows_per = rows.div_ceil(h_workers);
                 std::thread::scope(|scope| {
                     for band in band.chunks_mut(rows_per * row_length) {
-                        let band_rows = band.len() / row_length;
                         scope.spawn(move || {
-                            let mut pass = BoxPass::new(padding, box_width, edge, (columns + 2 * padding) * channels, channels);
+                            let mut pass = BoxPass::new(padding, edge, (columns + 2 * padding) * channels, channels);
                             pass.write = x0..x1;
-                            for row in 0..band_rows {
-                                pass.lines(band, row * row_length + left * channels, channels, columns, channels);
+                            for row in band.chunks_exact_mut(row_length) {
+                                pass.line(&mut row[left * channels..right * channels], channels);
                             }
                         });
                     }
                 });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cropped_passes_keep_exact_prefix_and_edge_rounding() {
+        // Reading a line as a single pixel column lets the same reference
+        // check both the row implementation and the wraparound column history.
+        for (len, lanes, half, edge) in [
+            (3, 1, 7, 0.7),
+            (7, 3, 1, 0.0),
+            (37, 4, 0, 0.37),
+            (41, 8, 5, 0.99),
+        ] {
+            let pad = half + 1;
+            let strip = 3;
+            let src: Vec<_> = (0..len * lanes)
+                .map(|i| match i % 13 {
+                    0 => 1e12,
+                    4 => -1e12,
+                    _ => (i as f32 - 50.0) / 137.0,
+                })
+                .collect();
+            for write in [0..len, 1..len - 1] {
+                let mut expected = src.clone();
+                for lane in 0..lanes {
+                    let sample = |i: usize| src[i.saturating_sub(pad).min(len - 1) * lanes + lane];
+                    let mut totals = vec![0.0];
+                    for i in 0..len + 2 * pad {
+                        totals.push(totals[i] + f64::from(sample(i)));
+                    }
+                    for i in write.clone() {
+                        let far = i + 2 * pad;
+                        let core = totals[far] - totals[i + 1];
+                        let outer = (sample(i) + sample(far)) * edge as f32;
+                        let divisor = (2 * half + 1) as f64 + 2.0 * edge;
+                        expected[i * lanes + lane] = ((core + f64::from(outer)) / divisor) as f32;
+                    }
+                }
+                let mut line = src.clone();
+                let mut row_pass = BoxPass::new(pad, edge, (len + 2 * pad) * lanes, lanes);
+                row_pass.write = write.clone();
+                row_pass.line(&mut line, lanes);
+                let mut columns = src.clone();
+                let mut rows: Vec<_> = columns.chunks_exact_mut(lanes).collect();
+                let mut column_pass = BoxPass::new(pad, edge, 2 * pad * strip, strip);
+                column_pass.write = write;
+                column_pass.columns(&mut rows, strip);
+                for (i, value) in expected.iter().enumerate() {
+                    assert_eq!(line[i].to_bits(), value.to_bits());
+                    assert_eq!(columns[i].to_bits(), value.to_bits());
+                }
             }
         }
     }
