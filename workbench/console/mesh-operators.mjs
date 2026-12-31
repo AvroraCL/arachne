@@ -2,7 +2,7 @@ import {splitMarkers} from './mesh-topology-edit.mjs';
 import {normalOffsets,vertexBevel,gridFill} from './mesh-patch.mjs';
 import {quadPairs} from './mesh-quad-plan.mjs';
 import {blendData,tangentTransform,reversedShellFaces,copiedRigRow} from './mesh-corner-data.mjs';
-import {capacity,planMeshFaces,reserveEditUV,allocateEditUV} from './public/uv-selection-geometry.mjs';
+import {capacity,planMeshFaces,reserveEditUV,allocateEditUV,projectEditFaces} from './public/uv-selection-geometry.mjs';
 import {Matrix4,Vector2,Vector3} from 'three';
 import {bevelEdges} from './mesh-bevel.mjs';
 import {boundary,edgeKey,polygonNormal,triangles} from './mesh-glb.mjs';
@@ -59,7 +59,16 @@ function chartChannel(mesh,faces,flipV,layout,name,retry){
   if(temporary&&mesh.atlasPlan&&!retry)
     return chartChannel(mesh,faces,flipV,layout,name,mesh.atlasPlan.fine(name));
   if(temporary&&!mesh.atlasPlan)mesh.temporaryUV=true;
-  faces.forEach((face,i)=>{
+  function assign(face,j,uv){
+    const c=face[j];
+    if(temporary&&mesh.atlasPlan)mesh.atlasPlan.isolate.add(name?c.uv:uv);
+    face[j]=name?{...c,extra:{...c.extra,[name]:uv.toArray()}}:{...c,uv};
+  }
+  projectEditFaces(faces,tiles,layout,size,flipV,(face,i,projected,atUV)=>{
+    if(projected){
+      for(let j=0;j<face.length;j++,atUV+=2)assign(face,j,new Vector2(projected[atUV],projected[atUV+1]));
+      return;
+    }
     const mapped=layout?.faces.get(face);
     let coords,min,max;
     if(mapped?.coords){
@@ -74,8 +83,7 @@ function chartChannel(mesh,faces,flipV,layout,name,retry){
     const at=3*(mapped?.slot??i),x=tiles[at],y=tiles[at+1],w=tiles[at+2],gap=Math.min(.125,w*.25),scale=(w-2*gap)/size/Math.max(max.x-min.x,max.y-min.y,1e-15);
     face.forEach((c,j)=>{
       const uv=coords[j].clone().sub(min).multiplyScalar(scale).add(new Vector2((x+gap)/size,(y+gap)/size));
-      if(temporary&&mesh.atlasPlan)mesh.atlasPlan.isolate.add(name?c.uv:uv);
-      face[j]=name?{...c,extra:{...c.extra,[name]:uv.toArray()}}:{...c,uv};
+      assign(face,j,uv);
     });
   });
 }

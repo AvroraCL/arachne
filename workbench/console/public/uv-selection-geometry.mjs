@@ -3339,6 +3339,33 @@ export function allocateEditUV(cells,count){
   return {tiles:data.slice(cells.length/8),temporary:!free};
 }
 
+// Project new triangles and quads in bounded batches. The visitor consumes
+// the shared scratch row synchronously, before any further kernel call.
+export function projectEditFaces(faces,tiles,layout,size,flipV,visit){
+  if(!kernel?.project_edit_faces){
+    faces.forEach((face,i)=>visit(face,i));
+    return;
+  }
+  const batch=Math.min(2048,faces.length),data=coordinates(batch*16);
+  for(let start=0;start<faces.length;start+=batch){
+    const end=Math.min(faces.length,start+batch);
+    for(let i=start,at=0;i<end;i++,at+=16){
+      const face=faces[i],mapped=layout?.faces.get(face);
+      if(mapped?.coords||face.length<3||face.length>4){data[at]=0;continue;}
+      const tile=3*(mapped?.slot??i);
+      data[at]=face.length;
+      data[at+1]=tiles[tile];data[at+2]=tiles[tile+1];data[at+3]=tiles[tile+2];
+      for(let j=0,k=at+4;j<face.length;j++){
+        const {p}=face[j];
+        data[k++]=p.x;data[k++]=p.y;data[k++]=p.z;
+      }
+    }
+    kernel.project_edit_faces(data.byteOffset,end-start,size,flipV);
+    for(let i=start,at=0;i<end;i++,at+=16)
+      visit(faces[i],i,data[at]?data:null,at+4);
+  }
+}
+
 export function reserveEditUV(cells,uv,indices){
   const count=indices?.length??uv.length/2;
   if(![16384,262144].includes(cells.length)||count%3)throw Error('网格 UV 三角面数量无效');

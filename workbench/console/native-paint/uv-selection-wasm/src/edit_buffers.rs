@@ -112,3 +112,95 @@ pub unsafe extern "C" fn edit_repeat_indices(
     }
     0
 }
+
+// One row contains the polygon size, atlas cell (x,y,width), and up to
+// four XYZ corners. Keep the projection in f64 through the final UV fit.
+fn project_edit_face(row: &mut [f64; 16], size: f64, flip_v: bool) -> bool {
+    let count = row[0] as usize;
+    if !(3..=4).contains(&count) || !row[..4 + count * 3].iter().all(|x| x.is_finite()) {
+        return false;
+    }
+    let points = row[4..4 + count * 3].as_chunks::<3>().0;
+    let edge = difference(points[1], points[0]);
+    let third = difference(points[2], points[0]);
+    let mut normal = cross(edge, third);
+    if count == 4 {
+        let second = cross(third, difference(points[3], points[0]));
+        normal = std::array::from_fn(|i| normal[i] + second[i]);
+    }
+    let length = dot(normal, normal);
+    if length < 1e-26 || !length.is_finite() {
+        return false;
+    }
+    let normal_scale = 1. / length.sqrt();
+    let edge_scale = 1. / dot(edge, edge).sqrt();
+    if !edge_scale.is_finite() {
+        return false;
+    }
+    let u = edge.map(|x| x * edge_scale);
+    let mut v = cross(normal.map(|x| x * normal_scale), u);
+    if flip_v {
+        v = v.map(|x| -x);
+    }
+    let mut uv = [[0.; 2]; 4];
+    let mut min = [f64::INFINITY; 2];
+    let mut max = [f64::NEG_INFINITY; 2];
+    for (out, &p) in uv.iter_mut().zip(points) {
+        *out = [dot(p, u), dot(p, v)];
+        for i in 0..2 {
+            min[i] = min[i].min(out[i]);
+            max[i] = max[i].max(out[i]);
+        }
+    }
+    let width = row[3];
+    let gap = 0.125f64.min(width * 0.25);
+    let span = (max[0] - min[0]).max(max[1] - min[1]).max(1e-15);
+    let scale = (width - 2. * gap) / size / span;
+    for (i, pair) in uv[..count].iter().enumerate() {
+        for axis in 0..2 {
+            row[4 + i * 2 + axis] = (pair[axis] - min[axis]) * scale + (row[1 + axis] + gap) / size;
+        }
+    }
+    true
+}
+
+/// # Safety
+/// The buffer holds count writable, initialized 16-word rows. Each row
+/// returns a zero corner count if the original polygon path is required.
+#[no_mangle]
+pub unsafe extern "C" fn project_edit_faces(
+    buffer: *mut [f64; 16],
+    count: usize,
+    size: f64,
+    flip_v: bool,
+) {
+    for row in unsafe { slice::from_raw_parts_mut(buffer, count) } {
+        if !project_edit_face(row, size, flip_v) {
+            row[0] = 0.;
+        }
+    }
+}
+
+#[test]
+fn fit_thin_oblique_caps_and_skip_degenerate_faces() {
+    let cap = [
+        3., 4., 7., 1., 0., 0., 0., 3., 0., 4., 1.5, 1e-8, 2., 0., 0., 0.,
+    ];
+    let mut rows = [cap, cap, cap, cap];
+    rows[1][11] = 0.;
+    rows[2][0] = 0.; // A charted wall has its own coordinates.
+    rows[3][0] = 4.;
+    rows[3][14] = 1e-8;
+    unsafe { project_edit_faces(rows.as_mut_ptr(), rows.len(), 128., false) };
+    assert_eq!(rows[1][0], 0.);
+    assert_eq!(rows[2][0], 0.);
+    let low = 7.125 / 128.;
+    let high = low + 1e-8 * (0.75 / 128. / 5.);
+    let expected = [4.125 / 128., low, 4.875 / 128., low, 4.5 / 128., high];
+    assert_eq!(&rows[0][4..10], &expected);
+    assert_eq!(&rows[3][4..10], &expected);
+    assert_eq!(&rows[3][10..12], &[expected[0], high]);
+    let mut flipped = cap;
+    assert!(project_edit_face(&mut flipped, 128., true));
+    assert_eq!([flipped[5], flipped[7], flipped[9]], [high, high, low]);
+}
