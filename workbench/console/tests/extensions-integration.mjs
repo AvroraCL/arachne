@@ -9,7 +9,7 @@ import net from 'node:net';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createTestRun} from './test-run-directory.mjs';
-import {openPluginProject,savePluginSettings} from './plugin-settings-browser.mjs';
+import {applyPluginPanel,openPluginProject,savePluginSettings} from './plugin-settings-browser.mjs';
 import {pythonExecutable} from './python-runtime.mjs';
 import {makePackage} from '../extension-package.mjs';
 
@@ -527,9 +527,7 @@ print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"size":struct.unpack(
       await frame.locator('#preview').click();
       await frame.getByText(/待应用/).waitFor();
       await capture('panel',page.locator('.extension-dialog'));
-      await frame.locator('#apply').click();
-      await frame.getByText(/已应用/).waitFor();
-      await page.locator('.extension-dialog header button').click();
+      await applyPluginPanel(page,frame,project);
       if(process.env.AEP_FILM){
         const film=(await cli('project','open',process.env.AEP_FILM)).project;
         const shots=async()=>(await cli('composition','--project',film)).composition;

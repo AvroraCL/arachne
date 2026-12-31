@@ -1,3 +1,11 @@
+async function waitForPluginViewport(page,project,remaining){
+  const viewport=page.locator('.editor-viewport[data-project-id="'+project+'"]:visible');
+  const terminal=viewport.and(page.locator('[data-state="ready"],[data-state="error"]')).first();
+  await terminal.waitFor({timeout:remaining()});
+  if(await terminal.getAttribute('data-state',{timeout:remaining()})!=='ready')
+    throw Error('模型载入失败');
+}
+
 // The settings button becomes enabled before the model has loaded. A cold
 // M-01 import competes with the archive renderer on shared CI machines.
 export async function openPluginProject(page,base,project,timeout=180000){
@@ -10,11 +18,7 @@ export async function openPluginProject(page,base,project,timeout=180000){
     await page.goto(base+'/paint.html?project='+encodeURIComponent(project),{
       waitUntil:'domcontentloaded',timeout:remaining()
     });
-    const viewport=page.locator('.editor-viewport[data-project-id="'+project+'"]:visible');
-    const terminal=viewport.and(page.locator('[data-state="ready"],[data-state="error"]')).first();
-    await terminal.waitFor({timeout:remaining()});
-    if(await terminal.getAttribute('data-state',{timeout:remaining()})!=='ready')
-      throw Error('模型载入失败');
+    await waitForPluginViewport(page,project,remaining);
     console.log('Plugin viewport ready in '+((performance.now()-started)/1000).toFixed(1)+'s');
   }catch(cause){
     const inspect=page.evaluate(()=>({
@@ -25,6 +29,34 @@ export async function openPluginProject(page,base,project,timeout=180000){
     const detail=await Promise.race([inspect,new Promise(resolve=>setTimeout(resolve,2000).unref())]);
     throw new Error('插件视口未就绪 '+JSON.stringify({project,failure,...detail}),{cause});
   }finally{page.off('pageerror',report);}
+}
+
+// An extension can acknowledge a commit while the host is still rebuilding
+// the updated viewport. Keep real pointer input and one budget for the edit.
+export async function applyPluginPanel(page,frame,project,timeout=120000){
+  const started=performance.now();
+  const elapsed=()=>Math.round(performance.now()-started);
+  const remaining=()=>Math.max(1,timeout-elapsed());
+  const dialog=page.locator('.extension-dialog');
+  const stages={};
+  let step='apply';
+  try{
+    await frame.locator('#apply').click({timeout:remaining()});
+    step='acknowledge';
+    await frame.getByText(/已应用/).waitFor({timeout:remaining()});
+    stages.applied=elapsed();
+    step='viewport';
+    await waitForPluginViewport(page,project,remaining);
+    stages.ready=elapsed();
+    step='close';
+    await dialog.locator('header button').click({timeout:remaining()});
+    step='detach';
+    await dialog.waitFor({state:'detached',timeout:remaining()});
+    stages.closed=elapsed();
+    console.log('Plugin edit milestones (ms)',stages);
+  }catch(cause){
+    throw new Error('插件应用失败 '+JSON.stringify({project,step,elapsed:elapsed(),stages}),{cause});
+  }
 }
 
 // Saving preferences and cover artwork can outlive the click. Do not stack
