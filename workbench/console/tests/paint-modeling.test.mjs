@@ -729,6 +729,13 @@ test('selection modes, growth and loops follow shared polygon edges across mater
     change('face','shrink',2);
     change('face','edge',7);
     change('edge','vertex',6);
+    // A late invalid material must not publish the already converted faces.
+    const before=selection.packed(),key=selection.key();
+    const invalid=parts.map(({mesh,topology})=>mesh!==3?{mesh,topology}
+      :{mesh,topology:{...topology,vertices:[3,4,14,-1]}});
+    assert.equal(selection.neighborhood(invalid,7,'vertex','face'),false);
+    assert.equal(selection.key(),key);
+    assert.deepEqual(selection.packed(),before);
     change('vertex','face',2);
     change('face','vertex',6);
     change('vertex','edge',7);

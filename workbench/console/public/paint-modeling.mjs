@@ -885,12 +885,23 @@ export function createPaintModeling(report, project = {}) {
   }
   function selectNeighborhood(action,expand=false){
     if(!canEditSelection()||!selected.size&&action!=='boundary')return false;
-    const rows=convertedSelection(action,expand);
-    if(!rows){
+    const switching=['vertex','edge','face'].includes(action);
+    // With a single surface owner the live handle already contains the
+    // exact inputs for Rust. Conversion publishes only on a complete visit.
+    const direct=switching&&selectedObjects.size===1&&selectedObjects.has(object)&&topologyState==='ready'&&
+      !Array.from(wireObjects).some(mesh=>ownerOf(mesh)===object);
+    const rows=direct?null:convertedSelection(action,expand);
+    const ok=direct?selected.neighborhood(editMeshes().map(m=>({
+      mesh:m.userData.modelingMesh,topology:meshTopology(m)
+    })),object.id,element,action,expand):!!rows;
+    if(!ok){
       error='需要完整的网格拓扑才能调整选区';notify();return false;
     }
-    if(['vertex','edge','face'].includes(action)){mixed=null;element=action;}
-    selected.clear();pendingElements={id:object.userData.modelingId,element,rows};recallElements();
+    if(switching){mixed=null;element=action;}
+    if(direct)pendingElements=null;
+    else{
+      selected.clear();pendingElements={id:object.userData.modelingId,element,rows};recallElements();
+    }
     error='';selectionVersion++;updateSelection();
     return true;
   }
