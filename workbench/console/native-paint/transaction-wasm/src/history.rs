@@ -4,7 +4,7 @@ use crate::file_hash::digest_hex;
 use crate::history_change::{changed_glb, describe, describe_fields, Change};
 use crate::transaction::{
     append_operation, clear_stage, create_stage, prepare_directory, remove_file,
-    open_working_project, parse_project_revision, recover, replace, save_if_current, matches_base, sync_write, take_host_error, Failure, HostReader,
+    open_working_project, parse_project_revision, recover, replace, save_if_current, matches_base, write_buffers, take_host_error, Failure, HostReader,
 };
 use crate::workspace_paths::Layout;
 use flate2::{bufread::GzDecoder, write::GzEncoder, Compression};
@@ -812,7 +812,7 @@ fn prune_index(index: &Index) -> Result<(), Failure> {
 #[path = "history_chunks.rs"]
 mod chunks;
 
-fn compress(input: &[u8]) -> Option<Vec<u8>> {
+fn compress(input: &[u8]) -> Option<chunks::Packed> {
     if packed_strokes_dominate(input) {
         // A short full-compression probe catches repeated checkpoints, which
         // still benefit from matching duplicated text across the gzip window.
@@ -922,7 +922,7 @@ fn save_snapshot(document: &Document<'_>, layout: &Layout) -> Option<String> {
     prepare_directory(SNAPSHOTS).ok()?;
     let stage = create_stage().ok()?;
     let temporary = format!("{stage}/snapshot.json.gz");
-    let result = sync_write(&temporary, &bytes).and_then(|()| replace(&temporary, &file));
+    let result = write_buffers(&temporary, bytes.buffers(), true).and_then(|()| replace(&temporary, &file));
     clear_stage(&stage, result.is_err());
     result.ok()?;
     Some(hash)

@@ -167,8 +167,16 @@ impl Read for HostReader {
 }
 
 pub(crate) fn write(path: &str, bytes: &[u8], flush: bool) -> Result<(), Failure> {
+    write_buffers(path, [bytes], flush)
+}
+
+pub(crate) fn write_buffers<'a>(
+    path: &str, buffers: impl IntoIterator<Item = &'a [u8]>, flush: bool,
+) -> Result<(), Failure> {
     let mut target = host(File::create_new(file(path)))?;
-    host(target.write_all(bytes))?;
+    for bytes in buffers {
+        host(target.write_all(bytes))?;
+    }
     if flush {
         host(target.sync_all())?;
     }

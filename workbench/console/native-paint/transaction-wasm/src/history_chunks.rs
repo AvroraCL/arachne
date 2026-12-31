@@ -50,15 +50,25 @@ fn blocks(input: &[u8]) -> Vec<Block<'_>> {
         }
     }
     offsets.sort_unstable();
-    offsets
+    let mut blocks: Vec<_> = offsets
         .windows(2)
         .flat_map(|w| input[w[0]..w[1]].chunks(CHUNK))
         .map(|input| Block {
             input,
-            key: Sha256::digest(input).into(),
+            key: [0; 32],
             gzip: None,
         })
-        .collect()
+        .collect();
+    let fingerprint = |block: &mut Block<'_>| {
+        block.key = Sha256::digest(block.input).into();
+        Some(())
+    };
+    if parallel(&mut blocks, fingerprint).is_none() {
+        for block in &mut blocks {
+            fingerprint(block);
+        }
+    }
+    blocks
 }
 
 // Match only the same member position, never search the other blocks.
@@ -80,14 +90,43 @@ pub(super) fn members(input: &[u8]) -> impl Iterator<Item = Option<(&[u8], Arc<[
     hints.into_iter()
 }
 
-fn fill(batch: &mut [&mut Block<'_>], gzip: Compressor) -> Option<()> {
-    for entry in batch {
-        entry.gzip = Some(gzip(entry.input)?.into());
+// Stripe large ranges across a bounded set of workers. A large sky and
+// a sparse clip compress at very different speeds. The block list itself
+// never moves, so the bytes and the cache eviction order stay unchanged.
+fn parallel<T: Send>(items: &mut [T], apply: impl Fn(&mut T) -> Option<()> + Sync) -> Option<()> {
+    let count = if items.len() < 4 {
+        1
+    } else {
+        thread::available_parallelism().map_or(1, |n| n.get().min(4))
+    };
+    if count == 1 {
+        return items.iter_mut().try_for_each(apply);
     }
-    Some(())
+    let mut batches: Vec<Vec<_>> = (0..count).map(|_| Vec::new()).collect();
+    for (i, item) in items.iter_mut().enumerate() {
+        batches[i % count].push(item);
+    }
+    thread::scope(|scope| {
+        let mut jobs = Vec::new();
+        let mut batches = batches.into_iter();
+        let first = batches.next()?;
+        let run = &apply;
+        for batch in batches {
+            jobs.push(
+                thread::Builder::new()
+                    .spawn_scoped(scope, move || batch.into_iter().try_for_each(run))
+                    .ok()?,
+            );
+        }
+        first.into_iter().try_for_each(run)?;
+        for job in jobs {
+            job.join().ok()??;
+        }
+        Some(())
+    })
 }
 
-fn encode(input: &[u8], cache: &mut Cache, gzip: Compressor) -> Option<Vec<u8>> {
+fn encode(input: &[u8], cache: &mut Cache, gzip: Compressor) -> Option<Vec<Arc<[u8]>>> {
     let mut blocks = blocks(input);
     let mut missing = Vec::new();
     for b in &mut blocks {
@@ -98,35 +137,15 @@ fn encode(input: &[u8], cache: &mut Cache, gzip: Compressor) -> Option<Vec<u8>> 
         }
     }
     cache.clear();
-    if missing.len() < 4 {
-        fill(&mut missing, gzip)?;
-    } else {
-        let workers = thread::available_parallelism().map_or(1, |n| n.get().clamp(1, 4));
-        let stride = missing.len().div_ceil(workers);
-        thread::scope(|scope| {
-            let mut jobs = Vec::new();
-            for batch in missing.chunks_mut(stride) {
-                jobs.push(
-                    thread::Builder::new()
-                        .spawn_scoped(scope, || fill(batch, gzip))
-                        .ok()?,
-                );
-            }
-            for job in jobs {
-                job.join().ok()??;
-            }
-            Some(())
-        })?;
-    }
-    let size = blocks
-        .iter()
-        .map(|b| b.gzip.as_ref().map_or(0, |v| v.len()))
-        .sum();
-    let mut output = Vec::with_capacity(size);
+    parallel(&mut missing, |block| {
+        block.gzip = Some(gzip(block.input)?.into());
+        Some(())
+    })?;
+    let mut output = Vec::with_capacity(blocks.len());
     let mut budget = CAP;
     for b in blocks {
         let bytes = b.gzip?;
-        output.extend_from_slice(&bytes);
+        output.push(bytes.clone());
         if bytes.len() <= budget && b.input.len() >= 64 * 1024 && !cache.contains_key(&b.key) {
             budget -= bytes.len();
             cache.insert(b.key, bytes);
@@ -135,15 +154,32 @@ fn encode(input: &[u8], cache: &mut Cache, gzip: Compressor) -> Option<Vec<u8>> 
     Some(output)
 }
 
-pub(super) fn compress(input: &[u8], gzip: Compressor) -> Option<Vec<u8>> {
+/// All members are self-contained. Keep the packed buffers in order until
+/// the staging file is written instead of allocating a second full snapshot.
+pub(super) enum Packed {
+    Single(Vec<u8>),
+    Members(Vec<Arc<[u8]>>),
+}
+
+impl Packed {
+    pub(super) fn buffers(&self) -> impl Iterator<Item = &[u8]> {
+        let (one, many) = match self {
+            Self::Single(bytes) => (Some(bytes.as_slice()), &[][..]),
+            Self::Members(parts) => (None, parts.as_slice()),
+        };
+        one.into_iter().chain(many.iter().map(AsRef::as_ref))
+    }
+}
+
+pub(super) fn compress(input: &[u8], gzip: Compressor) -> Option<Packed> {
     // Keep the original streaming cost for small documents and limit peak
     // memory for exceptional sizes. A failed worker allocation is recoverable.
     if WINDOW.contains(&input.len()) {
         if let Some(output) = PREVIOUS.with(|cache| encode(input, &mut cache.borrow_mut(), gzip)) {
-            return Some(output);
+            return Some(Packed::Members(output));
         }
     }
-    gzip(input)
+    gzip(input).map(Packed::Single)
 }
 
 #[cfg(test)]
@@ -162,7 +198,7 @@ mod tests {
             let data = format!(
                 r#"{{"opacity":{opacity},"strokes":[{{"strokeBlock":"H4sI{ink}"}},{{"strokeBlock":"H4sI{ink}"}}]}}"#
             );
-            let output = encode(data.as_bytes(), &mut cache, codec).unwrap();
+            let output = encode(data.as_bytes(), &mut cache, codec).unwrap().concat();
             let key = blocks(data.as_bytes())[1].key;
             let chunk = cache.get(&key).unwrap();
             if let Some(old) = previous {
@@ -181,13 +217,32 @@ mod tests {
     }
 
     #[test]
+    fn both_paths_stage_a_standalone_ordered_stream() {
+        for size in [64, 9 * MIB] {
+            let data: Vec<_> = (0..size).map(|i| ((i / MIB) * 17 + i % 99) as u8).collect();
+            let packed = compress(&data, super::super::gzip).unwrap();
+            let parts: Vec<_> = packed.buffers().collect();
+            assert_eq!(parts.len(), size.div_ceil(CHUNK));
+            let mut restored = Vec::new();
+            flate2::read::MultiGzDecoder::new(parts.concat().as_slice())
+                .read_to_end(&mut restored)
+                .unwrap();
+            assert_eq!(data, restored);
+        }
+    }
+
+    #[test]
     fn undo_reuses_only_intact_members_and_validates_the_whole_snapshot() {
         use super::super::{decompress, packed_gzip};
         let stroke = format!(r#"{{"strokeBlock":"H4sI{}"}}"#, "AG3y".repeat(MIB / 4));
         let saved = format!(r#"{{"opacity":0.8,"strokes":[{stroke},{stroke},{stroke},{stroke}]}}"#);
         let current = saved.replacen("0.8", "0.623", 1);
         let hash = crate::file_hash::digest_hex(Sha256::digest(saved.as_bytes()));
-        let mut packed = compress(saved.as_bytes(), packed_gzip).unwrap();
+        let mut packed = compress(saved.as_bytes(), packed_gzip)
+            .unwrap()
+            .buffers()
+            .collect::<Vec<_>>()
+            .concat();
         let hints: Vec<_> = members(current.as_bytes()).collect();
         assert!(hints[0].is_none());
         assert!(hints[1..].iter().all(Option::is_some));
@@ -215,7 +270,9 @@ mod tests {
         for value in ["0.1", "0.025"] {
             let data =
                 format!(r#"{{"fog":{value},"hdr":"{sky}","animation":{{"tracks":[{track}0]}}}}"#);
-            let output = encode(data.as_bytes(), &mut cache, super::super::gzip).unwrap();
+            let output = encode(data.as_bytes(), &mut cache, super::super::gzip)
+                .unwrap()
+                .concat();
             let key: Hash = Sha256::digest(&sky.as_bytes()[CHUNK..CHUNK * 2]).into();
             let block = cache.get(&key).unwrap().clone();
             if let Some(old) = previous {
