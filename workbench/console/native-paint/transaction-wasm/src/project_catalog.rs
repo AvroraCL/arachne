@@ -284,46 +284,66 @@ pub(crate) fn save_checkpoint(request: &[u8]) -> Result<Vec<u8>, Failure> {
         .map_err(|_| Failure::Invalid)
 }
 
-pub(crate) fn open_project(request: &[u8], action: &str) -> Result<Vec<u8>, Failure> {
-    let (id, layout): (String, Layout) =
-        serde_json::from_slice(request).map_err(|_| Failure::Invalid)?;
-    if !valid_project_id(&id) {
-        return Opened::Error("id").encode();
+type Document<'a> = IndexMap<String, &'a RawValue>;
+
+// Borrow authored data while the working file and remapped source are alive.
+// Both CLI and desktop pass through the same recovery and identity checks.
+pub(super) fn with_document<T>(
+    id: &str,
+    layout: &Layout,
+    visit: impl FnOnce(Result<Document<'_>, &'static str>) -> T,
+) -> Result<T, Failure> {
+    if !valid_project_id(id) {
+        return Ok(visit(Err("id")));
     }
     match recover_for_read(&format!("{id}/")) {
         Ok(_) => {}
-        Err(Failure::Invalid) => return Opened::Error("pending").encode(),
+        Err(Failure::Invalid) => return Ok(visit(Err("pending"))),
         Err(error) => return Err(error),
     }
     let Some(mut file) = open_working_project(&format!("{id}/"))? else {
-        return Opened::Error("missing").encode();
+        return Ok(visit(Err("missing")));
     };
     // Borrow the rest of the project as raw JSON while remapping its source.
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(|_| Failure::Host)?;
     let mut document: IndexMap<String, &RawValue> = match serde_json::from_slice(&bytes) {
         Ok(document) => document,
-        Err(_) => return Opened::Error("document").encode(),
+        Err(_) => return Ok(visit(Err("document"))),
     };
     let found_id = document
         .get("id")
         .and_then(|raw| serde_json::from_str::<String>(raw.get()).ok());
-    if found_id.as_deref() != Some(&id)
+    if found_id.as_deref() != Some(id)
         || !document
             .get("name")
             .is_some_and(|raw| raw.get().starts_with('"'))
     {
-        return Opened::Error("document").encode();
+        return Ok(visit(Err("document")));
     }
     let Some(raw) = document
         .get_mut("source")
         .filter(|raw| raw.get().starts_with('{'))
     else {
-        return Opened::Error("document").encode();
+        return Ok(visit(Err("document")));
     };
     let Some(source) = layout.map_raw_source(raw, false) else {
-        return Opened::Error("source").encode();
+        return Ok(visit(Err("source")));
     };
+    *raw = &source;
+    Ok(visit(Ok(document)))
+}
+
+pub(crate) fn open_project(request: &[u8], action: &str) -> Result<Vec<u8>, Failure> {
+    let (id, layout): (String, Layout) =
+        serde_json::from_slice(request).map_err(|_| Failure::Invalid)?;
+    with_document(&id, &layout, |result| match result {
+        Ok(document) => encode_document(document, action),
+        Err(reason) => Opened::Error(reason).encode(),
+    })?
+}
+
+fn encode_document(document: Document<'_>, action: &str) -> Result<Vec<u8>, Failure> {
     if action == "revision" {
         return Opened::Revision {
             value: document.get("revision").copied(),
@@ -333,7 +353,6 @@ pub(crate) fn open_project(request: &[u8], action: &str) -> Result<Vec<u8>, Fail
         }
         .encode();
     }
-    *raw = &source;
     if action == "read-snapshot" {
         let field = |key| document.get(key).map(|raw| raw.get()).filter(|raw| *raw != "null");
         let revision = field("revision").map(|value| parse_project_revision(value).map(|value| value.to_string()));

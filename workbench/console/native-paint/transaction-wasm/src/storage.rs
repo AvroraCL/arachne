@@ -31,11 +31,11 @@ fn call(root: &Path, request: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
     call_in(root, action, || execute(action, args.get().as_bytes()))
 }
 
-fn call_in(
+fn call_in<T>(
     root: &Path,
     action: &str,
-    operation: impl FnOnce() -> Result<Option<Vec<u8>>, Failure>,
-) -> Result<Option<Vec<u8>>, StorageError> {
+    operation: impl FnOnce() -> Result<T, Failure>,
+) -> Result<T, StorageError> {
     let (result, error) = files::with_root(root, operation);
     if matches!(result, Err(Failure::Invalid)) {
         let (code, message) = match action {
@@ -156,31 +156,23 @@ pub fn registered_project_sources(
 pub fn open_registered_project(
     root: &Path, id: &str, layout: &RawValue,
 ) -> io::Result<Option<Box<RawValue>>> {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    enum Opened {
-        Document(Box<RawValue>),
-        Error(String),
-    }
-    let request = serde_json::to_vec(&(id, layout))?;
-    let Some(reply) = call_in(root, "read", || execute("read", &request))
-        .map_err(|error| io::Error::other(error.message))? else {
-        return Err(io::Error::other("无法读取工程"));
-    };
-    match serde_json::from_slice(&reply)? {
-        Opened::Document(document) => Ok(Some(document)),
-        Opened::Error(reason) => match reason.as_str() {
-            "missing" | "document" => Ok(None),
-            "pending" => Err(io::Error::other("工程的待恢复保存记录损坏，原文件已保留")),
-            "source" => Err(io::Error::other("登记路径无效或越出工作区")),
-            _ => Err(io::Error::other("无法读取工程")),
-        },
-    }
+    let layout = serde_json::from_str(layout.get())?;
+    // Serialize the borrowed fields once. Going through the wire envelope here
+    // would parse and allocate a second full copy of every clip and panorama.
+    call_in(root, "read", || {
+        project_catalog::with_document(id, &layout, |record| match record {
+            Ok(document) => Ok(Some(serde_json::value::to_raw_value(&document)?)),
+            Err("missing" | "document") => Ok(None),
+            Err("pending") => Err(io::Error::other("工程的待恢复保存记录损坏，原文件已保留")),
+            Err("source") => Err(io::Error::other("登记路径无效或越出工作区")),
+            Err(_) => Err(io::Error::other("无法读取工程")),
+        })
+    }).map_err(|error| io::Error::other(error.message))?
 }
 
 pub fn publish_project(root: &Path, stage: &str, project: &[u8]) -> io::Result<()> {
     call_in(root, "publish", || {
-        files::publish_new(stage.as_bytes(), project).map(|_| None)
+        files::publish_new(stage.as_bytes(), project)
     }).map_err(|error| io::Error::other(error.message))?;
     Ok(())
 }
@@ -307,5 +299,58 @@ mod frame_tests {
                 assert_eq!(bytes, expected.as_bytes());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod registered_tests {
+    use super::*;
+    use serde_json::{json, value::to_raw_value};
+    use std::{
+        fs,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn direct_reads_match_the_wire_document_and_recovery_errors() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("arachne-catalog-{}-{stamp}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let layout = to_raw_value(&json!({
+            "windows": false, "cwd": "/here", "workspace": "/here",
+            "roots": ["/old"], "files": {}
+        }))
+        .unwrap();
+        let read = || open_registered_project(&root, "robot", &layout);
+        assert!(read().unwrap().is_none());
+        assert!(open_registered_project(&root, "../robot", &layout).is_err());
+
+        let dir = root.join("robot");
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("project.json");
+        let content = r#"{"id":"robot","name":"巡检","source":{"bundle":"/old/data/x"},"extra":[1.230, 56e3],"revision":2,"workflowType":"pbr_paint"}"#;
+        fs::write(&file, content).unwrap();
+        let wire: Box<RawValue> = storage_reply(&root, "read", ("robot", &layout)).unwrap();
+        let direct = read().unwrap().unwrap();
+        assert_eq!(direct.get(), content.replace("/old/", "/here/"));
+        assert_eq!(wire.get(), format!(r#"{{"document":{}}}"#, direct.get()));
+        let head = storage_value(&root, "revision", ("robot", &layout)).unwrap();
+        assert_eq!(head, json!({"revision":{"value":2,"paint":true}}));
+
+        let draft = dir.join("project-draft.json");
+        fs::write(&draft, content.replace("robot", "other")).unwrap();
+        assert!(read().unwrap().is_none());
+        fs::write(&draft, content.replace("/old/data/x", "/old/../bad")).unwrap();
+        assert!(read().unwrap_err().to_string().contains("登记路径"));
+        fs::write(&draft, content.replace("巡检", "draft")).unwrap();
+        assert!(read().unwrap().unwrap().get().contains("draft"));
+        fs::write(dir.join(".save-pending.json"), "{").unwrap();
+        assert!(read().unwrap_err().to_string().contains("待恢复"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), content);
+        fs::remove_dir_all(root).unwrap();
     }
 }
