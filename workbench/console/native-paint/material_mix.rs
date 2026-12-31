@@ -351,19 +351,21 @@ pub unsafe extern "C" fn arachne_transition_material_groups_v1(
     }
 }
 
-fn pack<const NORMALIZE_NORMALS: bool, const STRIDE: usize>(
+fn pack_block<const NORMALIZE_NORMALS: bool, const STRIDE: usize, const SAME_MAPS: bool>(
     source: &[[f32; WIDTH]],
     output: &mut [MaybeUninit<[u8; STRIDE]>],
 ) {
     let linear = unit_byte;
     let table = &*SRGB_QUANTIZATION;
     let srgb = |c| table.byte(c);
+    let mut pixel = [0; STRIDE];
+    let mut first = true;
     for (&[r, g, b, metallic, roughness, nx, ny, nz, height, er, eg, eb, alpha, ao], destination)
         in source.iter().zip(output)
     {
-        let mut pixel = [0; STRIDE];
         pixel[..5].copy_from_slice(&[srgb(r), srgb(g), srgb(b), linear(metallic), linear(roughness)]);
-        if STRIDE != 6 {
+        if STRIDE != 6 && (!SAME_MAPS || first) {
+            first = false;
             let normal = [nx, ny, nz];
             let [nx, ny, nz] = if NORMALIZE_NORMALS {
                 normal32(normal.map(|c| c * 2.0 - 1.0)).map(|c| c as f32)
@@ -377,6 +379,35 @@ fn pack<const NORMALIZE_NORMALS: bool, const STRIDE: usize>(
             ]);
         }
         destination.write(pixel);
+    }
+}
+
+fn pack_shared_maps<const STRIDE: usize>(
+    source: &[WorkingPixel],
+    output: &mut [MaybeUninit<[u8; STRIDE]>],
+) {
+    // A tile with an authored normal map usually varies from its first
+    // few pixels. Keep that case on the regular contiguous packing loop.
+    let tail = |p: &WorkingPixel| std::array::from_fn::<_, 9, _>(|i| p[5 + i].to_bits());
+    if source.len() < 64 || tail(&source[0]) != tail(&source[1]) {
+        pack_block::<true, STRIDE, false>(source, output);
+        return;
+    }
+    for (rows, out) in source.chunks(64).zip(output.chunks_mut(64)) {
+        let first = tail(&rows[0]);
+        if !rows[1..].iter().all(|p| tail(p) == first) {
+            pack_block::<true, STRIDE, false>(rows, out);
+            continue;
+        }
+        let head = |p: &WorkingPixel| std::array::from_fn::<_, 5, _>(|i| p[i].to_bits());
+        let color = head(&rows[0]);
+        if rows[1..].iter().all(|p| head(p) == color) {
+            let mut pixel = [MaybeUninit::uninit()];
+            pack_block::<true, STRIDE, false>(&rows[..1], &mut pixel);
+            out.fill(pixel[0]);
+        } else {
+            pack_block::<true, STRIDE, true>(rows, out);
+        }
     }
 }
 
@@ -396,7 +427,11 @@ pub unsafe extern "C" fn arachne_pack_material_v3(
     let input = unsafe { from_raw_parts(input, count) };
     unsafe fn write<const NORMALIZE: bool, const STRIDE: usize>(input: &[[f32; WIDTH]], output: *mut u8) {
         let output = unsafe { from_raw_parts_mut(output.cast::<MaybeUninit<[u8; STRIDE]>>(), input.len()) };
-        pack::<NORMALIZE, STRIDE>(input, output);
+        if NORMALIZE && STRIDE != 6 {
+            pack_shared_maps::<STRIDE>(input, output);
+        } else {
+            pack_block::<NORMALIZE, STRIDE, false>(input, output);
+        }
     }
     unsafe {
         match (stride, normalize_normals) {
@@ -803,4 +838,33 @@ mod fill_tests {
             check(FillBlend::new(2, opacity, "multiply", None).unwrap(), [0.1837]);
         }
     }
+}
+
+#[test]
+fn packed_material_runs_match_independent_pixels_for_mixed_maps_and_tails() {
+    fn check<const STRIDE: usize>(source: &[WorkingPixel]) {
+        for normalize in [false, true] {
+            let mut actual = vec![[255; STRIDE]; source.len()];
+            pack_material_pixels(source, &mut actual, normalize);
+            for (src, packed) in source.iter().zip(actual) {
+                let mut reference = [[255; STRIDE]];
+                pack_material_pixels(std::slice::from_ref(src), &mut reference, normalize);
+                assert_eq!(packed, reference[0]);
+            }
+        }
+    }
+    let mut pixels = vec![[0.5; WIDTH]; 64 * 4 + 17];
+    for (i, p) in pixels[64..128].iter_mut().enumerate() {
+        p[i % 5] = i as f32 / 64.;
+    }
+    for (i, p) in pixels[128..192].iter_mut().enumerate() {
+        p[5 + i % 9] = i as f32 / 64.;
+    }
+    pixels[255][13] = 0.01;
+    pixels[256..].fill([0.936; WIDTH]);
+    check::<6>(&pixels);
+    check::<14>(&pixels);
+    check::<15>(&pixels);
+    pixels[1][5] = 0.2;
+    check::<15>(&pixels);
 }
