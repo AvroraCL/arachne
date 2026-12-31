@@ -1,7 +1,7 @@
 // Scalar fields are compiled once, then sampled in the consuming node's domain.
 // Columns: XYZ (editor mm), normal XYZ, UV, element index.
 use super::geometry_nodes::random;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -37,29 +37,49 @@ impl Grid {
             return true;
         }
         let cell = p.map(|v| (v / d).floor() as i64);
-        let [x, y, z] = cell;
-        for i in -1..=1 {
-            for j in -1..=1 {
-                for k in -1..=1 {
-                    if let Some(others) = self.0.get(&[
-                        x.saturating_add(i),
-                        y.saturating_add(j),
-                        z.saturating_add(k),
-                    ]) {
-                        if others
-                            .iter()
-                            .any(|q| (0..3).map(|n| (p[n] - q[n]).powi(2)).sum::<f64>() < d * d)
-                        {
-                            return false;
+        // Pair adjacent cells on each axis. A three-cell query now visits
+        // at most eight buckets, starting with the candidate's own bucket.
+        // Signed shifts give floor division even across the origin.
+        let bucket = cell.map(|v| v >> 1);
+        let [xs, ys, zs] = cell.map(|v| {
+            let here = v >> 1;
+            [here, if v & 1 == 0 { here - 1 } else { here + 1 }]
+        });
+        for x in xs {
+            for y in ys {
+                for z in zs {
+                    if let Some(others) = self.0.get(&[x, y, z]) {
+                        for q in others {
+                            let squared = (0..3).map(|n| (p[n] - q[n]).powi(2)).sum::<f64>();
+                            // Retain the exact prior cell test at extreme
+                            // coordinates where division can round by a cell.
+                            if squared < d * d
+                                && (0..3).all(|n| cell[n].abs_diff((q[n] / d).floor() as i64) <= 1)
+                            {
+                                return false;
+                            }
                         }
                     }
                 }
             }
         }
-        self.0.entry(cell).or_default().push(p);
+        self.0.entry(bucket).or_default().push(p);
         true
     }
 }
+// Serialize rows straight into the kernel reply. A JSON value tree would
+// allocate each row separately and hold both representations at once.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Reply {
+    Scatter {
+        rows: Vec<[f64; 6]>,
+        samples: Vec<(Sample, f64)>,
+    },
+    Fields(Vec<f64>),
+    Json(Value),
+}
+
 fn scatter(
     Scatter {
         triangles,
@@ -68,7 +88,7 @@ fn scatter(
         spacing,
         field,
     }: Scatter,
-) -> Result<Value> {
+) -> Result<Reply> {
     let field = Field::compile(field)?;
     if !(1..=1_000_000).contains(&count) || spacing < 0. {
         return Err("散布数量或间距无效");
@@ -125,7 +145,7 @@ fn scatter(
         }
         rows.push([p[0], p[1], p[2], nx, ny, nz]);
     }
-    Ok(json!({"rows":rows,"samples":samples}))
+    Ok(Reply::Scatter { rows, samples })
 }
 // Only the compact program travels as JSON. Samples and results use little
 // endian f64, including unaligned samples immediately after the header.
@@ -161,9 +181,9 @@ enum Request {
     Path(paths::Path),
     Scatter(Scatter),
 }
-fn run(req: Request) -> Result<Value> {
+fn run(req: Request) -> Result<Reply> {
     match req {
-        Request::Path(p) => paths::evaluate(p),
+        Request::Path(p) => paths::evaluate(p).map(Reply::Json),
         Request::Scatter(s) => scatter(s),
         Request::Fields { field, samples } => {
             let field = Field::compile(field)?;
@@ -173,19 +193,22 @@ fn run(req: Request) -> Result<Value> {
                 .enumerate()
                 .map(|(i, row)| field.sample(row, &mut values, i))
                 .collect::<Result<Vec<_>>>()?;
-            Ok(json!(rows))
+            Ok(Reply::Fields(rows))
         }
     }
 }
-pub(super) fn process(bytes: &[u8]) -> Value {
+pub(super) fn process(bytes: &[u8]) -> impl Serialize {
     serde_json::from_slice(bytes)
         .map_err(|_| "属性场或散布参数无效")
         .and_then(run)
-        .unwrap_or_else(|e| json!({"error":e}))
+        .unwrap_or_else(|e| Reply::Json(json!({"error":e})))
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn response(bytes: &[u8]) -> Value {
+        serde_json::to_value(process(bytes)).unwrap()
+    }
     #[test]
     fn packed_field_checks_stride_and_finite_inputs() {
         let mut data = br#"[{"type":"attribute","column":8}]"#.to_vec();
@@ -201,7 +224,7 @@ mod tests {
     #[test]
     fn field_dependencies_and_mask() {
         let req = json!({"op":"fields","field":[{"type":"attribute","column":8},{"type":"value","value":2},{"type":"math","operation":"greater","a":0,"b":1}],"samples":[[0,0,0,0,0,0,0,0,1],[0,0,0,0,0,0,0,0,3]]});
-        assert_eq!(process(req.to_string().as_bytes()), json!([0., 1.]));
+        assert_eq!(response(req.to_string().as_bytes()), json!([0., 1.]));
         assert!(Field::compile(vec![Instruction::Math {
             operation: Math::Add,
             a: 0,
@@ -217,11 +240,30 @@ mod tests {
         assert!(grid.accept([1.1, 0., 0.], 1.));
     }
     #[test]
+    fn paired_buckets_match_all_neighbor_cells_in_seed_order() {
+        let mut seed = 39;
+        for d in [0.1, 1., 3.5] {
+            let mut grid = Grid::default();
+            let mut accepted: Vec<Point> = Vec::new();
+            for _ in 0..600 {
+                let p = std::array::from_fn(|_| 8. * random(&mut seed) - 4.);
+                let expected = accepted.iter().all(|q| {
+                    (0..3).map(|n| (p[n] - q[n]).powi(2)).sum::<f64>() >= d * d
+                });
+                assert_eq!(grid.accept(p, d), expected);
+                if expected {
+                    accepted.push(p);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn scatter_normal_density_and_seed() {
         let req = json!({"op":"scatter","triangles":[[[0,0,0,0,0],[0,0,1,0,1],[1,0,0,1,0]]],"count":256,"seed":4,"minDistance":0,"field":[{"type":"attribute","column":6}]});
         let bytes = req.to_string();
-        let a = process(bytes.as_bytes());
-        assert_eq!(a, process(bytes.as_bytes()));
+        let a = response(bytes.as_bytes());
+        assert_eq!(a, response(bytes.as_bytes()));
         let rows = a["rows"].as_array().unwrap();
         assert!((40..130).contains(&rows.len()));
         assert!(rows.iter().all(|r| r[4] == 1.));

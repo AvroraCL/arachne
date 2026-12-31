@@ -1,6 +1,5 @@
 // Compact instance transforms. Realization happens once, at the mesh boundary.
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
@@ -146,12 +145,36 @@ fn evaluate(
     }
     Ok(instances)
 }
-pub(super) fn process(bytes: &[u8]) -> Value {
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Reply {
+    Instances(Vec<[f64; 5]>),
+    Error { error: &'static str },
+}
+pub(super) fn process(bytes: &[u8]) -> impl Serialize {
     match serde_json::from_slice(bytes)
         .map_err(|_| "几何节点参数无效")
         .and_then(evaluate)
     {
-        Ok(rows) => json!(rows),
-        Err(e) => json!({"error":e}),
+        Ok(rows) => Reply::Instances(rows),
+        Err(error) => Reply::Error { error },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn instance_reply_retains_rows_and_invalid_requests_return_an_error_object() {
+        let request = br#"{"nodes":[{"type":"line","count":2,"x":250,"y":0,"z":500}],"budget":2}"#;
+        let reply = serde_json::to_vec(&process(request)).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&reply).unwrap(),
+            json!([[0., 0., 0., 0., 1.], [0.25, 0.5, 0., 0., 1.]])
+        );
+        let invalid = process(br#"{"nodes":[],"budget":1}"#);
+        assert!(serde_json::to_value(invalid).unwrap()["error"].is_string());
     }
 }
