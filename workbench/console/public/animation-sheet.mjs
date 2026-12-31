@@ -59,7 +59,7 @@ export function mountSheet(ctx,s,groups,showView){
   const axis=()=>valueMode?component:undefined;
   const sources=()=>s.clip.tracks.filter(t=>(!graph||same(t,s.current))&&matches(t));
   function selection(){
-    if(!s.selection.size)return s.selection;
+    if(!s.selection.size){projection=null;return s.selection;}
     // Playback and hover redraw frequently. Project a changed selection only
     // once, even when a full animation is selected in another dope sheet.
     if(!projection||projection.ids!==s.selection||projection.clip!==s.clip||
