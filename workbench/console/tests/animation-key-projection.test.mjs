@@ -25,17 +25,19 @@ test('whole key selections supersede components and keep each clipboard paste in
   const t={kind:'bone',target:'L',keys:[
     {frame:1,values:[0,1,2,3,4,5],interpolation:'linear'},
     {frame:2,values:[5,4,3,2,1,0],interpolation:'bezier',channels:[0,2],ease:[.2,.8],
-      curves:{0:{mode:'bezier',right:[.3,5]}}}
+      curves:{0:{mode:'bezier',right:[.3,5]}}},
+    {frame:3,values:[9,8,7,6,5,4],interpolation:'linear',channels:[1,4]}
   ]};
   const clip={tracks:[t]},before=structuredClone(t.keys);
-  const ids=new Set([keyId(t,1),keyId(t,1,0),keyId(t,2,0),keyId(t,2)]);
+  const ids=new Set([keyId(t,1),keyId(t,1,0),keyId(t,2,0),keyId(t,2),keyId(t,3)]);
   const clipboard=splitKeys(clip,ids,true).picked;
   assert.deepEqual(clipboard.map(p=>p.key),before);
-  const paste=()=>arrangeKeys(clip,ids,{clipboard,offset:10}).next.tracks[0].keys.slice(2);
-  const [first,second]=paste();
-  first.values[0]=99;
+  const paste=()=>arrangeKeys(clip,ids,{clipboard,offset:10}).next.tracks[0].keys.slice(3);
+  const [first,second,third]=paste();
+  first.values[0]=99;third.values[1]=0;third.channels.shift();
   second.channels.pop();second.ease[0]=1;second.curves[0].right[1]=-8;
   assert.deepEqual(paste(),before.map(k=>({...k,frame:k.frame+10})));
   clipboard[0].key.values[1]=-1;clipboard[1].key.curves[0].right[1]=33;
+  clipboard[2].key.channels.pop();
   assert.deepEqual(t.keys,before);
 });

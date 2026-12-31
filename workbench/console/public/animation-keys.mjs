@@ -187,11 +187,14 @@ function preserveEasing(keys,easing){
   }
 }
 
-// Plain authored keys own just one array. Preserve independent nested
-// handles, sparse channels and future extensions on the general path.
+// Copy plain rows and their optional channel list directly. Nested
+// handles and future extensions still need a deep copy.
 function cloneKey(k){
-  if(typeof k.interpolation==='string'&&Number.isInteger(k.frame)&&Array.isArray(k.values)&&Object.keys(k).length===3)
-    return {...k,values:k.values.slice()};
+  if(typeof k.interpolation==='string'&&Number.isInteger(k.frame)&&Array.isArray(k.values)){
+    const fields=Object.keys(k).length;
+    if(fields===3)return {...k,values:k.values.slice()};
+    if(fields===4&&Array.isArray(k.channels))return {...k,values:k.values.slice(),channels:k.channels.slice()};
+  }
   return structuredClone(k);
 }
 
