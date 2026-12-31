@@ -71,30 +71,41 @@ impl FillBlend {
         overlay: Option<&DocumentSamples<C>>,
     ) {
         assert!(matches!(C, 1|3) && self.column + C <= WIDTH && (self.mode != NORMAL_COMBINE || C == 3));
-        // Plain fills broadcast one sample across the tile. Keep the same
-        // f64 arithmetic and final f32 store as write_channel, including
-        // untouched pixels where the mask has no coverage.
+        // A normal fill without channel transforms needs only the adjusted
+        // source. Keep the typed rows instead of building strided descriptors.
         if self.mode == NORMAL && self.rotation.is_none()
             && alpha.is_none() && overlay.is_none()
         {
-            let sample = match &ink {
-                FillSamples::Narrow([sample]) => {
-                    Some(apply_levels(*sample, &self.levels, |v| v as f32).map(f64::from))
+            let narrow = |pixel| apply_levels(pixel, &self.levels, |v| v as f32).map(f64::from);
+            let wide = |pixel| apply_levels(pixel, &self.levels, |v| v);
+            let sample = match ink {
+                FillSamples::Narrow([pixel]) => narrow(*pixel),
+                FillSamples::Wide([pixel]) => wide(*pixel),
+                FillSamples::Narrow(rows) => {
+                    assert_eq!(rows.len(), ids.len());
+                    return self.mix_rows(target, ids, weights, |i| narrow(rows[i]));
                 }
-                FillSamples::Wide([sample]) => Some(apply_levels(*sample, &self.levels, |v| v)),
-                _ => None,
+                FillSamples::Wide(rows) => {
+                    assert_eq!(rows.len(), ids.len());
+                    return self.mix_rows(target, ids, weights, |i| wide(rows[i]));
+                }
+                FillSamples::Graph(rows) => {
+                    assert_eq!(rows.len(), ids.len());
+                    return self.mix_rows(target, ids, weights, |i| {
+                        narrow(std::array::from_fn(|c| rows[i][self.column + c]))
+                    });
+                }
             };
-            if let Some(sample) = sample {
-                for (&id, &coverage) in ids.iter().zip(weights) {
-                    if coverage == 0.0 {
-                        continue;
-                    }
-                    let weight = coverage * self.opacity;
-                    let backdrop = &mut target[id as usize][self.column..self.column + C];
-                    mix(backdrop, sample, weight);
+            // Constant fills have no per-pixel source reads to skip.
+            for (&id, &coverage) in ids.iter().zip(weights) {
+                if coverage == 0.0 {
+                    continue;
                 }
-                return;
+                let weight = coverage * self.opacity;
+                let backdrop = &mut target[id as usize][self.column..self.column + C];
+                mix(backdrop, sample, weight);
             }
+            return;
         }
         let descriptor = |samples, width, len, kind| {
             assert!(len == 1 || len == ids.len());
@@ -129,6 +140,30 @@ impl FillBlend {
             write_channel::<C, false>(target, &mut [], ids, weights, 0, &layer, &channel, &anchors, &self.levels);
         } else {
             write_channel::<C, true>(target, &mut [], ids, weights, 0, &layer, &channel, &anchors, &self.levels);
+        }
+    }
+
+    fn mix_rows<const C: usize>(
+        &self, target: &mut [WorkingPixel], ids: &[isize], weights: &[f64],
+        sample: impl Fn(usize) -> [f64; C],
+    ) {
+        // Masks often leave long empty spans inside a partially covered tile.
+        // Inspect their weights before loading IDs or any material channels.
+        // A fixed-size reduction lets the compiler test adjacent weights
+        // together, while still treating both signs of zero as uncovered.
+        const BLOCK: usize = 16;
+        let count = weights.len().min(ids.len());
+        for (block, chunk) in weights[..count].chunks(BLOCK).enumerate() {
+            if chunk.iter().fold(true, |blank, &w| blank & (w == 0.0)) {
+                continue;
+            }
+            for (offset, &coverage) in chunk.iter().enumerate() {
+                if coverage != 0.0 {
+                    let i = block * BLOCK + offset;
+                    let backdrop = &mut target[ids[i] as usize][self.column..self.column + C];
+                    mix(backdrop, sample(i), coverage * self.opacity);
+                }
+            }
         }
     }
 
@@ -805,6 +840,42 @@ pub unsafe extern "C" fn arachne_mix_material_layer_v1(
 #[cfg(test)]
 mod fill_tests {
     use super::*;
+
+    #[test]
+    fn varying_normal_fills_match_generic_mix_at_repeated_and_masked_pixels() {
+        fn verify<const C: usize>(column: usize) {
+            let ids = std::array::from_fn::<_, 37, _>(|i| (i * 3 % 4) as isize);
+            let mut weights = [-0.; 37];
+            weights[15] = 1.;
+            weights[32..].copy_from_slice(&[0.75, 0.612, 0.001, 0., 0.995]);
+            let source = [[0.379; WIDTH]; 4];
+            let overlay = DocumentSamples { values: vec![[0.; C]; ids.len()], alpha: vec![0.; ids.len()] };
+            let graph = std::array::from_fn::<_, 37, _>(|i| {
+                std::array::from_fn::<_, WIDTH, _>(|c| ((i * 17 + c * 11) % 53) as f32 / 53.)
+            });
+            let narrow = graph.map(|row| std::array::from_fn::<_, C, _>(|c| row[column + c]));
+            let wide = narrow.map(|row| row.map(|v| f64::from(v) + 1e-8));
+            let mut blend = FillBlend::new(column, 0.741, "normal", None).unwrap();
+            for _ in 0..3 {
+                for (direct, generic) in [
+                    (FillSamples::<C>::Graph(&graph), FillSamples::<C>::Graph(&graph)),
+                    (FillSamples::Narrow(&narrow), FillSamples::Narrow(&narrow)),
+                    (FillSamples::Wide(&wide), FillSamples::Wide(&wide)),
+                ] {
+                    let (mut actual, mut expected) = (source, source);
+                    blend.apply(&mut actual, &ids, &weights, direct, None);
+                    // A transparent document forces the generic strided path.
+                    blend.apply_overlay(&mut expected, &ids, &weights, generic, &overlay);
+                    assert_eq!(actual.map(|p| p.map(f32::to_bits)), expected.map(|p| p.map(f32::to_bits)));
+                }
+                blend.levels.push((Levels {
+                    black: 0.02, white: 0.97, gamma: 1.34, low: 0.01, high: 0.79,
+                }, 0.785));
+            }
+        }
+        verify::<1>(13);
+        verify::<3>(6);
+    }
 
     fn check<const C: usize>(mut blend: FillBlend, sample: [f64; C]) {
         let ids = [4, 1, 5, 1, 3, 2, 3];
