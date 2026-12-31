@@ -39,6 +39,25 @@ test('成对三角形还原四边面时保留首条外边、分缝 UV 和原始�
   }
   assert.throws(()=>read([0,2,3],[4,6,5]),/面绕序/);
 });
+test('四边面与三角面混合写入时，索引、分缝角点和法线使用同一行号',()=>{
+  const doc={nodes:[{mesh:0}],meshes:[],accessors:[],bufferViews:[],buffers:[{}]};
+  const out=writer(doc,Buffer.alloc(0));
+  const corner=(id,x,y)=>({id,p:new Vector3(x,y,0),uv:new Vector2(x,y)});
+  const quad=[corner(0,0,0),corner(1,1,0),corner(2,1,1),corner(3,0,1)];
+  quad.sourceTriangles=[[2,3,0],[0,1,2]];
+  const tri=[corner(1,1,0),corner(4,2,0),corner(2,1,1)];
+  tri[0].uv.x=.25;tri[0].n=new Vector3(0,1,0);
+  const p=encodeMesh({faces:new Map([[10,quad],[32,tri]])},out);
+  doc.meshes.push({primitives:[p]});
+  const file=unpack(out.finish());
+  assert.deepEqual(rows(file,p.indices,'SCALAR',true),[2,3,0,0,1,2,4,5,6]);
+  assert.deepEqual(p.extras.arachneFaceGroups,[0,0,2]);
+  const mesh=loadPart(file,0);
+  assert.deepEqual(mesh.renderIds,[0,1,2,3,1,5,2]);
+  assert.deepEqual(mesh.faces.get(2)[0].uv.toArray(),[.25,0]);
+  assert.deepEqual(mesh.faces.get(2)[0].n.toArray(),[0,1,0]);
+  assert.deepEqual(mesh.faces.get(2)[1].n.toArray(),[0,0,1]);
+});
 test('跨材质合并保留同位置的独立顶点，并用首个材质中最后一个源编号连接后续接缝',()=>{
   const corner=(id,x)=>({id,p:new Vector3(x,0,0)});
   const piece=face=>({faces:new Map([[12,face]])});

@@ -284,29 +284,47 @@ export function loadPart(file,node,primitive=0,useAccessorIds=false,planarTempla
   return {faces,triFaces,sharpEdges,seams,channelNames:extra?Object.keys(corners[0].extra):undefined,renderIds:corners.map(c=>c.id),nextVertex:corners.length,nextFace:indices.length,material:part.material};
 }
 export function encodeMesh(mesh,out){
-  let p=[],n=[],uv=[];
-  const ids=[],groups=[],first=new Map(),indices=[];
+  let p,n,uv,indices;
+  const ids=[],groups=[],first=new Map();
   const fast=mesh.faces.size>0&&mesh.faces.size*3<=capacity.faces*4&&
     mesh.faces.values().every(face=>face.length===3&&!face.sourceTriangles);
   if(fast){
     [p,n,uv]=packEditTriangles(mesh.faces);
+    indices=new Uint32Array(mesh.faces.size*3);
     for(const face of mesh.faces.values()){
       groups.push(groups.length);
       for(const c of face){
         if(!first.has(c.id))first.set(c.id,ids.length);
-        ids.push(first.get(c.id));indices.push(indices.length);
+        indices[ids.length]=ids.length;
+        ids.push(first.get(c.id));
       }
     }
-  }else for(const [id,face] of mesh.faces){
-    const normal=polygonNormal(face),base=p.length/3;
-    for(const c of face){
-      if(!first.has(c.id))first.set(c.id,p.length/3);
-      ids.push(first.get(c.id));p.push(...c.p.toArray());n.push(...(c.n??normal).toArray());uv.push(...c.uv.toArray());
+  }else{
+    // Write the final accessor arrays directly. A quad keeps four corner
+    // rows even when its source triangles refer to those rows repeatedly.
+    let count=0,triCount=0;
+    for(const face of mesh.faces.values()){
+      count+=face.length;
+      triCount+=face.sourceTriangles?.length??Math.max(0,face.length-2);
     }
-    const group=groups.length;
-    for(const tri of triangles(face)){indices.push(...tri.map(i=>base+i));groups.push(group);}
+    if(!count||count>capacity.faces*4)throw Error('几何结果为空或超出本机渲染顶点预算');
+    indices=new Uint32Array(3*triCount);
+    let k=0;
+    p=new Float32Array(count*3);n=new Float32Array(count*3);uv=new Float32Array(count*2);
+    for(const face of mesh.faces.values()){
+      const normal=polygonNormal(face),base=ids.length;
+      for(const c of face){
+        const i=ids.length;
+        if(!first.has(c.id))first.set(c.id,i);
+        ids.push(first.get(c.id));
+        c.p.toArray(p,3*i);(c.n??normal).toArray(n,3*i);c.uv.toArray(uv,2*i);
+      }
+      const group=groups.length;
+      for(const [a,b,c] of face.sourceTriangles??triangles(face)){
+        indices[k++]=base+a;indices[k++]=base+b;indices[k++]=base+c;groups.push(group);
+      }
+    }
   }
-  if(!p.length||p.length>capacity.faces*12)throw Error('几何结果为空或超出本机渲染顶点预算');
   const extras={arachneFaceGroups:groups};
   if(mesh.sharpEdges||mesh.seams){
     const marks=mesh.sharpEdges?.length||mesh.seams?.length?survivingMarks(mesh):mesh;
