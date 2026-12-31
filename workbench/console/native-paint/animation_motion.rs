@@ -412,13 +412,18 @@ impl Clip {
         }
         Ok(())
     }
+    fn layered(&self) -> bool {
+        !self.layers.strips.is_empty() || !self.layers.drivers.is_empty()
+    }
+
+    // Layers operate on numeric channels before the wire format or IK.
     pub(super) fn compose<'a>(
         &self,
         frame: f64,
-        pose: &mut Vec<Value>,
+        pose: &mut [Vec<f64>],
         active: impl Iterator<Item = &'a Track>,
     ) {
-        if self.strips.is_empty() && self.drivers.is_empty() && self.bones.is_empty() {
+        if !self.layered() {
             return;
         }
         for &(i, slot) in &self.layers.strips {
@@ -448,7 +453,7 @@ impl Clip {
             let mut v = t.at(a.frame as f64 + u * (b.frame - a.frame) as f64);
             let origin = s.add.then(|| t.at(a.frame as f64));
             for (i, x) in v.iter_mut().enumerate() {
-                let base = p["values"][i].as_f64().unwrap();
+                let base = p[i];
                 *x = if let Some(ref origin) = origin {
                     base + (*x - origin[i]) * influence
                 } else {
@@ -461,7 +466,7 @@ impl Clip {
                 }
             }
             if valid(&t.kind, &v) {
-                p["values"] = json!(v);
+                *p = v;
             }
         }
         // All expressions read the same post-strip snapshot. No dependency loops.
@@ -473,7 +478,7 @@ impl Clip {
                 let d = &self.drivers[i];
                 let src = pose.get(source)?;
                 let v = d.program.eval(
-                    src["values"][d.source_index].as_f64()?,
+                    src[d.source_index],
                     frame,
                     frame / self.fps as f64,
                 )?;
@@ -482,32 +487,20 @@ impl Clip {
             .collect();
         for (d, target, v) in driven {
             if let Some(dst) = pose.get_mut(target) {
-                let mut values: Vec<_> = dst["values"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|n| n.as_f64().unwrap())
-                    .collect();
-                values[d.index] = v;
-                if valid(&d.kind, &values) {
-                    dst["values"] = json!(values);
+                let old = std::mem::replace(&mut dst[d.index], v);
+                if !valid(&d.kind, dst) {
+                    dst[d.index] = old;
                 }
             }
         }
         // Strips and drivers can override the rotation clamped by Track::at.
         // Reapply each affected track's limits before solving the skeleton.
-        if !self.strips.is_empty() || !self.drivers.is_empty() {
-            for (t, p) in active.zip(pose.iter_mut()) {
-                if let Some(bounds) = t.limits {
-                    for (j, [lo, hi]) in bounds.into_iter().enumerate() {
-                        let v = p["values"][j + 3].as_f64().unwrap();
-                        p["values"][j + 3] = json!(v.clamp(lo, hi));
-                    }
+        for (t, p) in active.zip(pose.iter_mut()) {
+            if let Some(bounds) = t.limits {
+                for (j, [lo, hi]) in bounds.into_iter().enumerate() {
+                    p[j + 3] = p[j + 3].clamp(lo, hi);
                 }
             }
-        }
-        if !self.bones.is_empty() {
-            self.solve(pose, frame)
         }
     }
 }
@@ -656,7 +649,7 @@ impl Bone {
 
 // The first ordinary sample establishes the wire layout. Sliding a window
 // only changes key data, so later samples can reuse offsets and parent indices.
-// Camera cuts, strips and drivers still need the ordinary sample path.
+// Camera cuts can add a new row or remove aim metadata, so stay on sample().
 #[cfg(target_arch = "wasm32")]
 pub(super) struct PackedPlayback {
     tracks: Vec<(usize, usize)>,
@@ -670,10 +663,7 @@ pub(super) struct PackedPlayback {
 #[cfg(target_arch = "wasm32")]
 impl PackedPlayback {
     pub(super) fn prepare(clip: &Clip, layout: &Value) -> Option<Self> {
-        if !clip.strips.is_empty()
-            || !clip.drivers.is_empty()
-            || clip.markers.iter().any(|m| m.camera.is_some())
-        {
+        if clip.markers.iter().any(|m| m.camera.is_some()) {
             return None;
         }
         let indices: HashMap<_, _> = clip
@@ -737,9 +727,18 @@ impl PackedPlayback {
     }
 
     fn evaluate(&mut self, clip: &Clip, frame: f64) {
-        for &(index, offset) in &self.tracks {
-            let row = clip.tracks[index].at(frame);
-            self.values[offset..offset + row.len()].copy_from_slice(&row);
+        if clip.layered() {
+            let active = self.tracks.iter().map(|&(i, _)| &clip.tracks[i]);
+            let mut rows: Vec<_> = active.clone().map(|t| t.at(frame)).collect();
+            clip.compose(frame, &mut rows, active);
+            for (&(_, offset), row) in self.tracks.iter().zip(rows) {
+                self.values[offset..offset + row.len()].copy_from_slice(&row);
+            }
+        } else {
+            for &(index, offset) in &self.tracks {
+                let row = clip.tracks[index].at(frame);
+                self.values[offset..offset + row.len()].copy_from_slice(&row);
+            }
         }
         self.matrices.clear();
         for ((bone, &(offset, keyed)), &parent) in
@@ -777,7 +776,7 @@ impl PackedPlayback {
 }
 
 impl Clip {
-    fn solve(&self, pose: &mut Vec<Value>, frame: f64) {
+    pub(super) fn solve(&self, pose: &mut Vec<Value>, frame: f64) {
         let index: HashMap<_, _> = self
             .bones
             .iter()

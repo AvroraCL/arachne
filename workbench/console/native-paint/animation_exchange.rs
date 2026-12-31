@@ -261,7 +261,7 @@ impl Clip {
                 return Err(bad.into());
             }
             // Reuse the first frame's channel order through this immutable
-            // batch. Strips, drivers and camera cuts stay on clip.sample.
+            // batch. Camera cuts stay on clip.sample.
             if frame == start && count > 1 {
                 if let Some(mut plan) = PackedPlayback::prepare(&clip, &sample) {
                     plan.bake(&clip, start + 1..start + count, &names, &mut channels)?;

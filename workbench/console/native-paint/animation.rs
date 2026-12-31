@@ -496,25 +496,39 @@ impl Clip {
             .markers
             .iter()
             .filter(|m| m.camera.is_some() && m.frame as f64 <= frame)
-            .max_by_key(|m| m.frame);
-        let mut result = Vec::new();
+            .max_by_key(|m| m.frame)
+            .and_then(|m| m.camera.as_ref());
         let active = self.active_tracks(solo);
-        for t in active.clone() {
+        let mut rows: Vec<_> = active
+            .clone()
+            .map(|t| match cut {
+                Some(camera) if t.kind == "camera" => camera.clone(),
+                _ => t.at(frame),
+            })
+            .collect();
+        if let Some(camera) = cut.filter(|_| !solo && !self.tracks.iter().any(|t| t.kind == "camera"))
+        {
+            rows.push(camera.clone());
+        }
+        self.compose(frame, &mut rows, active.clone());
+        let mut result = Vec::with_capacity(rows.len());
+        let mut rows = rows.into_iter();
+        for (t, values) in active.zip(rows.by_ref()) {
             let mut v =
-                json!({"kind":t.kind,"target":t.target,"parent":t.parent,"values":t.at(frame)});
-            if t.kind == "camera" {
-                if let Some(m) = cut {
-                    v["values"] = json!(m.camera);
-                } else if let Some(aim) = &t.aim {
+                json!({"kind":t.kind,"target":t.target,"parent":t.parent,"values":values});
+            if t.kind == "camera" && cut.is_none() {
+                if let Some(aim) = &t.aim {
                     v["aim"] = json!(aim);
                 }
             }
             result.push(v);
         }
-        if let Some(m) = cut.filter(|_| !solo && !self.tracks.iter().any(|t| t.kind == "camera")) {
-            result.push(json!({"kind":"camera","target":"view","values":m.camera}));
+        if let Some(camera) = rows.next() {
+            result.push(json!({"kind":"camera","target":"view","values":camera}));
         }
-        self.compose(frame, &mut result, active);
+        if !self.bones.is_empty() {
+            self.solve(&mut result, frame);
+        }
         Value::Array(result)
     }
 }

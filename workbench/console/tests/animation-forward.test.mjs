@@ -34,7 +34,11 @@ test('resident playback keeps changing camera layouts and post-track evaluation'
     {markers:[{name:'Cut',frame:4,camera:[1,0,0,0,0,0,0,1,0,40,1,0]}]},
     {drivers:[{kind:'bone',target:'child',index:0,sourceKind:'shape',source:'face',sourceIndex:0,expression:'x * 2',muted:false}]},
     {strips:[{name:'Move',lane:0,start:4,length:6,repeat:1,influence:.8,muted:false,add:true,action:clip.tracks[3]}]},
-    {tracks:[...clip.tracks,{kind:'ik',target:'child',keys:[key(1,0,1,1)]}],bones:clip.bones.map(b=>b===child?{...b,chain:2}:b)}
+    {tracks:[...clip.tracks,{kind:'ik',target:'child',keys:[key(1,0,1,1)]}],bones:clip.bones.map(b=>b===child?{...b,chain:2}:b)},
+    {tracks:[...clip.tracks,{kind:'ik',target:'child',keys:[key(1,0,1,1)]}],
+      bones:clip.bones.map(b=>b===child?{...b,chain:2}:b),
+      strips:[{name:'Lift',start:1,length:6,repeat:2,influence:.5,muted:false,add:true,action:clip.tracks[1]}],
+      drivers:[{kind:'ik',target:'child',index:0,sourceKind:'bone',source:'child',sourceIndex:0,expression:'x / 2',muted:false}]}
   ]){
     const source={...clip,...setting},session=liveMotion(source);
     try{
