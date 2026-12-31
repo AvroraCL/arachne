@@ -20,7 +20,7 @@ type Link = (usize, usize);
 type Edges = BTreeMap<Edge, Vec<Link>>;
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Request {
     mode: String,
     faces: Vec<Vec<Corner>>,
@@ -195,7 +195,7 @@ fn winding(req: &Request, edges: &Edges) -> Result<Orientation> {
     })
 }
 
-fn pair(req: &Request, edges: &Edges) -> Value {
+fn quad_pairs(req: &Request, edges: &Edges) -> Vec<[usize; 4]> {
     let marked: HashSet<Edge> = req
         .protected
         .iter()
@@ -246,7 +246,7 @@ fn pair(req: &Request, edges: &Edges) -> Value {
     }
     candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut used = HashSet::new();
-    let pairs = candidates
+    candidates
         .into_iter()
         .filter_map(|(_, entry)| {
             let [a, _, b, _] = entry;
@@ -257,8 +257,65 @@ fn pair(req: &Request, edges: &Edges) -> Value {
             used.insert(b);
             Some(entry)
         })
-        .collect::<Vec<_>>();
-    json!({"pairs":pairs})
+        .collect()
+}
+
+fn pair(req: &Request, edges: &Edges) -> Value {
+    json!({"pairs":quad_pairs(req, edges)})
+}
+
+// The interactive loop tool can send a triangle-only cage without converting
+// millions of corner scalars to JSON. Keep validation, scoring and tie order
+// shared with "quads". Non-triangular and legacy requests still use solve().
+fn packed_quads(values: &mut [f64], count: usize) -> Option<usize> {
+    if count > crate::capacity::FACES || count.checked_mul(19)? > values.len() {
+        return None;
+    }
+    let (triangles, marks) = values.split_at(count * 19);
+    if marks.len() % 2 != 0 {
+        return None;
+    }
+    let id = |v: f64| (v == f64::from(v as u32)).then_some(v as u32);
+    let mut request = Request {
+        mode: "quads".into(),
+        faces: Vec::with_capacity(count),
+        ..Request::default()
+    };
+    for (i, row) in triangles.chunks_exact(19).enumerate() {
+        match row[0] {
+            0. => (),
+            1. => {
+                request.selected.insert(i);
+            }
+            _ => return None,
+        }
+        let mut face = Vec::with_capacity(3);
+        for c in row[1..].chunks_exact(6) {
+            if !c[1..].iter().all(|n| n.is_finite()) {
+                return None;
+            }
+            face.push((id(c[0])?, [c[1], c[2], c[3]], [c[4], c[5]]));
+        }
+        request.faces.push(face);
+    }
+    for mark in marks.chunks_exact(2) {
+        request.protected.push([id(mark[0])?, id(mark[1])?]);
+    }
+    let pairs = quad_pairs(&request, &edges(&request).ok()?);
+    // The greedy plan uses each face at most once, so four scalars per
+    // pair always fit in the input. Do not retain references to scratch.
+    for (out, pair) in values.chunks_exact_mut(4).zip(&pairs) {
+        out.copy_from_slice(&pair.map(|v| v as f64));
+    }
+    Some(pairs.len())
+}
+
+/// # Safety
+/// The caller supplies an exclusive allocation of length initialized f64s.
+#[no_mangle]
+pub unsafe extern "C" fn edit_quad_pairs(ptr: *mut f64, length: usize, count: usize) -> i32 {
+    let values = unsafe { std::slice::from_raw_parts_mut(ptr, length) };
+    packed_quads(values, count).map_or(-1, |pairs| pairs as i32)
 }
 
 fn solve(req: Request) -> Result<Value> {

@@ -2073,6 +2073,41 @@ export const uvSVGPaths=(size,offset,edges)=>projectReply('uv_svg_paths',[...siz
   bytes=>bytes[0]===123?readProjectJSON(bytes):bytes.slice(),edges);
 export const layoutMarking=request=>projectJSON('layout_marking',request);
 export const planArrangement=request=>projectJSON('plan_arrangement',request);
+// Triangle-only joins and loop inference. One selection flag and three
+// (vertex, xyz, uv) rows per face, followed by protected edge pairs.
+export function planTriangleQuads(mesh,ids){
+  const count=mesh.faces.size;
+  if(!kernel?.edit_quad_pairs||count<64||count>capacity.faces)return;
+  for(const face of mesh.faces.values())if(face.length!==3)return;
+  const sharp=mesh.sharpEdges??[],seams=mesh.seams??[];
+  const length=count*19+(sharp.length+seams.length)*2;
+  if(length>0xfffffff)return;
+  const ptr=kernel.allocate_coordinates(length);
+  try{
+    const data=new Float64Array(kernel.memory.buffer,ptr,length);
+    let k=0;
+    for(const [id,face] of mesh.faces){
+      data[k++]=ids.has(id)?1:0;
+      for(const c of face){
+        if((c.id>>>0)!==c.id)return;
+        data[k++]=c.id;
+        data[k++]=c.p.x;data[k++]=c.p.y;data[k++]=c.p.z;
+        data[k++]=c.uv.x;data[k++]=c.uv.y;
+      }
+    }
+    for(const marks of [sharp,seams])for(const edge of marks){
+      if(edge.length!==2)return;
+      const [a,b]=edge;
+      if((a>>>0)!==a||(b>>>0)!==b)return;
+      data[k++]=a;data[k++]=b;
+    }
+    const n=kernel.edit_quad_pairs(ptr,length,count);
+    if(n<0||n*2>count)return;
+    const rows=new Float64Array(kernel.memory.buffer,ptr,4*n),pairs=new Array(n);
+    for(let i=0,j=0;i<n;i++,j+=4)pairs[i]=[rows[j],rows[j+1],rows[j+2],rows[j+3]];
+    return {pairs};
+  }finally{kernel.release_coordinates(ptr,length);}
+}
 export const planMeshFaces=request=>projectJSON('plan_mesh_faces',request);
 export const looseEdges=request=>projectJSON('loose_edges',request);
 export const modelTools=request=>projectJSON('model_tools',request);

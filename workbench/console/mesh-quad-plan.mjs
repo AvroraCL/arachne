@@ -1,4 +1,4 @@
-import {planMeshFaces} from './public/uv-selection-geometry.mjs';
+import {planMeshFaces,planTriangleQuads} from './public/uv-selection-geometry.mjs';
 
 export function plan(mesh,ids,mode,picked,options){
   const rows=[...mesh.faces],selected=[];
@@ -18,7 +18,8 @@ function compatible(a,b){
 }
 
 export function quadPairs(mesh,ids,copy=false){
-  const {pairs,separate,next}=plan(mesh,ids,copy?'autoPairs':'quads',[],copy?{nextVertex:mesh.nextVertex}:undefined);
+  const {pairs,separate,next}=(!copy&&planTriangleQuads(mesh,ids))||
+    plan(mesh,ids,copy?'autoPairs':'quads',[],copy?{nextVertex:mesh.nextVertex}:undefined);
   const rows=[...mesh.faces],out=[];
   if(separate){
     // Keep split UVs, normals and edge marks on each independent shell.
