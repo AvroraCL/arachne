@@ -137,6 +137,7 @@ dependencies = [
  "libc",
  "libloading",
  "lzma-rust2",
+ "memchr",
  "memmap2",
  "mmd-anim",
  "mmd-anim-physics-bullet",

@@ -19,7 +19,7 @@ use crate::fill_frames::{RegisteredFillFrames, Request as FillFramesRequest};
 use crate::fill_projection::{finish_coverage, finish_normals, Samples};
 use crate::fill_tile::{AxisSamples, ProjectedTile, ProjectionSettings};
 use crate::mask_replay::MaskPixels;
-use crate::material_atlas::{AtlasDetail, FixedTop, MaterialAtlas};
+use crate::material_atlas::{AtlasDetail, BakeScope, FixedTop, MaterialAtlas};
 use crate::material_bake_output::{write_bake, Config, Inputs};
 use crate::material_channels::{Channel, Pixel, CHANNELS, LIVE_STRIDE};
 use crate::material_cache::{MaterialImage, MaterialImageCache};
@@ -1976,32 +1976,9 @@ pub fn bake_material_fills_input(input: impl std::io::Read, directory: &Path) ->
     } = serde_json::from_reader(input)?;
     let step = if inputs.draft { 4 } else { 1 };
     let transferred=!paint.uv_transfers.is_empty();
-    let has_requested_surface = transferred || paint.layers.iter().any(|layer| {
-        matches!(layer["fillProjection"]["mode"].as_str(), Some("triplanar" | "cylindrical" | "spherical" | "warp"))
-            || layer["geometryMask"]["enabled"] == true
-            || layer["kind"] == "decal"
-            || layer["kind"] == "paint"
-            || layer["blend"]=="passthrough"
-            || layer["channelBlend"].as_object().is_some_and(|map|map.values().any(|v|v=="passthrough"))
-            || layer["layerEffects"].as_array().is_some_and(|effects| !effects.is_empty())
-            || layer["maskEffects"]
-                .as_array()
-                .is_some_and(|effects| !effects.is_empty())
-            || layer["maskStrokes"]
-                .as_array()
-                .is_some_and(|strokes| !strokes.is_empty())
-    });
     let decal_scope = paint.layers.iter().any(|layer| {
         layer["space"] == "uv" || !layer["projector"].is_null() || layer["kind"] == "paint"
     });
-    let ordinary = || {
-        MaterialAtlas::bake_masks(
-            source.cache_run.clone(),
-            source.bundle.clone(),
-            source.material.clone(),
-            step,
-        )
-    };
     let mut stack = Stack::prepare(
         paint,
         &assets,
@@ -2017,7 +1994,6 @@ pub fn bake_material_fills_input(input: impl std::io::Read, directory: &Path) ->
     )?;
     println!("material-bake");
     let surface_texture = stack.needs_uv_gutter(transferred);
-    let ordinary_masks = (!has_requested_surface && !surface_texture).then(ordinary).transpose()?;
     let surface_scope = stack.layers.iter().flatten().any(|l| l.geometry.is_some()) || surface_texture
         || decal_scope
         || stack
@@ -2033,14 +2009,28 @@ pub fn bake_material_fills_input(input: impl std::io::Read, directory: &Path) ->
             .any(|layer| layer.decal.is_some() || layer.has_mask_operations())
     {
         let current_binding = inputs.model_fingerprint.as_deref().unwrap_or("original");
+        // Reuse the live preview's proof that no layer reads 3D positions.
+        // The delivery report still requires the original top eligibility.
+        let coverage_only = !surface_scope
+            && stack.surface_requirements(current_binding, false).0 == AtlasDetail::Coverage;
+        let (coverage, scope) = if coverage_only {
+            let (atlas, eligible) = MaterialAtlas::bake_masks(
+                &source.cache_run, &source.bundle, &source.material, step,
+            )?;
+            (Some(Arc::new(atlas)), BakeScope::Projected(eligible))
+        } else if surface_scope {
+            (None, BakeScope::Surface)
+        } else {
+            (None, BakeScope::Top)
+        };
         let scene = stack.load_scene(
             source,
             step,
-            !surface_scope,
+            matches!(&scope, BakeScope::Top),
             &surface_sources,
             current_binding,
             None,
-            None,
+            coverage,
         )?;
         let side = scene.atlas.side;
         let mut pixels = stack.bake(side, Some(&scene), true)?;
@@ -2053,13 +2043,14 @@ pub fn bake_material_fills_input(input: impl std::io::Read, directory: &Path) ->
             );
         }
         let atlas = Arc::try_unwrap(scene.atlas).map_err(|_| "烘焙的 UV 图集仍在使用")?;
-        let masks = atlas.into_masks(std::mem::take(&mut pixels.written), surface_scope);
+        let masks = atlas.into_masks(std::mem::take(&mut pixels.written), scope)?;
         (side, pixels, masks)
     } else {
-        let (side, masks) = match ordinary_masks {
-            Some(masks) => masks,
-            None => ordinary()?,
-        };
+        let (atlas, top) = MaterialAtlas::bake_masks(
+            &source.cache_run, &source.bundle, &source.material, step,
+        )?;
+        let side = atlas.side;
+        let masks = atlas.into_masks(vec![0; top.len()], BakeScope::Projected(top))?;
         (side, stack.bake(side, None, true)?, masks)
     };
     inputs.asset_fingerprints = assets.into_keys().collect();

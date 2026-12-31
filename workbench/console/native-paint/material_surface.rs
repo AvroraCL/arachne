@@ -52,11 +52,11 @@ pub(crate) fn project_top(
     score: impl Fn(usize) -> f64,
     point: impl Fn(usize) -> [f64; 3],
     [receiver, protected]: [&[u8]; 2],
-    (valid, uv): (&mut [u8], &mut [[f32; 2]]),
+    (valid, mut uv): (&mut [u8], Option<&mut [[f32; 2]]>),
 ) -> bool {
-    for (row, ((owner, &allowed), (valid, uv))) in owners
+    for (row, ((owner, &allowed), valid)) in owners
         .zip(allowed)
-        .zip(valid.iter_mut().zip(uv))
+        .zip(valid)
         .enumerate()
     {
         if allowed == 0 {
@@ -81,7 +81,9 @@ pub(crate) fn project_top(
         let i = y * camera.width + x;
         if receiver[i] > 127 && protected[i] <= 127 {
             *valid = 1;
-            *uv = [u as f32, v as f32];
+            if let Some(coords) = uv.as_deref_mut() {
+                coords[row] = [u as f32, v as f32];
+            }
         }
     }
     true
@@ -129,7 +131,7 @@ pub unsafe extern "C" fn arachne_project_legacy_top_v1(
         ($kind:ty) => {{
             let owners = unsafe { from_raw_parts(source.owners.cast::<$kind>(), source.texels) };
             project_top(&camera, owners.iter().copied().map(i64::from), allowed, choices,
-                        score, point, [receiver, protected], (valid, uv))
+                        score, point, [receiver, protected], (valid, Some(uv)))
         }};
     }
     if source.wide_owners {

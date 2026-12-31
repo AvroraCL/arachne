@@ -110,6 +110,12 @@ pub(crate) enum AtlasDetail {
     Top,
 }
 
+pub(crate) enum BakeScope {
+    Surface,
+    Top,
+    Projected(Vec<u8>),
+}
+
 pub(crate) struct AtlasGeometry {
     pub(crate) positions: Positions,
     pub(crate) ids: Vec<i32>,
@@ -196,8 +202,11 @@ impl MaterialAtlas {
     }
 
     pub(crate) fn from_coverage(side: usize, atlas: crate::registration_atlas::Coverage) -> Self {
-        let AtlasFlags { owner, protected, collision, allowed } =
-            atlas_flags(FaceIndices::Narrow(atlas.owner), atlas.protected, atlas.collision);
+        Self::from_flags(side, atlas_flags(FaceIndices::Narrow(atlas.owner), atlas.protected, atlas.collision))
+    }
+
+    fn from_flags(side: usize, flags: AtlasFlags) -> Self {
+        let AtlasFlags { owner, protected, collision, allowed } = flags;
         Self { side, geometry: None, owner, protected, collision, allowed, top: None }
     }
 
@@ -230,11 +239,8 @@ impl MaterialAtlas {
             // Keep face ownership for gutter expansion. UV-only previews can
             // skip the 3D coordinate plane and the list of paintable IDs.
             let (_, mut map) = open_atlas(&cache, &material, step)?;
-            let AtlasFlags { owner, protected, collision, allowed } = read_flags(&mut map, step)?;
-            return Ok(Self {
-                side: (ATLAS - step / 2).div_ceil(step),
-                geometry: None, owner, protected, collision, allowed, top: None,
-            });
+            let side = (ATLAS - step / 2).div_ceil(step);
+            return Ok(Self::from_flags(side, read_flags(&mut map, step)?));
         }
         Self::load(Request {cache, bundle, material, step, surface_only: detail != AtlasDetail::Top})
     }
@@ -247,22 +253,41 @@ impl MaterialAtlas {
         self.geometry.as_ref().map(|surface| &surface.positions)
     }
 
-    pub(crate) fn into_masks(self, written: Vec<u8>, surface_scope: bool) -> [Vec<u8>; 4] {
-        let eligible = if surface_scope { self.allowed } else {
-            self.top.expect("a top-view bake has top coverage").eligible
+    pub(crate) fn into_masks(self, written: Vec<u8>, scope: BakeScope) -> Result<[Vec<u8>; 4]> {
+        let eligible = match scope {
+            BakeScope::Surface => self.allowed,
+            BakeScope::Top => self.top.ok_or("烘焙图集缺少顶视投影")?.eligible,
+            BakeScope::Projected(mask) => mask,
         };
-        [self.protected, self.collision, written, eligible]
+        Ok([self.protected, self.collision, written, eligible])
     }
+
+    /// A UV-only bake reports eligibility, but neither samples projected
+    /// UVs nor retains positions or a list of every paintable texel.
     pub(crate) fn bake_masks(
-        cache: PathBuf,
-        bundle: PathBuf,
-        material: String,
-        step: usize,
-    ) -> Result<(usize, [Vec<u8>; 4])> {
-        let atlas = Self::load(Request {cache, bundle, material, step, surface_only: false})?;
-        let eligible = atlas.top.expect("full atlas contains the top projection").eligible;
-        let written = vec![0; eligible.len()];
-        Ok((atlas.side, [atlas.protected, atlas.collision, written, eligible]))
+        cache: &Path, bundle: &Path, material: &str, step: usize,
+    ) -> Result<(Self, Vec<u8>)> {
+        let (report, mut map) = open_atlas(cache, material, step)?;
+        let view = report.view_names.iter().position(|name| name == "top")
+            .ok_or("登记缓存缺少顶视投影")?;
+        let side = (ATLAS - step / 2).div_ceil(step);
+        let atlas = Self::from_flags(side, read_flags(&mut map, step)?);
+        let top = TopLookup::read(cache, bundle, view)?;
+        let ([_, name, _, _], source, stride) = crate::surface_levels::select(&map, step);
+        let shape = [Some(source), Some(source), Some(3)];
+        macro_rules! visit {
+            ($kind:ty) => {{
+                map.map_grid::<[$kind; 3]>(name, &shape, stride, |first, positions, mask| {
+                    top.project(&atlas, first, |i| positions[i].map(f64::from), mask, None)
+                })?
+            }};
+        }
+        let eligible = match map.array_format(name)? {
+            (b'f', 4, _) => visit!(f32),
+            (b'f', 8, _) => visit!(f64),
+            _ => return Err("原 UV 缓存的表面坐标格式无效".into()),
+        };
+        Ok((atlas, eligible))
     }
 
     pub(crate) fn region_texels(
@@ -311,6 +336,25 @@ impl MaterialAtlas {
     }
 
     fn fixed_top(&self, cache: &Path, bundle: &Path, view: usize) -> Result<FixedTop> {
+        let geometry = self.geometry()?;
+        let top = TopLookup::read(cache, bundle, view)?;
+        let mut eligible = vec![0; self.allowed.len()];
+        let mut uv = vec![[0.0; 2]; self.allowed.len()];
+        top.project(self, 0, |i| geometry.positions.point(i), &mut eligible, Some(&mut uv))?;
+        Ok(FixedTop { eligible, uv })
+    }
+}
+
+struct TopLookup {
+    camera: TopProjection,
+    receiver: Vec<u8>,
+    protected: Vec<u8>,
+    choices: Vec<i64>,
+    scores: Vec<f64>,
+}
+
+impl TopLookup {
+    fn read(cache: &Path, bundle: &Path, view: usize) -> Result<Self> {
         let cameras: Cameras =
             serde_json::from_reader(BufReader::new(File::open(bundle.join("cameras.json"))?))?;
         let options: Options = serde_json::from_reader(BufReader::new(File::open(
@@ -365,36 +409,34 @@ impl MaterialAtlas {
             _ => return Err("旧顶视投影的三角面索引格式无效".into()),
         };
         let shape = [Some(count), Some(views)];
-        let geometry = self.geometry()?;
-        let mut eligible = vec![0; self.allowed.len()];
-        let mut uv = vec![[0.0; 2]; self.allowed.len()];
-        macro_rules! evaluate {
-            ($kind:ty) => {{
-                let scores = faces.array::<$kind>("scores", &shape, 1)?;
-                project_top(
-                    &camera,
-                    self.owner.iter(),
-                    &self.allowed,
-                    &choices,
-                    |i| f64::from(scores[i * views + view]),
-                    |i| geometry.positions.point(i),
-                    [&receiver, &protected],
-                    (&mut eligible, &mut uv),
-                )
-            }};
-        }
-        let consistent = match (kind, width) {
+        let scores = match (kind, width) {
             (b'f', 4) => {
                 camera.grazing = f64::from(camera.grazing as f32);
-                evaluate!(f32)
+                faces.array::<f32>("scores", &shape, 1)?
+                    .into_iter().skip(view).step_by(views).map(f64::from).collect()
             }
-            (b'f', 8) => evaluate!(f64),
+            (b'f', 8) => faces.array::<f64>("scores", &shape, 1)?
+                .into_iter().skip(view).step_by(views).collect(),
             _ => return Err("旧顶视投影的三角面评分格式无效".into()),
         };
-        if !consistent {
+        Ok(Self { camera, receiver, protected, choices, scores })
+    }
+
+    fn project(
+        &self,
+        atlas: &MaterialAtlas,
+        first: usize,
+        point: impl Fn(usize) -> [f64; 3],
+        eligible: &mut [u8],
+        uv: Option<&mut [[f32; 2]]>,
+    ) -> Result<()> {
+        if !project_top(
+            &self.camera, atlas.owner.iter().skip(first), &atlas.allowed[first..], &self.choices,
+            |i| self.scores[i], point, [&self.receiver, &self.protected], (eligible, uv),
+        ) {
             return Err("旧顶视投影的图集引用了不存在的三角面".into());
         }
-        Ok(FixedTop { eligible, uv })
+        Ok(())
     }
 }
 

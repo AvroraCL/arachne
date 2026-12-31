@@ -1,6 +1,7 @@
 //! NPZ caches for a registered model's surface, original UVs, and guides.
 
 mod parallel_deflate;
+mod parallel_inflate;
 
 use std::ffi::{c_char, CStr, CString};
 use std::fmt::Write as _;
@@ -504,12 +505,13 @@ impl CacheReader {
         Ok(cells)
     }
 
-    pub(crate) fn array<T: Numeric>(
-        &mut self, name: &str, shape: &[Option<usize>], step: usize,
-    ) -> CacheResult<Vec<T>> {
-        let mut member = self.0.by_name(&format!("{name}.npy"))?;
-        let size = member.size();
-        let (header, offset) = ArrayHeader::read(&mut member)?;
+    fn checked_header<T: Numeric>(
+        member: &mut impl Read,
+        size: u64,
+        name: &str,
+        shape: &[Option<usize>],
+    ) -> CacheResult<ArrayHeader> {
+        let (header, offset) = ArrayHeader::read(member)?;
         let dtype = header.dtype.to_bytes();
         let expected = T::DTYPE.as_bytes();
         let native_dtype = dtype == expected || (dtype.first() == Some(&b'=') && dtype[1..] == expected[1..]);
@@ -520,6 +522,66 @@ impl CacheReader {
             return Err(invalid(&format!("模型缓存数组 {name} 的像素或三角面格式无效")).into());
         }
         validate_member_size(&header, size, offset)?;
+        Ok(header)
+    }
+
+    /// Project a grid into a fresh mask without retaining its positions.
+    /// Each callback writes only its own range. A failed acceleration attempt
+    /// discards the partial mask before retrying the canonical ZIP stream.
+    pub(crate) fn map_grid<T: Numeric>(
+        &mut self,
+        name: &str,
+        shape: &[Option<usize>],
+        step: usize,
+        mut project: impl FnMut(usize, &[T], &mut [u8]) -> CacheResult<()>,
+    ) -> CacheResult<Vec<u8>> {
+        let path = format!("{name}.npy");
+        let index = self.0.index_for_name(&path).ok_or("原 UV 缓存缺少坐标数组")?;
+        let mut member = self.0.by_index(index)?;
+        let size = member.size();
+        let header = Self::checked_header::<T>(&mut member, size, name, shape)?;
+        if step != 1 || header.fortran_order {
+            drop(member);
+            let values = self.array(name, shape, step)?;
+            let mut mask = vec![0; values.len()];
+            project(0, &values, &mut mask)?;
+            return Ok(mask);
+        }
+        let bytes = byte_count(&header.dimensions, header.item_size)?;
+        let unit = size_of::<T>();
+        if unit == 0 || bytes % unit != 0 {
+            return Err(invalid("模型缓存无法排列为指定的像素或三角面格式").into());
+        }
+        let count = bytes / unit;
+        let mut mask = vec![0; count];
+        drop(member);
+        if parallel_inflate::visit::<T>(self,index,count,|first,values| {
+            project(first,values,&mut mask[first..first+values.len()])
+        })? { return Ok(mask); }
+        let mut member = self.0.by_index(index)?;
+        Self::checked_header::<T>(&mut member, size, name, shape)?;
+        mask.fill(0);
+        let stride = (4 * 1024 * 1024 / unit).max(1);
+        let mut buffer = vec![T::default(); count.min(stride)];
+        for first in (0..count).step_by(stride) {
+            let values = &mut buffer[..(count - first).min(stride)];
+            // Numeric excludes padding and permits every initialized bit pattern.
+            let output = unsafe {
+                from_raw_parts_mut(values.as_mut_ptr().cast::<u8>(), std::mem::size_of_val(values))
+            };
+            member.read_exact(output)?;
+            project(first, values, &mut mask[first..first+values.len()])?;
+        }
+        finish_payload(&mut member)?;
+        Ok(mask)
+    }
+
+    pub(crate) fn array<T: Numeric>(
+        &mut self, name: &str, shape: &[Option<usize>], step: usize,
+    ) -> CacheResult<Vec<T>> {
+        let mut member = self.0.by_name(&format!("{name}.npy"))?;
+        let size = member.size();
+        let header = Self::checked_header::<T>(&mut member, size, name, shape)?;
         let mut dimensions = header.dimensions.clone();
         if step == 0 || (step > 1 && !matches!(dimensions.len(), 2 | 3)) {
             return Err(invalid("原 UV 缓存的采样间隔或空间轴无效").into());
@@ -567,6 +629,10 @@ fn read_payload(source: &mut impl Read, out: &mut [u8], header: &ArrayHeader, st
     } else {
         source.read_exact(out)?;
     }
+    finish_payload(source)
+}
+
+fn finish_payload(source: &mut impl Read) -> io::Result<()> {
     // Reading through EOF also runs the ZIP member CRC check.
     if source.read(&mut [0])? != 0 {
         return Err(invalid("extra bytes after the NPY payload"));
