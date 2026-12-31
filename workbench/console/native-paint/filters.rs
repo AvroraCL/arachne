@@ -84,6 +84,30 @@ fn composite_spatial_rows(
     blurred: &[[f32; 4]], mask: Option<&[f32]>, options: &SpatialOptions,
     transfer: Option<&WorkingTransfer>,
 ) {
+    // Finish the blur before starting pointwise work. Rows can be cropped,
+    // so pair whole strips of the canvas and the low-pass buffer by height.
+    const MIN_PIXELS: usize = crate::mask::DOCUMENT_TILE_PIXELS;
+    if mask.is_none() && (transfer.is_some() || options.mode != NORMAL || options.clipped)
+        && blurred.len() >= 2 * MIN_PIXELS
+    {
+        let rows = MIN_PIXELS.div_ceil(width);
+        let mut strips: Vec<_> = target.chunks_mut(row_width * rows)
+            .zip(blurred.chunks(width * rows)).collect();
+        crate::pixel_bands::for_each_band(&mut strips, 1, |_, band| {
+            for (target, low) in band {
+                composite_spatial_strip(target, row_width, left, width, low, None, options, transfer);
+            }
+        });
+    } else {
+        composite_spatial_strip(target, row_width, left, width, blurred, mask, options, transfer);
+    }
+}
+
+fn composite_spatial_strip(
+    target: &mut [[f32; 4]], row_width: usize, left: usize, width: usize,
+    blurred: &[[f32; 4]], mask: Option<&[f32]>, options: &SpatialOptions,
+    transfer: Option<&WorkingTransfer>,
+) {
     let rows = target.chunks_exact_mut(row_width)
         .map(|row| &mut row[left..left + width]).zip(blurred.chunks_exact(width));
     let blend = select_blend(options.mode);
@@ -414,5 +438,31 @@ fn terminal_blur_matches_full_mix_for_dense_sparse_and_halo_only_crops() {
                 assert!(local[row.clone()] == full[row], "crop {area:?}, row {y}");
             }
         }
+    }
+}
+
+#[test]
+fn cropped_sharpen_keeps_row_offsets_and_tail_pixels_across_bands() {
+    let (row_width, left, width, height) = (733, 23, 681, 401);
+    let options = SpatialOptions {
+        opacity: 0.85, amount: 1.35, threshold: 0.015, mode: NORMAL,
+        sharpen: true, clipped: false,
+    };
+    let mut pixels: Vec<_> = (0..row_width * height)
+        .map(|i| [0.07, 0.23, ((i / 11) % 53) as f32 / 110., 0.5])
+        .collect();
+    let mut expected = pixels.clone();
+    let blurred: Vec<_> = (0..width * height)
+        .map(|i| [((i / width) % 29) as f32 / 60., 0.17, 0.26, 0.5])
+        .collect();
+    let transfer = WorkingTransfer::new("srgb");
+    composite_spatial_strip(
+        &mut expected, row_width, left, width, &blurred, None, &options, Some(&transfer),
+    );
+    composite_spatial_rows(
+        &mut pixels, row_width, left, width, &blurred, None, &options, Some(&transfer),
+    );
+    for (actual, reference) in pixels.iter().zip(expected) {
+        assert_eq!(actual.map(f32::to_bits), reference.map(f32::to_bits));
     }
 }
