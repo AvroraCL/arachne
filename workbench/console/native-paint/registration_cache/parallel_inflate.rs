@@ -49,13 +49,24 @@ fn inflate(part: &[u8], out: &mut [u8], header: usize, last: bool) -> Option<Has
     Some(hash)
 }
 
+/// Full surface users already have storage. Projection-only users retain
+/// one scratch batch and immediately consume each slice.
+pub(super) enum Output<'a, T> {
+    Full(&'a mut [T]),
+    Streaming(usize),
+}
+
 /// Called only after the NPY header, shape and payload size have been checked.
 pub(super) fn visit<T: Numeric>(
     archive: &mut CacheReader,
     index: usize,
-    count: usize,
+    mut target: Output<'_, T>,
     mut visit: impl FnMut(usize, &[T]) -> CacheResult<()>,
 ) -> CacheResult<bool> {
+    let count = match &target {
+        Output::Full(values) => values.len(),
+        Output::Streaming(n) => *n,
+    };
     let unit = size_of::<T>();
     let Some(payload) = count.checked_mul(unit) else {
         return Ok(false);
@@ -87,16 +98,18 @@ pub(super) fn visit<T: Numeric>(
     let marker = memchr::memmem::Finder::new(&[0, 0, 255, 255]);
     let mut crc = Hasher::new();
     let stride = BATCH / unit;
-    let mut buffer = vec![T::default(); stride.min(count)];
+    let mut buffer = if matches!(&target, Output::Full(_)) {
+        Vec::new()
+    } else {
+        vec![T::default(); stride.min(count)]
+    };
     for first in (0..count).step_by(stride) {
-        let values = &mut buffer[..stride.min(count - first)];
-        // Numeric has no padding or invalid bit patterns.
-        let out = unsafe {
-            std::slice::from_raw_parts_mut(
-                values.as_mut_ptr().cast::<u8>(),
-                std::mem::size_of_val(values),
-            )
+        let n = (count - first).min(stride);
+        let values = match &mut target {
+            Output::Full(full) => &mut full[first..first + n],
+            Output::Streaming(_) => &mut buffer[..n],
         };
+        let out = super::numeric_bytes_mut(values);
         let base = first * unit / BLOCK;
         let mut jobs: Vec<_> = out.chunks_mut(BLOCK).map(|s| (s, None)).collect();
         let end = retained + unread.min(compressed.len() - retained);
@@ -162,17 +175,27 @@ mod tests {
         let mut source = CacheReader::open(&file).unwrap();
         if pixel_bands::worker_count(pixel_bands::bake_limit()) > 1 {
             let mut next = 0;
-            let used = visit::<[f32; 3]>(&mut source, 0, ROWS * WIDTH, |first, points| {
-                assert_eq!(first, next);
-                next += points.len();
-                assert_eq!(points.as_flattened(), &expected[first * 3..next * 3]);
-                Ok(())
-            })
+            let used = visit::<[f32; 3]>(
+                &mut source,
+                0,
+                Output::Streaming(ROWS * WIDTH),
+                |first, points| {
+                    assert_eq!(first, next);
+                    next += points.len();
+                    assert_eq!(points.as_flattened(), &expected[first * 3..next * 3]);
+                    Ok(())
+                },
+            )
             .unwrap();
             assert!(used);
+            let mut direct = vec![[0f32; 3]; ROWS * WIDTH];
+            assert!(visit(&mut source, 0, Output::Full(&mut direct), |_, _| Ok(())).unwrap());
+            assert_eq!(direct.as_flattened(), expected);
             assert_eq!(next, ROWS * WIDTH);
         }
         let dims = shape.map(Some);
+        let full = source.array::<[f32; 3]>("xyz", &dims, 1).unwrap();
+        assert_eq!(full.as_flattened(), expected);
         let mask = source
             .map_grid::<[f32; 3]>("xyz", &dims, 1, |first, points, out| {
                 for (i, (&point, flag)) in points.iter().zip(out).enumerate() {
@@ -209,6 +232,7 @@ mod tests {
         buf[central + 16] ^= 1;
         fs::write(&file, buf).unwrap();
         let mut source = CacheReader::open(&file).unwrap();
+        assert!(source.array::<[f32; 3]>("xyz", &dims, 1).is_err());
         assert!(source
             .map_grid::<[f32; 3]>("xyz", &dims, 1, |_, _, _| Ok(()))
             .is_err());

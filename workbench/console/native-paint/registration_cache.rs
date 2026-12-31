@@ -76,6 +76,12 @@ unsafe impl<T: Numeric, const N: usize> Numeric for [T; N] where [T; N]: Default
     const DTYPE: &'static str = T::DTYPE;
 }
 
+// Numeric has no padding, accepts any bit pattern and the slice remains
+// exclusively borrowed for the lifetime of the byte view.
+fn numeric_bytes_mut<T: Numeric>(data: &mut [T]) -> &mut [u8] {
+    unsafe { from_raw_parts_mut(data.as_mut_ptr().cast(), size_of_val(data)) }
+}
+
 impl<'a> NumericArray<'a> {
     pub(crate) fn new<T: Numeric>(data: &'a [T], shape: &'a [usize]) -> Self {
         debug_assert_eq!(data.len(), shape.iter().product::<usize>());
@@ -87,9 +93,7 @@ impl<'a> NumericArray<'a> {
     /// Use only for disposable atlas planes. Compression overwrites the input.
     pub(crate) fn scratch<T: Numeric>(data: &'a mut [T], shape: &'a [usize]) -> Self {
         debug_assert_eq!(data.len(), shape.iter().product::<usize>());
-        // SAFETY: Numeric has no padding, accepts all bit patterns and the
-        // original slice remains exclusively borrowed throughout the write.
-        let bytes = unsafe { from_raw_parts_mut(data.as_mut_ptr().cast(), size_of_val(data)) };
+        let bytes = numeric_bytes_mut(data);
         Self { dtype: T::DTYPE, shape, fortran_order: false, bytes: ArrayBytes::Scratch(bytes) }
     }
 
@@ -555,7 +559,7 @@ impl CacheReader {
         let count = bytes / unit;
         let mut mask = vec![0; count];
         drop(member);
-        if parallel_inflate::visit::<T>(self,index,count,|first,values| {
+        if parallel_inflate::visit::<T>(self, index, parallel_inflate::Output::Streaming(count), |first, values| {
             project(first,values,&mut mask[first..first+values.len()])
         })? { return Ok(mask); }
         let mut member = self.0.by_index(index)?;
@@ -565,11 +569,7 @@ impl CacheReader {
         let mut buffer = vec![T::default(); count.min(stride)];
         for first in (0..count).step_by(stride) {
             let values = &mut buffer[..(count - first).min(stride)];
-            // Numeric excludes padding and permits every initialized bit pattern.
-            let output = unsafe {
-                from_raw_parts_mut(values.as_mut_ptr().cast::<u8>(), std::mem::size_of_val(values))
-            };
-            member.read_exact(output)?;
+            member.read_exact(numeric_bytes_mut(values))?;
             project(first, values, &mut mask[first..first+values.len()])?;
         }
         finish_payload(&mut member)?;
@@ -596,8 +596,21 @@ impl CacheReader {
             return Err(invalid("模型缓存无法排列为指定的像素或三角面格式").into());
         }
         let mut values = vec![T::default(); bytes / unit];
-        // Numeric arrays are padding-free and every byte pattern is valid.
-        let output = unsafe { from_raw_parts_mut(values.as_mut_ptr().cast::<u8>(), bytes) };
+        // Read native independently flushed planes straight into their
+        // final storage. Older, sampled and column-major grids stay portable.
+        if step == 1 && !header.fortran_order && bytes >= parallel_deflate::MIN_SIZE
+            && member.compression() == CompressionMethod::Deflated
+            && crate::pixel_bands::worker_count(crate::pixel_bands::bake_limit()) > 1
+        {
+            drop(member);
+            let index = self.0.index_for_name(&format!("{name}.npy")).ok_or("缓存数组已移除")?;
+            if parallel_inflate::visit(self, index, parallel_inflate::Output::Full(&mut values), |_, _| Ok(()))? {
+                return Ok(values);
+            }
+            member = self.0.by_index(index)?;
+            Self::checked_header::<T>(&mut member, size, name, shape)?;
+        }
+        let output = numeric_bytes_mut(&mut values);
         read_payload(&mut member, output, &header, step)?;
         if header.fortran_order && dimensions.len() > 1 && bytes != 0 {
             let fortran = output.to_vec();
