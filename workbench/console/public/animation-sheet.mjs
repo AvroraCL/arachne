@@ -35,7 +35,7 @@ export function mountSheet(ctx,s,groups,showView){
   const canvas=el('canvas','motion-sheet'),g=canvas.getContext('2d');
   canvas.tabIndex=0;canvas.setAttribute('aria-label','关键帧时间轴');
   const plot=el('div','motion-plot');plot.append(canvas,wave);body.append(side,plot);
-  // During playback only a narrow strip moves over the cached dope sheet.
+  // During playback only a narrow strip moves over the cached sheet or curve.
   // Leave pointer events and the hit-test list on the original canvas.
   const cursor=el('canvas','motion-playhead'),ink=cursor.getContext('2d');
   cursor.hidden=true;cursor.setAttribute('aria-hidden','true');plot.append(cursor);
@@ -618,10 +618,14 @@ export function mountSheet(ctx,s,groups,showView){
     if((reason==='saving'||reason==='saved')&&range){status();return;}
     marks.sync();
     if(drag&&(reason==='escape'||changedTarget()))cancelDrag();
-    const layered=s.playing&&!graph&&!drag;
-    if(layered&&reason==='frame'&&!cursor.hidden&&visible(s.frame)&&cursorScale===(devicePixelRatio||1)){
+    const playing=s.playing&&!drag;
+    if(playing&&reason==='frame'&&!cursor.hidden&&visible(s.frame)&&cursorScale===(devicePixelRatio||1)){
       moveCursor(s.frame);waves.cursor();status();return;
     }
+    // Bézier handles move with the active frame. Other curves keep the
+    // same paths, diamonds and hit targets until the next full redraw.
+    const layered=playing&&(!graph||!s.track()?.keys.some(k=>
+      (valueMode?channelMode(k,component):k.interpolation)==='bezier'));
     cursor.hidden=true;
     labelsAt.length=0;
     w=canvas.clientWidth;h=canvas.clientHeight;if(w<5||h<5)return;

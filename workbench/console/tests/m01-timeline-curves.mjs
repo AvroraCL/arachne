@@ -153,3 +153,27 @@ await withTimeline(async({page,until,read,keys,initial,area,sheet,field,remove,f
   assert.deepEqual((await after(1)).find(k=>k.frame===2)?.channels,[0]);
   console.log('PASS M-01 inspector I and Alt+I affect only the hovered property');
 });
+
+const motion=[1,41,81].map(frame=>({frame,interpolation:'linear',values:[frame/100,0,0,0,0,0,1,1,1]}));
+motion[0].curves={0:{mode:'bezier',right:[.3,.2]}};
+await withTimeline(async({area,view,axis,press,until,initial,read})=>{
+  const cursor=area.locator('canvas.motion-playhead'),current=area.locator('[data-flow="timeline.frame"]');
+  async function play(layered){
+    await press('Space');
+    await until(async()=>Number(await current.inputValue())>1,'开始播放曲线');
+    assert.equal(await cursor.isVisible(),layered);
+    if(layered){
+      const position=()=>cursor.evaluate(el=>el.style.transform),first=await position();
+      await until(async()=>await position()!==first,'移动播放指针');
+    }
+    await press('Escape');
+    assert.equal(await current.inputValue(),'1');
+    assert.ok(await cursor.isHidden());
+  }
+  await view('曲线编辑器');
+  await play(false); // The X handle appears only on its key.
+  await axis('位置 Y');await play(true);
+  await view('插值曲线');await play(true);
+  assert.equal((await read()).revision,initial.revision);
+  console.log('PASS M-01 playback isolates the cursor on static curves and redraws component handles');
+},{tracks:[{kind:'object',target:'*',keys:motion}]});
