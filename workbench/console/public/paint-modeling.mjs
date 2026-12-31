@@ -791,37 +791,44 @@ export function createPaintModeling(report, project = {}) {
   function multipleOwners(){
     return selected.runs().some(item=>ownerOf(item.mesh)!==object);
   }
+  // Keep the Rust selection order within each primitive. Polygon picks
+  // expand after explicit triangles, in the original topology's draw order.
+  function operationRows(kind,convert=false){
+    const rows=convert?convertedSelection(kind):selected.packed();
+    const groups=new Map(),polygons=new Map();
+    for(let i=0;i<(rows?.length??0);i+=4){
+      const code=rows[i+1],id=rows[i+2];
+      if((code===0?'vertex':code===1?'edge':'face')!==kind)continue;
+      const mesh=meshes[rows[i]];
+      let indices=groups.get(mesh);
+      if(!indices)groups.set(mesh,indices=[]);
+      if(code===2){
+        let faces=polygons.get(mesh);
+        if(!faces)polygons.set(mesh,faces=new Set());
+        faces.add(id);
+      }else if(code===1)indices.push(id,rows[i+3]);
+      else indices.push(id);
+    }
+    for(const [mesh,faces] of polygons){
+      const indices=groups.get(mesh);
+      meshTopology(mesh)?.polygonIds?.forEach((id,i)=>{if(faces.has(id))indices.push(i);});
+    }
+    return groups;
+  }
   function componentParts(includeOwners=false,kind=element,convert=false){
     // Destructive single-mesh operations still require a single owner.
     if(!includeOwners&&(multipleOwners()||!convert&&heterogeneous()))return null;
-    const parts=[],byMesh=new Map();
-    let entries=selected.values();
-    if(convert&&kind!=='vertex'&&(kind!==element||heterogeneous())){
-      const rows=convertedSelection(kind);
-      entries=[];
-      for(let i=0;i<(rows?.length??0);i+=4)entries.push(resolveSelection(...rows.subarray(i,i+4)));
-    }
-    if(kind==='vertex'){
-      // Match transform selection across split UV seams and material slots.
-      for(const target of selectionTargets())byMesh.set(meshes[target.mesh],{selected:target.vertices});
-    }else for(const entry of entries){
-      if(entryKind(entry.indices)!==kind)continue;
-      if(!byMesh.has(entry.mesh))byMesh.set(entry.mesh,{selected:[],polygons:new Set()});
-      const rows=byMesh.get(entry.mesh);
-      if(kind==='edge')rows.selected.push(...entry.indices);
-      else if(entry.triangle!=null)rows.selected.push(entry.triangle);
-      else rows.polygons.add(entry.polygon);
-    }
+    // Match transform selection across split UV seams and material slots.
+    const byMesh=kind==='vertex'?new Map(selectionTargets().map(t=>[meshes[t.mesh],t.vertices])):
+      operationRows(kind,convert&&(kind!==element||heterogeneous()));
+    const parts=[];
     for(const mesh of editMeshes()){
-      const rows=byMesh.get(mesh);
-      if(!rows)continue;
+      const indices=byMesh.get(mesh);
+      if(!indices)continue;
       const primitive=Number(mesh.userData.original.userData.modelingPrimitive?.split(':')[1]);
       if(!Number.isInteger(primitive)||primitive<0)return null;
-      if(kind==='face'){
-        meshTopology(mesh)?.polygonIds?.forEach((id,i)=>{if(rows.polygons.has(id))rows.selected.push(i);});
-      }
-      if(rows.selected.length){
-        const part={primitive,selected:rows.selected};
+      if(indices.length){
+        const part={primitive,selected:indices};
         if(includeOwners)part.node=ownerOf(mesh).userData.modelingId;
         parts.push(part);
       }
@@ -878,6 +885,7 @@ export function createPaintModeling(report, project = {}) {
         if(temp.size)result.push(temp.packed());
       }finally{temp.dispose();}
     }
+    if(result.length===1)return result[0];
     const output=new Uint32Array(result.reduce((n,r)=>n+r.length,0));
     let offset=0;
     for(const block of result){output.set(block,offset);offset+=block.length;}
@@ -2504,29 +2512,22 @@ export function createPaintModeling(report, project = {}) {
         return targets.length?{type,...targets[0],...targets.length>1&&{targets}}:null;
       }
       const edge=type==='bevel'||type==='loop'||type==='gridFill',vertex=type==='vertexBevel';
-      let entries=Array.from(selected.values());
-      if(implicit&&type==='bevel'&&(element!=='edge'||heterogeneous())){
-        const rows=convertedSelection('edge');
-        entries=[];
-        for(let j=0;j<(rows?.length??0);j+=4)entries.push(resolveSelection(...rows.subarray(j,j+4)));
-      }else if(element!==(vertex?'vertex':edge?'edge':'face'))return null;
-      else if(mixed)entries=entries.filter(item=>entryKind(item.indices)===element);
-      if(!entries.length||type==='loop'&&entries.length!==1)return null;
+      if(type==='loop'&&!mixed&&selected.size!==1)return null;
+      const kind=vertex?'vertex':edge?'edge':'face';
+      const convert=implicit&&type==='bevel'&&(element!=='edge'||heterogeneous());
+      if(!convert&&element!==kind)return null;
+      const groups=operationRows(kind,convert);
+      const first=groups.keys().next().value;
+      if(!first||type==='loop'&&(groups.size!==1||groups.get(first).length!==2))return null;
       const targets=[];
-      for(const [mesh,items] of Map.groupBy(entries,item=>item.mesh)){
+      for(const [mesh,indices] of groups){
         const primitive=Number(mesh.userData.original.userData.modelingPrimitive?.split(':')[1]);
         const node=ownerOf(mesh).userData.modelingId;
-        if(!Number.isInteger(primitive)||node<0)return null;
-        if(vertex)return items.length===entries.length?{type,node,primitive,vertices:items.map(e=>e.indices[0])}:null;
-        if(edge)targets.push({node,primitive,edge:items.flatMap(e=>Array.from(e.indices))});
-        else{
-          const polygons=new Set(items.map(e=>e.polygon)),triangles=items.flatMap(e=>e.triangle==null?[]:[e.triangle]);
-          meshTopology(mesh)?.polygonIds?.forEach((id,i)=>{if(polygons.has(id))triangles.push(i);});
-          if(!triangles.length)return null;
-          targets.push({node,primitive,triangles});
-        }
+        if(!Number.isInteger(primitive)||node<0||!indices.length)return null;
+        if(vertex)return groups.size===1?{type,node,primitive,vertices:indices}:null;
+        targets.push({node,primitive,[edge?'edge':'triangles']:indices});
       }
-      const multi=targets.length>1||meshes.some(m=>ownerOf(m)===ownerOf(entries[0].mesh)&&m!==entries[0].mesh);
+      const multi=targets.length>1||meshes.some(m=>ownerOf(m)===ownerOf(first)&&m!==first);
       if(type==='gridFill'&&targets.some(t=>t.node!==targets[0].node))return null;
       if(type==='setNormals'||type==='gridFill'&&targets.length===1)return targets.length===1?{type,...targets[0]}:null;
       return {type,...targets[0],...multi&&{targets}};
