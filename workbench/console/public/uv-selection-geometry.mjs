@@ -1058,7 +1058,7 @@ export function visitModelEditElements(geometry, topology, kind, filter, visit){
 }
 
 const editActions={add:0,extend:1,subtract:2,invert:3,toggle:5,intersect:6};
-export function createModelEditSelection(resolveItem,resolveTargets){
+export function createModelEditSelection(resolveItem,resolveTargets,entryKind){
   let handle=0,snapshot=null;
   function allocate(){
     requireKernel();
@@ -1081,6 +1081,30 @@ export function createModelEditSelection(resolveItem,resolveTargets){
     state.items=result;
     return state;
   }
+  function runs(){
+    const state=resolved(),items=state.items;
+    if(!entryKind)return items;
+    if(state.runs)return state.runs;
+    // Only merge consecutive entries, preserving transparent draw order
+    // and the first representative when an authored vertex has UV splits.
+    const groups=[];
+    for(let start=0;start<items.length;){
+      const mesh=items[start].mesh,kind=entryKind(items[start].indices);
+      let end=start+1,count=items[start].indices.length;
+      while(end<items.length&&items[end].mesh===mesh&&entryKind(items[end].indices)===kind)
+        count+=items[end++].indices.length;
+      const indices=new Uint32Array(count);
+      let offset=0;
+      while(start<end){
+        const row=items[start++].indices;
+        if(row.length<=2)for(let i=0;i<row.length;i++)indices[offset++]=row[i];
+        else{indices.set(row,offset);offset+=row.length;}
+      }
+      groups.push({mesh,kind,indices});
+    }
+    return state.runs=groups;
+  }
+
   return {
     get size(){return handle&&kernel.model_edit_selection_size(handle);},
     packed(){
@@ -1095,13 +1119,14 @@ export function createModelEditSelection(resolveItem,resolveTargets){
       const state=snapshot??={};
       return state.key??=String(kernel.model_edit_selection_key(handle));
     },
+    runs,
     values(){return resolved().items.values();},
     last(){return resolved().items.at(-1);},
     targets(){
       // Each selection mutation replaces the snapshot, even when swapping
       // UV seam representatives leaves the authored selection key unchanged.
       const state=resolved();
-      const targets=state.targets??=resolveTargets(state.items);
+      const targets=state.targets??=resolveTargets(runs());
       return targets.map(({mesh,vertices})=>({mesh,vertices:vertices.slice()}));
     },
     clear(){reset(0);},

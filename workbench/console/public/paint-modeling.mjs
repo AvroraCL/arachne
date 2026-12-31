@@ -58,7 +58,7 @@ export function createPaintModeling(report, project = {}) {
     const start=3*a;
     return {mesh,triangle:a,indices:mesh.geometry.index?.array.subarray(start,start+3)??[start,start+1,start+2]};
   };
-  const selected=createModelEditSelection(resolveSelection,resolveTargets);
+  const selected=createModelEditSelection(resolveSelection,resolveTargets,entryKind);
   const welds = new WeakMap(), materialSlots = new WeakMap();
   const point = new THREE.Vector3();
   const raycaster = new THREE.Raycaster();
@@ -367,14 +367,7 @@ export function createPaintModeling(report, project = {}) {
   function makeSelectionOverlay() {
     clearSelectionOverlay();
     if (!object || mode === 'object' || !selected.size) return;
-    const runs = [];
-    for (const {mesh,indices} of selected.values()) {
-      let run = runs.at(-1);
-      const kind=entryKind(indices);
-      if(run?.mesh!==mesh||run.kind!==kind)runs.push(run={mesh,kind,groups:[],count:0});
-      run.groups.push(indices);
-      run.count+=indices.length;
-    }
+    const runs=selected.runs();
     if(!runs.length)return;
     const orange = 0xffa34f;
     const styles=new Map();
@@ -398,11 +391,8 @@ export function createPaintModeling(report, project = {}) {
       return styles.get(kind);
     }
     marker=new THREE.Group();
-    for(const [order,{mesh,groups,count,kind}] of runs.entries()){
+    for(const [order,{mesh,indices,kind}] of runs.entries()){
       const {Overlay,material}=style(kind);
-      const indices=new Uint32Array(count);
-      let start=0;
-      for(const group of groups){indices.set(group,start);start+=group.length;}
       const overlay=new Overlay(indexedModelOverlay(mesh,indices),material);
       overlay.userData={mesh,indexedPosition:true};
       overlay.frustumCulled=false;
@@ -593,7 +583,7 @@ export function createPaintModeling(report, project = {}) {
       if(kind==='bounds')return modelPivotPoint([...selectedObjects].map(node=>node.getWorldPosition(new THREE.Vector3())),kind);
       return objectOriginCenter(selectedObjects);
     }
-    const entries=kind==='active'?[selected.last()]:selected.values();
+    const entries=kind==='active'?[selected.last()]:selected.runs();
     return new THREE.Vector3(...modelEditPivotGeometry(entries,mesh=>({
       world:mesh.matrixWorld,position:mesh.geometry.attributes.position,sources:meshTopology(mesh)?.vertices,
       weld:()=>welded(mesh),meshId:mesh.id,ownerId:ownerOf(mesh).id,

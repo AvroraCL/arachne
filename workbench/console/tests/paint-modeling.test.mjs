@@ -156,6 +156,29 @@ test('edit keys follow owner changes without resolving vertex arrays',()=>{
   }finally{selection.dispose();}
 });
 
+test('overlay runs share ordered rows with transform targets until the selection changes',()=>{
+  let passed;
+  const selection=createModelEditSelection((mesh,kind,a,b)=>({
+    mesh,indices:kind===0?[a]:kind===1?[a,b]:Uint32Array.of(a,a+1,a+2)
+  }),runs=>{passed=runs;return [];},indices=>indices.length);
+  try{
+    selection.addRows(0,9,'vertex',[1,2]);
+    selection.addRows(0,9,'edge',[1,3,4,2]);
+    selection.addRows(0,9,'face',[3,8]);
+    selection.addRows(1,9,'face',[1]);
+    selection.addRows(0,9,'face',[12]);
+    const runs=selection.runs();
+    assert.deepEqual(runs.map(({mesh,kind,indices})=>[mesh,kind,...indices]),[
+      [0,1,1,2],[0,2,1,3,4,2],[0,3,3,4,5,8,9,10],[1,3,1,2,3],[0,3,12,13,14]
+    ]);
+    selection.targets();
+    assert.equal(runs,passed);
+    selection.retain([1]);
+    assert.notEqual(selection.runs(),runs);
+    assert.deepEqual([...selection.runs()[0].indices],[1,2,3]);
+  }finally{selection.dispose();}
+});
+
 test('edit targets belong to one selection snapshot, including seam and model changes',()=>{
   let calls=0;
   const selection=createModelEditSelection((mesh,_kind,a)=>({mesh,a}),items=>{
