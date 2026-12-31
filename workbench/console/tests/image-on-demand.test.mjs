@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtemp,readFile,rename,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {gunzipSync} from 'node:zlib';
 import sharp from 'sharp';
 import {createHash} from 'node:crypto';
 import {paintToolsExecutable} from '../paint-tools.mjs';
@@ -113,6 +114,31 @@ test('pixel-aligned placed rows clip at every edge and reuse only identical loca
     .map((layer,i)=>({...layer,id:'layer'+i,opacity:.34+i*.1}));
   const independent=stack.map((layer,i)=>({...layer,asset:String(i)}));
   assert.deepEqual(read(stack),read(independent));
+});
+
+test('brush tiles keep full ink coverage and separate neighbour and mask planes',()=>{
+  const ink=(id,color,opacity)=>({kind:'pixel',id,visible:true,maskEnabled:false,opacity,
+    strokes:[{uv:true,rect:[.4,.4,.6,.6],opacity:1,color,erase:false}]});
+  const active={...ink('ink','#ff0000',0),maskEnabled:true,maskDensity:0,maskFeather:8,maskBase:0,
+    maskStrokes:[{uv:true,rect:[.4,.4,.5,.6],opacity:1,value:1}]};
+  const layers=[ink('below','#00ff00',.25),active,ink('above','#0000ff',.5)];
+  const cfg={assets:{},imageDocumentId:'main',liveResolution:256,
+    paint:{imageDocuments:{main:{width:4096,height:4096,colorSpace:'srgb',layers}}}};
+  for(const side of [256,512]){
+    const window=[2048-side/2,2048-side/2,side];
+    const bytes=gunzipSync(preview({...cfg,imageBrushTile:{layerId:'ink',window}}));
+    assert.equal(bytes.readUInt32LE(),15);
+    const n=side*side;
+    assert.equal(bytes.length,4+14*n*4);
+    const sample=i=>bytes.readFloatLE(4+i*4);
+    assert.equal(sample(3),1);
+    assert.equal(sample(4*n+3),.25);
+    assert.equal(sample(8*n+3),.5);
+    assert.equal(sample(12*n+side/2-1),1);
+    assert.equal(sample(12*n+side/2),0);
+    const edge=sample(13*n+side/2);
+    assert.ok(edge>0&&edge<.5);
+  }
 });
 
 test('full previews reuse checked placed images within the drawing budget',async t=>{

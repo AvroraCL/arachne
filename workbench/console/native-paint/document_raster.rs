@@ -503,7 +503,7 @@ pub(crate) fn render_brush_preview(
     let raw = renderer.prepare_document(&input.image_document_id)?;
     let authored = embedded::layers(raw)?;
     let document = Document::deserialize(raw)?;
-    let layers = prepare_layers(authored, document.color_space)?;
+    let mut layers = prepare_layers(authored, document.color_space)?;
     let Some(index) = authored.iter().position(|layer| layer["id"] == layer_id) else {
         return Ok(Vec::new());
     };
@@ -548,26 +548,23 @@ pub(crate) fn render_brush_preview(
             (index == i || layers[i].active()).then_some(raw)
         }), document.color_space)?,
     };
-    let mut unmasked = active.clone();
-    unmasked["opacity"] = Value::from(1);
-    unmasked["maskEnabled"] = Value::Bool(false);
-    let unmasked = [unmasked];
-    let active_layer = prepare_layers(&unmasked, document.color_space)?;
+    // Send unattenuated ink and independent mask planes to the client.
+    // Override only the transient layer, never copy the authored stroke history.
+    let masked = layer.mask_enabled;
+    layers[index].opacity = 1.0;
+    layers[index].mask_enabled = false;
     let encode = |mask: Option<&DrawingMask>| {
         encode_brush_tile(&brush, mask, |plane, pixels| {
             let (authored, layers) = match plane {
                 BELOW => (&authored[..index], &layers[..index]),
                 ABOVE => (&authored[index + 1..], &layers[index + 1..]),
-                _ => (unmasked.as_slice(), active_layer.as_slice()),
+                _ => (&authored[index..=index], &layers[index..=index]),
             };
             canvas.composite(authored, layers, pixels)
         })
     };
-    if layer.mask_enabled {
-        let mut raw_mask = active.clone();
-        raw_mask["maskDensity"] = Value::from(1);
-        raw_mask["maskFeather"] = Value::from(0);
-        canvas.with_mask(&raw_mask, encode)
+    if masked {
+        canvas.with_mask_settings(active, 1.0, 0.0, encode)
     } else {
         encode(None)
     }
@@ -1165,6 +1162,14 @@ impl Canvas<'_> {
         paint: impl FnOnce(Option<&DrawingMask>) -> Result<T>,
     ) -> Result<T> {
         let density = raw["maskDensity"].as_f64().unwrap_or(1.0);
+        let feather = raw["maskFeather"].as_f64().unwrap_or(0.0);
+        self.with_mask_settings(raw, density, feather, paint)
+    }
+
+    fn with_mask_settings<T>(
+        &self, raw: &Value, density: f64, feather: f64,
+        paint: impl FnOnce(Option<&DrawingMask>) -> Result<T>,
+    ) -> Result<T> {
         if density == 0.0 {
             return paint(None);
         }
@@ -1200,7 +1205,7 @@ impl Canvas<'_> {
             gradient: None,
             base,
             density,
-            feather: raw["maskFeather"].as_f64().unwrap_or(0.0),
+            feather,
             transformed,
             warps,
         };
