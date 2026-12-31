@@ -21,6 +21,17 @@ await withUVBrowser(async({base,project,page,until})=>{
     await page.keyboard.press(k);
     if(expect!==undefined)assert.equal(await frame(),expect,k);
   };
+  // A scrub reuses static key rows. Escape restores the frame and removes
+  // the overlay before the next keyboard or pointer operation.
+  const ruler=await sheet.boundingBox(),scrubCursor=sheet.locator('..').locator('canvas.motion-playhead');
+  await page.mouse.move(ruler.x+ruler.width*.2,ruler.y+9);
+  await page.mouse.down();
+  await page.mouse.move(ruler.x+ruler.width*.6,ruler.y+9,{steps:4});
+  assert.notEqual(await frame(),1);
+  assert.equal(await scrubCursor.isVisible(),true);
+  await press('Escape',1);
+  await page.mouse.up();
+  assert.equal(await scrubCursor.isVisible(),false);
   await sheet.hover();await sheet.focus();
   const run=['ArrowDown','ArrowDown','ArrowUp','Shift+ArrowRight','Shift+ArrowLeft','ArrowRight','ArrowLeft'];
   const seen=[];

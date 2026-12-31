@@ -94,7 +94,8 @@ export function mountSheet(ctx,s,groups,showView){
       else s.changeKey({remove:true});
     }
   };
-  const selected=(t,n)=>s.selection.has(keyId(t,n))||s.selection.has(keyId(t,n,t.axis));
+  const selected=(t,n,axis=t.axis)=>s.selection.size>0&&
+    (s.selection.has(keyId(t,n))||axis!=null&&s.selection.has(keyId(t,n,axis)));
   const x=n=>left+(n-range.start)*span;
   const inverse=px=>Math.round(range.start+(px-left)/span);
   const anchorAt=px=>clamp((px-left)/(w-left),0,1);
@@ -398,7 +399,7 @@ export function mountSheet(ctx,s,groups,showView){
         }
       }
       const shift=drag?.value!=null?drag.value-drag.curve.initial:0;
-      keyDiamond(px,py,selected(t,k.frame)||s.selection.has(keyId(t,k.frame,component)),
+      keyDiamond(px,py,selected(t,k.frame,component),
         shift?y(k.values[component]+shift):py);
     }
   }
@@ -627,17 +628,24 @@ export function mountSheet(ctx,s,groups,showView){
     }
     commands.contextMenu?.(e,!!hit);
   };
+  // Live scrubs and their recorded gestures only change the playhead.
+  // Completion and cancellation still repaint the full timeline.
+  let scrubbing=false;
+  function scrub(frame){
+    scrubbing=true;
+    try{s.seek(frame);}finally{scrubbing=false;}
+  }
   function draw(reason){
     if((reason==='saving'||reason==='saved')&&range){status();return;}
     marks.sync();
     if(drag&&(reason==='escape'||changedTarget()))cancelDrag();
-    const playing=s.playing&&!drag;
-    if(playing&&reason==='frame'&&!cursor.hidden&&visible(s.frame)&&cursorScale===(devicePixelRatio||1)){
+    const movingCursor=s.playing&&!drag||scrubbing&&hover==null;
+    if(movingCursor&&reason==='frame'&&!cursor.hidden&&visible(s.frame)&&cursorScale===(devicePixelRatio||1)){
       moveCursor(s.frame);waves.cursor();status();return;
     }
     // Bézier handles move with the active frame. Other curves keep the
     // same paths, diamonds and hit targets until the next full redraw.
-    const layered=playing&&(!graph||!s.track()?.keys.some(k=>
+    const layered=movingCursor&&(!graph||!s.track()?.keys.some(k=>
       (valueMode?channelMode(k,component):k.interpolation)==='bezier'));
     cursor.hidden=true;
     labelsAt.length=0;
@@ -805,7 +813,7 @@ export function mountSheet(ctx,s,groups,showView){
     try{
       await play(i=>{
         const n=path[i][1],r=canvas.getBoundingClientRect();
-        s.seek(n);
+        scrub(n);
         return [r.left+x(n),r.top+top/2,n];
       });
       signal.throwIfAborted();issue();s.seek(path.at(-1)[1]);
@@ -855,7 +863,7 @@ export function mountSheet(ctx,s,groups,showView){
       s.setSelection(new Set());
       const frame=inverse(px);
       drag={pointer,before};
-      s.seek(frame);
+      scrub(frame);
       if(recordedGesture&&drag){drag.started=performance.now();drag.trace={path:[[0,s.frame]]};}
     }
   };
@@ -897,7 +905,7 @@ export function mountSheet(ctx,s,groups,showView){
     }
     else{
       const n=inverse(e.offsetX);
-      s.seek(n);
+      scrub(n);
       if(drag?.trace)traceTimeline(drag,s.frame);
     }
   };
