@@ -87,15 +87,17 @@ fn composite_spatial_rows(
     // Finish the blur before starting pointwise work. Rows can be cropped,
     // so pair whole strips of the canvas and the low-pass buffer by height.
     const MIN_PIXELS: usize = crate::mask::DOCUMENT_TILE_PIXELS;
-    if mask.is_none() && (transfer.is_some() || options.mode != NORMAL || options.clipped)
+    if (transfer.is_some() || options.mode != NORMAL || options.clipped)
         && blurred.len() >= 2 * MIN_PIXELS
     {
         let rows = MIN_PIXELS.div_ceil(width);
         let mut strips: Vec<_> = target.chunks_mut(row_width * rows)
             .zip(blurred.chunks(width * rows)).collect();
-        crate::pixel_bands::for_each_band(&mut strips, 1, |_, band| {
-            for (target, low) in band {
-                composite_spatial_strip(target, row_width, left, width, low, None, options, transfer);
+        crate::pixel_bands::for_each_band(&mut strips, 1, |first, band| {
+            for (index, (target, low)) in band.iter_mut().enumerate() {
+                let start = (first + index) * rows * width;
+                let coverage = mask.map(|values| &values[start..start + low.len()]);
+                composite_spatial_strip(target, row_width, left, width, low, coverage, options, transfer);
             }
         });
     } else {
@@ -300,20 +302,31 @@ pub(crate) fn apply_spatial_filter(
         composite_spatial_rows(canvas, width, left, crop_width, scratch, None, options, transfer.as_ref());
         return Ok(());
     };
-    let mut weights = Vec::new();
-    let strip = 32;
-    let mut ids = Vec::with_capacity(crop_width * strip.min(height));
-    for (tile, (target, blurred)) in canvas.chunks_mut(width * strip)
-        .zip(scratch.chunks(crop_width * strip)).enumerate()
+    // Replay the borrowed mask serially in its original 32-row order.
+    // Only immutable coverage enters parallel compositing. Limit the extra
+    // plane to 2 MiB and derive absolute pixel IDs from the cropped rows.
+    const STRIP: usize = 32;
+    let batch = if options.sharpen || options.mode != NORMAL || options.clipped {
+        (4 * crate::mask::DOCUMENT_TILE_PIXELS / crop_width / STRIP).max(1) * STRIP
+    } else {
+        STRIP
+    };
+    let mut weights = Vec::with_capacity(crop_width * batch.min(height));
+    for (tile, (target, blurred)) in canvas.chunks_mut(width * batch)
+        .zip(scratch.chunks(crop_width * batch)).enumerate()
     {
-        ids.clear();
-        let start = top + tile * strip;
-        for y in start..start + target.len() / width {
-            let first = (y * width + left) as isize;
-            ids.extend(first..first + crop_width as isize);
+        weights.resize(blurred.len(), 0.);
+        for (strip, coverage) in weights.chunks_mut(crop_width * STRIP).enumerate() {
+            let first = (top + tile * batch + strip * STRIP) * width + left;
+            // The cropped region is contained in the mask's canvas.
+            if width == crop_width {
+                unsafe { mask.read(|i| (first + i) as isize, coverage) };
+            } else {
+                let id = |i: usize| first + i + (i / crop_width) * (width - crop_width);
+                unsafe { mask.read(|i| id(i) as isize, coverage) };
+            }
         }
-        let coverage = unsafe { mask.weights(&ids, &mut weights) };
-        composite_spatial_rows(target, width, left, crop_width, blurred, Some(coverage), options, transfer.as_ref());
+        composite_spatial_rows(target, width, left, crop_width, blurred, Some(&weights), options, transfer.as_ref());
     }
     Ok(())
 }
@@ -456,13 +469,16 @@ fn cropped_sharpen_keeps_row_offsets_and_tail_pixels_across_bands() {
         .map(|i| [((i / width) % 29) as f32 / 60., 0.17, 0.26, 0.5])
         .collect();
     let transfer = WorkingTransfer::new("srgb");
-    composite_spatial_strip(
-        &mut expected, row_width, left, width, &blurred, None, &options, Some(&transfer),
-    );
-    composite_spatial_rows(
-        &mut pixels, row_width, left, width, &blurred, None, &options, Some(&transfer),
-    );
-    for (actual, reference) in pixels.iter().zip(expected) {
-        assert_eq!(actual.map(f32::to_bits), reference.map(f32::to_bits));
+    let coverage: Vec<_> = (0..width * height).map(|i| (i % 37) as f32 / 36.).collect();
+    for mask in [None, Some(coverage.as_slice())] {
+        composite_spatial_strip(
+            &mut expected, row_width, left, width, &blurred, mask, &options, Some(&transfer),
+        );
+        composite_spatial_rows(
+            &mut pixels, row_width, left, width, &blurred, mask, &options, Some(&transfer),
+        );
+        for (actual, reference) in pixels.iter().zip(&expected) {
+            assert_eq!(actual.map(f32::to_bits), reference.map(f32::to_bits));
+        }
     }
 }
