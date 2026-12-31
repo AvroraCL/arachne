@@ -126,13 +126,26 @@ export function mountSheet(ctx,s,groups,showView){
     range=frameWindow(s.clip,range,factor,anchor??position);
     hover=null;draw();
   }
+  let listClip,listTarget,hasTrack;
   function syncList(force){
-    const key=[s.document?.id,s.document?.revision,s.current.kind,s.current.target,query].join('|');
-    if(listKey===key&&!force)return;
+    const key=[s.document?.id,s.document?.revision,query].join('|');
+    const current=s.current,unchanged=listClip===s.clip&&listKey===key;
+    if(unchanged&&listTarget===current&&!force)return;
+    const authored=!!s.track();
+    // Changing between authored targets only moves the highlight. A target
+    // without a track adds a placeholder and still needs a full rebuild.
+    if(unchanged&&listTarget!==current&&hasTrack&&authored){
+      listTarget=current;
+      list.querySelector('.motion-track[aria-pressed=true]')?.setAttribute('aria-pressed',false);
+      const at=tracks.findIndex(t=>t.axis==null&&t.lane==null&&same(t,current));
+      list.children[at]?.querySelector('.motion-track')?.setAttribute('aria-pressed',true);
+      revealActive();
+      return;
+    }
     const old=list.scrollTop;
-    listKey=key;
+    listKey=key;listTarget=current;listClip=s.clip;hasTrack=authored;
     tracks=s.clip.tracks.slice();
-    if(!s.track()&&s.current.target)tracks.push({...s.current,keys:[]});
+    if(!authored&&s.current.target)tracks.push({...s.current,keys:[]});
     const title=t=>t.kind==='camera'?'摄像机':s.title(t);
     if(query)tracks=tracks.filter(matches);
     list.replaceChildren();
@@ -147,7 +160,7 @@ export function mountSheet(ctx,s,groups,showView){
       },open?'▾':'▸');
       line.append(fold);
       const b=action(labels[t.kind]+' · '+name,()=>{
-        if(!active)s.select(t.kind,t.target);
+        if(!same(t,s.current))s.select(t.kind,t.target);
         canvas.focus({preventScroll:true});
       },workspaceIcons[trackIcons[t.kind]]||opacityIcon);
       b.className='motion-track';b.dataset.kind=t.kind;b.setAttribute('aria-pressed',active);
@@ -169,7 +182,7 @@ export function mountSheet(ctx,s,groups,showView){
         const axis={...t,axis:i,keys:t.keys.filter(k=>hasChannel(k,i))};
         tracks.push(axis);
         const child=action(name+' · '+label,()=>{
-          if(!active)s.select(t.kind,t.target);
+          if(!same(t,s.current))s.select(t.kind,t.target);
           ctx.tools.querySelector('select[aria-label="曲线通道"]')?.dispatchEvent(new CustomEvent('motionaxis',{detail:i}));
           canvas.focus({preventScroll:true});
         });
@@ -179,6 +192,9 @@ export function mountSheet(ctx,s,groups,showView){
     }
     if(!tracks.length)list.append(el('div','motion-none',query?'没有匹配的通道':'请选择动画目标'));
     list.scrollTop=old;
+    revealActive();
+  }
+  function revealActive(){
     const active=list.querySelector('.motion-track[aria-pressed=true]')?.parentElement;
     if(active&&list.clientHeight){
       if(active.offsetTop<list.scrollTop)list.scrollTop=active.offsetTop;
