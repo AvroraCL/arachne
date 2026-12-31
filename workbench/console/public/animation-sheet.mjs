@@ -635,6 +635,33 @@ export function mountSheet(ctx,s,groups,showView){
     scrubbing=true;
     try{s.seek(frame);}finally{scrubbing=false;}
   }
+  // A pointer crossing a dense sheet can otherwise repaint tens of
+  // thousands of diamonds on every move. Keep the original paint order
+  // next to the playhead and on timelines with markers.
+  let guide,inlineGuide=false;
+  function positionGuide(){
+    const show=hover!=null&&!drag&&!s.playing&&visible(hover)&&hover!==s.frame;
+    const px=show?Math.round(x(hover)):0;
+    if(!show||points.length<8192||s.clip.markers?.length||!Number.isInteger(devicePixelRatio)||
+       px>=w||Math.abs(px-Math.round(x(s.frame)))<2){
+      if(guide)guide.hidden=true;
+      return show;
+    }
+    if(!guide){
+      guide=el('div','motion-guide');
+      guide.style.cssText='position:absolute;pointer-events:none;left:0;top:'+top+'px;width:1px;background:#ffffff44';
+      plot.append(guide);
+    }
+    guide.style.height=(h-top)+'px';
+    guide.style.transform='translateX('+px+'px)';
+    guide.hidden=false;
+    return false;
+  }
+  function setHover(n){
+    if(hover===n)return;
+    hover=n;
+    if(!s.playing&&(inlineGuide||positionGuide()))draw();
+  }
   function draw(reason){
     if((reason==='saving'||reason==='saved')&&range){status();return;}
     marks.sync();
@@ -709,7 +736,8 @@ export function mountSheet(ctx,s,groups,showView){
         keyDiamond(px,py,selected(t,k.frame));
       }
     });
-    if(hover!=null&&!drag&&!s.playing&&visible(hover)&&hover!==s.frame){
+    inlineGuide=positionGuide();
+    if(inlineGuide){
       const px=Math.round(x(hover))+.5;
       line(px,top,px,h,'#ffffff44');
     }
@@ -741,7 +769,6 @@ export function mountSheet(ctx,s,groups,showView){
     }
   };
   plot.onauxclick=e=>{if(e.button===1)e.preventDefault();};
-  const hit=(p,px,py)=>Math.hypot(px-p.px,py-p.py)<=8;
   function nearest(items,px,py){
     let best,distance=64;
     for(const p of items){
@@ -867,14 +894,14 @@ export function mountSheet(ctx,s,groups,showView){
       if(recordedGesture&&drag){drag.started=performance.now();drag.trace={path:[[0,s.frame]]};}
     }
   };
-  canvas.onpointerleave=()=>{pointerX=undefined;hover=null;if(!s.playing)draw();};
+  canvas.onpointerleave=()=>{pointerX=undefined;setHover(null);};
   canvas.onpointermove=e=>{
     pointerX=e.clientX;pointerY=e.clientY;
     if(!range||drag&&drag.pointer!==e.pointerId)return;
     if(!drag){
-      const n=inverse(e.offsetX);
-      canvas.style.cursor=points.some(p=>hit(p,e.offsetX,e.offsetY))?'grab':handles.some(p=>hit(p,e.offsetX,e.offsetY))?'ns-resize':'crosshair';
-      if(hover!==n){hover=n;if(!s.playing)draw();}
+      const px=e.offsetX,py=e.offsetY;
+      canvas.style.cursor=nearest(points,px,py)?'grab':nearest(handles,px,py)?'ns-resize':'crosshair';
+      setHover(inverse(px));
       return;
     }
     if(drag.strip){

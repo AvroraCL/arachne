@@ -156,7 +156,10 @@ await withTimeline(async({page,until,read,keys,initial,area,sheet,field,remove,f
 
 const motion=[1,41,81].map(frame=>({frame,interpolation:'linear',values:[frame/100,0,0,0,0,0,1,1,1]}));
 motion[0].curves={0:{mode:'bezier',right:[.3,.2]}};
-await withTimeline(async({area,view,axis,press,until,initial,read})=>{
+const dense=Array.from({length:8300},(_,i)=>({
+  frame:i+1,interpolation:'linear',values:[2,1,3,0,0,0,0,1,0,38,1,0]
+}));
+await withTimeline(async({area,view,axis,press,until,initial,read,page,sheet})=>{
   const cursor=area.locator('canvas.motion-playhead'),current=area.locator('[data-flow="timeline.frame"]');
   async function play(layered){
     await press('Space');
@@ -174,6 +177,18 @@ await withTimeline(async({area,view,axis,press,until,initial,read})=>{
   await play(false); // The X handle appears only on its key.
   await axis('位置 Y');await play(true);
   await view('插值曲线');await play(true);
+  // Home reveals the dense camera row outside the playback range.
+  await view('摄影表');await press('Home');
+  const guide=area.locator('.motion-guide'),r=await sheet.boundingBox();
+  const hover=u=>page.mouse.move(r.x+u*r.width,r.y+8);
+  await hover(.3);
+  assert.ok(await guide.isVisible());
+  const x=await guide.evaluate(el=>el.style.transform);
+  await hover(.7);
+  assert.notEqual(await guide.evaluate(el=>el.style.transform),x);
+  await page.mouse.down();assert.ok(await guide.isHidden());
+  await press('Escape');await page.mouse.up();
+  assert.equal(await current.inputValue(),'1');
   assert.equal((await read()).revision,initial.revision);
   console.log('PASS M-01 playback isolates the cursor on static curves and redraws component handles');
-},{tracks:[{kind:'object',target:'*',keys:motion}]});
+},{tracks:[{kind:'object',target:'*',keys:motion},{kind:'camera',target:'view',keys:dense}]});
