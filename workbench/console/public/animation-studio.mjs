@@ -275,10 +275,12 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
       if(!shape&&active.weightLocked)throw Error('请先解锁权重');
       s.stop();s.setBindingEdit(false);
       const v=view();
-      settings.error=s.error;
-      settings.preview=fn=>fn(items,mirrorBone());
+      // Follow live slider changes without retaining this rig on the shared settings.
+      const tools=Object.create(settings);
+      tools.error=s.error;
+      tools.preview=fn=>fn(items,mirrorBone());
       v.animationTools(null);if(shape)v.animationFrame(null);
-      try{brush=v.animationBrush(shape?active:{...active,...skin,object:source},shape,settings);show();}
+      try{brush=v.animationBrush(shape?active:{...active,...skin,object:source},shape,tools);show();}
       catch(e){s.preview();throw e;}
     }
     if(shape)row(act('绘制形态',beginPaint,true),act('清空笔触',()=>change({[data]:{}})));
