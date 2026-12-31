@@ -106,6 +106,47 @@ impl Preview {
         }
         Some(())
     }
+    // A timing drag separates a channel from its original row. Build the
+    // same per-component indices as prepare_track for this single query.
+    // Complete linear rows have no orbit or handle data coupled to a lane.
+    pub(crate) fn sparse_curve(
+        &mut self,
+        axis: usize,
+        count: u32,
+        first: f64,
+        last: f64,
+        masks: &[f64],
+    ) -> Option<Vec<u8>> {
+        let t = self.clip.tracks.first_mut()?;
+        if !t.packed_only
+            || !t.lanes.is_empty()
+            || t.keys.len() != masks.len()
+            || t.keys.iter().any(|k| k.interpolation != "linear")
+        {
+            return None;
+        }
+        let width = t.keys.first()?.values.len();
+        let mut lanes = vec![Vec::new(); width];
+        for (row, &value) in masks.iter().enumerate() {
+            let mask = value as u32;
+            if mask == 0 || mask >= 1 << width || value != mask as f64 {
+                return None;
+            }
+            for (i, lane) in lanes.iter_mut().enumerate() {
+                if mask & (1 << i) != 0 {
+                    lane.push(row);
+                }
+            }
+        }
+        t.lanes = lanes;
+        t.packed_only = false;
+        let result = self.curve(axis, count, first, last);
+        let t = &mut self.clip.tracks[0];
+        t.lanes = Vec::new();
+        t.packed_only = true;
+        result
+    }
+
     // Sample raw track values directly, without computing a full rig pose.
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn curve(&self, axis: usize, count: u32, first: f64, last: f64) -> Option<Vec<u8>> {

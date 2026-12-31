@@ -3798,10 +3798,26 @@ export function openMotionSampler(clip){
       }
       return !!kernel.slide_motion(state,rows.byteOffset,at);
     },
-    curve(axis,count,view){
+    curve(axis,count,view,keys){
       if(!state||!kernel.curve_window||!Number.isInteger(axis)||axis<0||axis>=12||
         !Number.isInteger(count)||count<2||count>4096||!Array.isArray(view)||view.length!==2||!view.every(Number.isFinite))return null;
-      const result=kernel.curve_window(state,axis,count,view[0],view[1]);
+      let result;
+      if(keys){
+        if(!kernel.sparse_curve_window)return null;
+        const masks=coordinates(keys.length);
+        for(let n=0;n<keys.length;n++){
+          const {channels,values}=keys[n];
+          let mask=0,last=-1;
+          if(channels){
+            for(const i of channels){
+              if(!Number.isInteger(i)||i<=last||i>=values.length)return null;
+              mask|=1<<i;last=i;
+            }
+          }else mask=(1<<values.length)-1;
+          masks[n]=mask;
+        }
+        result=kernel.sparse_curve_window(state,axis,count,view[0],view[1],masks.byteOffset,masks.length);
+      }else result=kernel.curve_window(state,axis,count,view[0],view[1]);
       return result?kernelReply(result,readProjectJSON):null;
     },
     bake(start,count){

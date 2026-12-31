@@ -1263,6 +1263,15 @@ mod wasm {
     }
 
     #[no_mangle]
+    pub unsafe extern "C" fn sparse_curve_window(
+        state: &mut Preview, axis: usize, count: u32, first: f64, last: f64,
+        pointer: *const f64, length: usize,
+    ) -> u64 {
+        let masks = unsafe { std::slice::from_raw_parts(pointer, length) };
+        state.sparse_curve(axis, count, first, last, masks).map_or(0, reply_bytes)
+    }
+
+    #[no_mangle]
     pub unsafe extern "C" fn bake_window(state: &Preview, start: u32, count: u32) -> u64 {
         match state.bake(start, count) {
             Ok(value) => reply_bytes(value),

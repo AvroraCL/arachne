@@ -130,12 +130,15 @@ export function graphTrackCurves(source,track,indices,count,view){
   if(indices.length===1&&keys.length>=512&&keys.length<=100001&&
     ['bone','shape','camera','object'].includes(track.kind)&&
     !track.path&&!track.route&&!track.limits&&!Object.keys(track.modifiers??{}).length&&
-    // Only frame, values and interpolation are representable by these rows.
-    keys.every(k=>k.interpolation==='linear'&&Object.keys(k).length===3)){
-    const sampler=openMotionSampler(motionData({...clip,tracks:[{...track,keys:[keys[0]]}]}));
+    // A timing edit can split one component off a whole key. Transport
+    // its sorted channel indices separately from the dense numeric values.
+    keys.every(k=>k.interpolation==='linear'&&Object.keys(k).length===(Array.isArray(k.channels)?4:3))){
+    const sparse=keys.some(k=>k.channels);
+    const {channels,...seed}=keys[0];
+    const sampler=openMotionSampler(motionData({...clip,tracks:[{...track,keys:[seed]}]}));
     try{
       if(sampler?.slide(clip.tracks,[0])){
-        const result=sampler.curve(indices[0],count,view);
+        const result=sampler.curve(indices[0],count,view,sparse?keys:null);
         if(result)return result;
       }
     }finally{sampler?.close();}

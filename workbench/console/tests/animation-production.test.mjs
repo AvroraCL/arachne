@@ -408,6 +408,14 @@ test('graph drags match authored curves for dense rows, constrained tracks and f
   compare(track,[0,1,2]);
   compare({...track,limits:[[-1,1],[-5,5],[-1,1]]});
   const replace=fields=>({...track,keys:track.keys.with(35,{...track.keys[35],...fields})});
+  // Time offsets split one channel off the row. Include a sparse seed,
+  // holes in the active lane and an axis with no samples at all.
+  const sparse={...track,rest:[0,1,2,3,4,5],keys:track.keys.map((k,i)=>
+    ({...k,channels:i%3?[0,1,3,4]:[0,2]}))};
+  compare(sparse);compare(sparse,[5]);
+  for(const channels of [[],[-1],[6],[2,1],[1,1],[1.5]]){
+    assert.throws(()=>graphTrackCurves(rig,replace({channels}),[1],851,view),/动画/);
+  }
   compare(replace({interpolation:'step',channels:[1]}));
   compare(replace({curves:{1:{mode:'bezier',right:[.25,8]}}}));
   compare({kind:'camera',target:'view',keys:track.keys.map(({frame:i})=>key(i,1,i/2,3,0,0,0,0,1,0,40,4,0))});
@@ -451,4 +459,20 @@ test('isolated inspector tracks keep the bound rig and IK ancestors without samp
     for(const frame of [1,3.5,25])
       assert.deepEqual(sampleAnimation(one,frame).find(bound),sampleAnimation(full,frame).find(bound));
   }
+});
+
+test('sparse graph sampling never changes the playback window',async()=>{
+  const {openMotionSampler}=await import('../public/uv-selection-geometry.mjs');
+  const track={kind:'bone',target:'R',keys:[1,10,20].map(n=>key(n,n*n,0,0,0,0,0))};
+  const sampler=openMotionSampler({...clip,tracks:[track]});
+  try{
+    const read=rows=>sampler.curve(0,20,[1,20],rows);
+    const dense=read(),rows=track.keys.with(1,{...track.keys[1],channels:[1]});
+    assert.equal(dense[0][9],100);
+    assert.equal(read(rows)[0][9],190);
+    assert.equal(read(rows.slice(1)),null);
+    assert.equal(read(rows.with(1,{...rows[1],channels:[]})),null);
+    assert.equal(sampler.curve(6,20,[1,20],rows),null);
+    assert.deepEqual(read(),dense);
+  }finally{sampler?.close();}
 });
