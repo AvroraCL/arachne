@@ -327,6 +327,12 @@ impl<'a> Rows<'a> {
         std::array::from_fn(|i| self.component.float(&row[i * stride..(i + 1) * stride], self.shape.normalized))
     }
 
+    /// Raw little-endian accessor values, excluding view padding and adjacent attributes.
+    pub(crate) fn packed(&self, component: Component) -> Option<&[u8]> {
+        (self.component == component && self.shape.stride == self.shape.columns * component.size())
+            .then_some(self.bytes)
+    }
+
     pub(crate) fn rows(&self) -> impl Iterator<Item = &[u8]> {
         self.bytes.chunks(self.shape.stride).map(|row| &row[..self.shape.columns * self.component.size()])
     }

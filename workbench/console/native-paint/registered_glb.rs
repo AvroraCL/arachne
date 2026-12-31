@@ -399,11 +399,27 @@ impl ValidPrimitive<'_> {
 
     pub(crate) fn hash_uv(&self, node: usize, digest: &mut Sha256) {
         digest.update((node as u32).to_le_bytes());
-        for index in self.vertex_order() {
-            digest.update((index as u32).to_le_bytes());
+        // Packed glTF data is already in the UV signature's little-endian format.
+        if let Some(bytes) = self.indices.as_ref().and_then(|rows| rows.packed(Component::U32)) {
+            digest.update(bytes);
+        } else if let Some(bytes) = self.indices.as_ref().and_then(|rows| rows.packed(Component::U16)) {
+            // Widen compact indices into a bounded buffer in their original order.
+            let mut block = [[0_u8; 4]; 256];
+            for chunk in bytes.chunks(2 * block.len()) {
+                for (dst, src) in block.iter_mut().zip(chunk.chunks_exact(2)) {
+                    dst[..2].copy_from_slice(src);
+                }
+                digest.update(&block.as_flattened()[..chunk.len() * 2]);
+            }
+        } else {
+            for index in self.vertex_order() {
+                digest.update((index as u32).to_le_bytes());
+            }
         }
         if let Some(uv) = &self.uv {
-            if uv.component == Component::F32 {
+            if let Some(bytes) = uv.packed(Component::F32) {
+                digest.update(bytes);
+            } else if uv.component == Component::F32 {
                 for row in uv.rows() {
                     digest.update(row);
                 }
@@ -511,6 +527,42 @@ pub fn registered_uv_matches(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn uv_signature_skips_padding_and_widens_partial_index_blocks() {
+        // Both encodings describe the same triangles, with padding around each accessor.
+        let indices: Vec<u32> = [2, 0, 1].repeat(87);
+        let uv = [-0.0_f32, 0.25, 1.0, 1.5, -0.5, 1.0];
+        let mut expected = Sha256::new();
+        expected.update(7_u32.to_le_bytes());
+        for &index in &indices { expected.update(index.to_le_bytes()); }
+        for value in uv { expected.update(value.to_le_bytes()); }
+        let expected = expected.finalize();
+
+        for (component, width, stride) in [(5125, 4, 8), (5123, 2, 8), (5125, 4, 12)] {
+            let mut bytes = vec![0; 36];
+            for row in uv.chunks_exact(2) {
+                bytes.extend(row.iter().flat_map(|v| v.to_le_bytes()));
+                bytes.resize(bytes.len() + stride - 8, 0xff);
+            }
+            let offset = bytes.len();
+            bytes.extend([0xff; 4]);
+            for index in &indices { bytes.extend(&index.to_le_bytes()[..width]); }
+            bytes.extend([0xff; 4]);
+            let directory: AccessorDirectory = serde_json::from_value(json!({
+                "bufferViews":[{"byteLength":36},{"byteOffset":36,"byteLength":3*stride,"byteStride":stride},
+                    {"byteOffset":offset,"byteLength":bytes.len()-offset}],
+                "accessors":[{"bufferView":0,"count":3,"type":"VEC3","componentType":5126},
+                    {"bufferView":1,"count":3,"type":"VEC2","componentType":5126},
+                    {"bufferView":2,"byteOffset":4,"count":indices.len(),"type":"SCALAR","componentType":component}]
+            })).unwrap();
+            let read = |i: usize, n| Rows::read(&bytes, &directory, &directory.accessors[i], n).unwrap();
+            let part = ValidPrimitive { positions: read(0, 3), indices: Some(read(2, 1)), uv: Some(read(1, 2)), normals: None };
+            let mut actual = Sha256::new();
+            part.hash_uv(7, &mut actual);
+            assert_eq!(actual.finalize(), expected);
+        }
+    }
 
     #[test]
     fn hash_interleaved_normalized_uvs_in_original_index_order() {
