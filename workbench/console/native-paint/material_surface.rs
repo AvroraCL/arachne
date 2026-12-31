@@ -715,21 +715,38 @@ pub struct SurfaceInput {
     pub(crate) components: usize,
 }
 
-fn write_surface<F>(
+fn write_surface<F: Copy>(
     inputs: &[SurfaceInput],
     pixels: &mut [MaybeUninit<F>],
     width: usize,
     write: impl Fn(&GraphSamples, usize, usize) -> F,
 ) {
-    let mut offset = 0;
-    for input in inputs {
-        for channel in 0..input.components {
-            let column = offset + channel;
-            for (row, pixel) in pixels.chunks_exact_mut(width).enumerate() {
-                pixel[column].write(write(&input.samples, row, channel));
+    if width == 0 {
+        return;
+    }
+    // The output is interleaved. Finish all channels of a small block
+    // while its cache lines are hot instead of revisiting a whole tile
+    // for every channel of the PBR surface.
+    const ROWS: usize = 256;
+    for (block, data) in pixels.chunks_mut(width.saturating_mul(ROWS)).enumerate() {
+        let first = block * ROWS;
+        let mut offset = 0;
+        for input in inputs {
+            for channel in 0..input.components {
+                let column = offset + channel;
+                if input.samples.row_stride == 0 {
+                    let value = write(&input.samples, 0, channel);
+                    for pixel in data.chunks_exact_mut(width) {
+                        pixel[column].write(value);
+                    }
+                } else {
+                    for (row, pixel) in data.chunks_exact_mut(width).enumerate() {
+                        pixel[column].write(write(&input.samples, first + row, channel));
+                    }
+                }
             }
+            offset += input.components;
         }
-        offset += input.components;
     }
 }
 
@@ -766,4 +783,49 @@ pub unsafe extern "C" fn arachne_material_surface_v1(
         }};
     }
     if wide { pack!(f64) } else { pack!(f32) }
+}
+
+#[test]
+fn terminal_surface_preserves_strided_and_broadcast_inputs_across_blocks() {
+    const COUNT: usize = 513;
+    let rgb: Vec<[f32; 3]> = (0..COUNT).map(|i| {
+        [i as f32 / 512., f32::NAN, 1.3]
+    }).collect();
+    let pairs: Vec<[f64; 2]> = (0..COUNT).map(|i| {
+        [-0.1, (i as f64 + 0.1875) / 513.]
+    }).collect();
+    let fixed = [3i64, -1];
+    let inputs = [
+        SurfaceInput {
+            samples: GraphSamples {
+                samples: rgb.as_ptr().cast(), row_stride: 12, channel_stride: 4, kind: 0,
+            },
+            components: 3,
+        },
+        SurfaceInput {
+            samples: GraphSamples {
+                samples: pairs.as_ptr().wrapping_add(COUNT - 1).cast(), row_stride: -16, channel_stride: 8, kind: 1,
+            },
+            components: 2,
+        },
+        SurfaceInput {
+            samples: GraphSamples {
+                samples: fixed.as_ptr().cast(), row_stride: 0, channel_stride: 8, kind: 2,
+            },
+            components: 2,
+        },
+    ];
+    let mut narrow = vec![[f32::NAN; 7]; COUNT];
+    let mut wide = vec![[f64::NAN; 7]; COUNT];
+    // The positive and negative strides each cover COUNT rows. The two
+    // broadcast channels share a single pair of aligned integer samples.
+    unsafe {
+        arachne_material_surface_v1(inputs.as_ptr(), inputs.len(), COUNT, 7, narrow.as_mut_ptr().cast(), false);
+        arachne_material_surface_v1(inputs.as_ptr(), inputs.len(), COUNT, 7, wide.as_mut_ptr().cast(), true);
+    }
+    for i in 0..COUNT {
+        let expected = [rgb[i][0] as f64, 0., 1., 0., pairs[COUNT - 1 - i][1], 1., 0.];
+        assert_eq!(wide[i], expected);
+        assert_eq!(narrow[i], expected.map(|v| v as f32));
+    }
 }
