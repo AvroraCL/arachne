@@ -471,7 +471,12 @@ pub(crate) fn prepare(json: &[u8], asset_root: &Path, out: &Path) -> Result<Prep
         composition,
         paint: archived_paint,
     };
-    let mut metadata = serde_json::to_vec(&manifest)?;
+    // The large raw fields are already sized. Avoid doubling a full clip
+    // buffer when the serializer appends the last few metadata fields.
+    let raw_size = manifest.paint.values().map(|v| v.get().len()).sum::<usize>()
+        + modeling.map_or(0, |v| v.get().len());
+    let mut metadata = Vec::with_capacity(raw_size.saturating_add(4096).min(64 * 1024 * 1024));
+    serde_json::to_writer(&mut metadata, &manifest)?;
     metadata.push(b'\n');
     if metadata.len() > 64 * 1024 * 1024 {
         return Err("可编辑工程清单超过 64 MiB，无法生成可恢复的 ZIP".into());

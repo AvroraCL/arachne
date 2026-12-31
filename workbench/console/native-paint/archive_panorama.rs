@@ -8,7 +8,7 @@ use serde_json::{
     Value,
 };
 use sha2::{Digest, Sha256};
-use std::{fs, io::Write, path::Path};
+use std::{borrow::Cow, fs, io::Write, path::Path};
 
 pub(crate) const MEMBER: &str = "editable/environment.rgbe";
 pub(crate) const SIZE: usize = 4096 * 2048 * 4;
@@ -17,33 +17,98 @@ const ERROR: &str = "工程包内 4K 全景图尺寸或格式无效";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub(crate) fn valid(bytes: &[u8]) -> bool {
-    bytes.len() == SIZE && bytes.chunks_exact(4).all(|pixel| pixel[3] <= 143)
+    bytes.len() == SIZE && valid_exponents(bytes)
+}
+
+fn valid_exponents(bytes: &[u8]) -> bool {
+    bytes.chunks_exact(4).all(|pixel| pixel[3] <= 143)
+}
+
+// The RGBE payload alone is 44.7 MB of JSON. Borrow it in standard
+// snapshots, but still accept escaped strings, missing fields and older skies.
+fn split_hdr(lighting: &RawValue) -> Result<Option<(Value, Cow<'_, str>)>> {
+    #[derive(serde::Deserialize)]
+    struct Lighting<'a> {
+        #[serde(borrow)]
+        world: World<'a>,
+        #[serde(flatten)]
+        fields: serde_json::Map<String, Value>,
+    }
+    #[derive(serde::Deserialize)]
+    struct World<'a> {
+        #[serde(borrow)]
+        hdr: &'a str,
+        #[serde(flatten)]
+        fields: serde_json::Map<String, Value>,
+    }
+
+    if let Ok(mut light) = serde_json::from_str::<Lighting>(lighting.get()) {
+        light
+            .fields
+            .insert("world".into(), Value::Object(light.world.fields));
+        return Ok(Some((
+            Value::Object(light.fields),
+            Cow::Borrowed(light.world.hdr),
+        )));
+    }
+    let mut light: Value = serde_json::from_str(lighting.get())?;
+    let Some(hdr) = light.pointer_mut("/world/hdr") else {
+        return Ok(None);
+    };
+    let Value::String(data) = hdr.take() else {
+        return Err(ERROR.into());
+    };
+    Ok(Some((light, Cow::Owned(data))))
+}
+
+// Each non-final chunk decodes to whole pixels without padding. Bound the
+// staging buffer rather than holding another full panorama in memory.
+fn decode_block(encoded: &[u8], bytes: &mut [u8]) -> Result<()> {
+    let n = STANDARD.decode_slice(encoded, bytes).map_err(|_| ERROR)?;
+    if n != bytes.len() || !valid_exponents(bytes) {
+        return Err(ERROR.into());
+    }
+    Ok(())
+}
+
+fn write_hdr(encoded: &[u8], mut out: impl Write) -> Result<String> {
+    const RGBE: usize = 192 * 1024;
+    if encoded.len() != ENCODED {
+        return Err(ERROR.into());
+    }
+    let mut buffer = vec![0; RGBE];
+    let mut remaining = SIZE;
+    let mut digest = Sha256::new();
+    for chunk in encoded.chunks(RGBE / 3 * 4) {
+        let bytes = &mut buffer[..remaining.min(RGBE)];
+        decode_block(chunk, bytes)?;
+        digest.update(&*bytes);
+        out.write_all(bytes)?;
+        remaining -= bytes.len();
+    }
+    Ok(digest_hex(digest.finalize()))
 }
 
 pub(crate) fn detach(lighting: &RawValue, out: &Path) -> Result<Option<(Box<RawValue>, String)>> {
     if lighting.get().len() < ENCODED {
         return Ok(None);
     }
-    let mut light: Value = serde_json::from_str(lighting.get())?;
-    let Some(hdr) = light.pointer_mut("/world/hdr") else {
+    let Some((mut light, encoded)) = split_hdr(lighting)? else {
         return Ok(None);
     };
-    let encoded = hdr.as_str().ok_or(ERROR)?;
     if encoded.len() < ENCODED {
         return Ok(None);
     }
     if encoded.len() != ENCODED {
         return Err(ERROR.into());
     }
-    let bytes = STANDARD.decode(encoded).map_err(|_| ERROR)?;
-    if !valid(&bytes) {
-        return Err(ERROR.into());
-    }
-    let digest = digest_hex(Sha256::digest(&bytes));
-    *hdr = json!({"rgbe":digest});
     let file = out.join(MEMBER);
     fs::create_dir_all(file.parent().ok_or(ERROR)?)?;
-    fs::File::create_new(file)?.write_all(&bytes)?;
+    let target = fs::File::create_new(&file)?;
+    let digest = write_hdr(encoded.as_bytes(), target).inspect_err(|_| {
+        let _ = fs::remove_file(&file);
+    })?;
+    light["world"]["hdr"] = json!({"rgbe":digest});
     Ok(Some((to_raw_value(&light)?, digest)))
 }
 
@@ -78,6 +143,42 @@ pub(crate) fn embed(lighting: &RawValue, bytes: &[u8]) -> Result<Box<RawValue>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn borrowed_hdr_and_escaped_legacy_sky_preserve_other_lighting() {
+        for (raw, borrow) in [
+            (r#"{"key":[3.5],"world":{"hdr":"a/b","rotation":2}}"#, true),
+            (
+                r#"{"key":[3.5],"world":{"rotation":2,"hdr":"a\/b"}}"#,
+                false,
+            ),
+        ] {
+            let (mut rest, hdr) = split_hdr(serde_json::from_str(raw).unwrap())
+                .unwrap()
+                .unwrap();
+            assert_eq!(matches!(&hdr, Cow::Borrowed(_)), borrow);
+            assert_eq!(hdr, "a/b");
+            rest["world"]["hdr"] = json!({"rgbe":"hash"});
+            assert_eq!(
+                rest,
+                json!({"key":[3.5],"world":{"rotation":2,"hdr":{"rgbe":"hash"}}})
+            );
+        }
+        assert!(split_hdr(serde_json::from_str("{}").unwrap())
+            .unwrap()
+            .is_none());
+        assert!(split_hdr(serde_json::from_str(r#"{"world":{"hdr":null}}"#).unwrap()).is_err());
+    }
+    #[test]
+    fn reject_short_and_malformed_sky_blocks_before_writing_them() {
+        assert!(write_hdr(b"AAAA", std::io::sink()).is_err());
+        assert!(decode_block(b"AAAAAP8=", &mut [0; 8]).is_err()); // premature padding
+        assert!(decode_block(b"AAAA/w==", &mut [0; 4]).is_err()); // exponent 255
+        assert!(decode_block(b"AAAAAA!!", &mut [0; 4]).is_err());
+        let mut pixel = [0; 4];
+        decode_block(b"AAECjw==", &mut pixel).unwrap();
+        assert_eq!(pixel, [0, 1, 2, 143]);
+    }
+
     #[test]
     fn only_explicit_schema_and_digest_are_accepted() {
         let mut manifest = json!({"paint":{"renderLighting":{"world":{"hdr":"legacy"}}}});
