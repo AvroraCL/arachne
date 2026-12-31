@@ -1594,18 +1594,21 @@ export function createPaintModeling(report, project = {}) {
     gizmo.setScaleSnap(enabled?snap.scale:null);
   }
 
-  function deformationInput(){
+  function deformationInput(kind){
     root.updateMatrixWorld(true);
     const primitives=editMeshes().map(mesh=>({
       owner:ownerOf(mesh),mesh:mesh.userData.modelingMesh,object:mesh,geometry:mesh.geometry,
       topology:mesh.userData.wire?wireDeformation(mesh):meshTopology(mesh)
     }));
     if(!primitives.length||!selected.size)throw Error('请先选择可见网格元素');
-    const seeds=Array.from(selected.values(),({mesh,indices})=>({mesh:mesh.userData.modelingMesh,indices}));
+    // Only edge slide consumes pairs. Other deformations and smoothing
+    // use the set of selected vertices, including material seam aliases.
+    const rows=kind==='edgeSlide'?selected.values():selected.vertexRuns();
+    const seeds=Array.from(rows,({mesh,indices})=>({mesh:mesh.userData.modelingMesh,indices}));
     return {primitives,seeds};
   }
   function deformation(kind,origins,center){
-    return createDeformation({context,...deformationInput(),mode:kind,origins,center,edit:editMeshGeometry,release:releaseMeshGeometry});
+    return createDeformation({context,...deformationInput(kind),mode:kind,origins,center,edit:editMeshGeometry,release:releaseMeshGeometry});
   }
   function commitDeformation(step){
     if(!step)return;
