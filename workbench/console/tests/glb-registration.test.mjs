@@ -245,9 +245,9 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
   // Rebuild from a portable registration with no cached surface and no
   // Python runtime. The report must cover the actual output files.
   const cache=path.join(temp,'冷启动表面'),config=cache+'.json';
-  const rebuild=(modelSha256)=>{
+  const rebuild=(modelSha256,out=cache,projection)=>{
     fs.writeFileSync(config,JSON.stringify({
-      out:cache,model:baseline,modelSha256,modelFingerprint:null,modeling:null,
+      out,model:baseline,modelSha256,modelFingerprint:null,modeling:null,projection,
       source:{format:'glb',reviewSource:baseline,files:{[baseline]:meta.source_sha256},material:meta.material,
         bundle:path.join(cache,'guides'),cacheRun:path.join(cache,'cache'),uvSha256:meta.uv_before}
     }));
@@ -269,6 +269,24 @@ test('native GLB registration preserves embedded data, selects drawable UVs and 
   const geometry=json(path.join(cache,'cache'),'geometry_report');
   assert.equal(geometry.uv_before_sha256,meta.uv_before);
   assert.equal(geometry.triangles,1);
+  // Only the material-independent projection can be borrowed. A damaged
+  // sibling must force a clean rebuild, never a partial or stale report.
+  const sibling=path.join(temp,'同一轮投影');
+  const shared=rebuild(meta.source_sha256,sibling,{folder:cache,report});
+  assert.equal(shared.status,0,shared.stderr);
+  assert.match(shared.stdout,/复用本次烘焙已核验的投影/);
+  assert.deepEqual(json(sibling,'report'),report);
+  const receiver=path.join(sibling,'guides','top','receiver.png');
+  fs.writeFileSync(receiver,'damaged');
+  assert.equal(sha(fs.readFileSync(path.join(cache,'guides','top','receiver.png'))),report.files['guides/top/receiver.png']);
+  const recovery=path.join(temp,'重新生成投影');
+  const recomputed=rebuild(meta.source_sha256,recovery,{folder:sibling,report});
+  assert.equal(recomputed.status,0,recomputed.stderr);
+  assert.doesNotMatch(recomputed.stdout,/复用本次烘焙已核验的投影/);
+  assert.deepEqual(json(recovery,'report'),report);
+  assert.equal(sha(fs.readFileSync(path.join(recovery,'guides','top','receiver.png'))),report.files['guides/top/receiver.png']);
+  assert.ok(!fs.readdirSync(recovery).some(name=>name.startsWith('projection-')));
+
   const damaged=Buffer.from(registered);
   const imageView=scene.bufferViews[scene.images[0].bufferView];
   damaged[jsonEnd+8+imageView.byteOffset+imageView.byteLength-1]^=1;

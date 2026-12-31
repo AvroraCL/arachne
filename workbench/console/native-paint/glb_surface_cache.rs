@@ -1,5 +1,6 @@
 //! Rebuild the registered model's original UV, adjacency and guide caches.
 
+mod projection;
 use crate::document_png::encode;
 use crate::glb_binary::Rows;
 use crate::glb_registration::{Hierarchy, Replay};
@@ -26,6 +27,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Uv = [[f64; 2]; 3];
 pub(crate) const ATLAS: usize = 4096;
 const GUIDE: usize = 512;
+const GUIDE_IMAGES: [&str; 5] = ["silhouette", "facing", "protected", "receiver", "layout_guide"];
 const CHANGED: &str = "原模型或登记 GLB 指纹变化";
 
 #[derive(Deserialize)]
@@ -37,6 +39,7 @@ struct Config {
     model_fingerprint: Option<String>,
     model: PathBuf,
     model_sha256: String,
+    projection: Option<projection::Projection>,
 }
 
 #[derive(Deserialize)]
@@ -375,7 +378,7 @@ fn guides(
     let raster = registration_guides::rasterize(&surface.positions, &surface.shading, &surface.normals,
         &surface.protected, &surface.valid, &camera, GUIDE)?;
     fs::create_dir(output)?;
-    for (name, pixels) in ["silhouette", "facing", "protected", "receiver", "layout_guide"]
+    for (name, pixels) in GUIDE_IMAGES
         .into_iter().zip(raster.images.chunks_exact(GUIDE * GUIDE))
     {
         let mut info = png::Info::with_size(GUIDE as u32, GUIDE as u32);
@@ -463,7 +466,10 @@ fn outside_base_page(surface: &Surface, selected: i32) -> bool {
     found
 }
 
-fn build(output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Option<Modeling>) -> Result<()> {
+fn build(
+    output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Option<Modeling>,
+    projection: Option<(&projection::Projection, &str)>,
+) -> Result<()> {
     let (registration, uv) = if source.format.as_deref() == Some("glb") {
         let registration: Registration = read_json(&source.review_source.with_file_name("registration.json"))?;
         let uv = model.uv_digest()?;
@@ -484,15 +490,24 @@ fn build(output: &Path, source: &Source, model: &RegisteredGlb<'_>, modeling: Op
     let cache = output.join("cache");
     let guide = output.join("guides");
     let mapping = cache.join("mapping");
-    fs::create_dir_all(&mapping)?;
-    fs::create_dir(&guide)?;
-    write_json(&cache.join("resolved_config.json"), registration.settings)?;
-    write_json(&guide.join("cameras.json"), registration.cameras)?;
-    write_surfaces(&guide, &surface)?;
-
     let receivers = Receivers::from_surface(&surface);
     let count = receivers.points.len();
-    let visible = write_projections(&mapping, &guide, &settings, &cameras, &surface, &receivers)?;
+    let shared = projection.and_then(|(previous, sha)| {
+        previous.stage(output, sha, &registration, &settings, &uv, count).ok()
+    });
+    let visible = if let Some((staged, visible)) = shared {
+        stage("复用本次烘焙已核验的投影与遮挡")?;
+        fs::rename(staged.0.join("cache"), &cache)?;
+        fs::rename(staged.0.join("guides"), &guide)?;
+        visible
+    } else {
+        fs::create_dir_all(&mapping)?;
+        fs::create_dir(&guide)?;
+        write_json(&cache.join("resolved_config.json"), registration.settings)?;
+        write_json(&guide.join("cameras.json"), registration.cameras)?;
+        write_surfaces(&guide, &surface)?;
+        write_projections(&mapping, &guide, &settings, &cameras, &surface, &receivers)?
+    };
     stage("栅格化原 UV 并核对保护区")?;
     let selected = labels.get(source.material.as_str()).copied().unwrap_or(-1);
     let selection = receivers.selection(selected);
@@ -589,7 +604,12 @@ pub fn rebuild_glb_surface(config_path: &Path) -> Result<()> {
             Err(TryLockError::Error(error)) => return Err(error.into()),
         }
         let work = StageDir::create(&config.out, "surface-")?;
-        build(&work.0, &config.source, model, config.modeling)?;
+        let projection = config.projection.as_ref().filter(|_| {
+            config.modeling.is_none() && config.model_fingerprint.is_none()
+                && config.source.format.as_deref() == Some("glb")
+                && config.model_sha256 == *expected
+        }).map(|p| (p, config.model_sha256.as_str()));
+        build(&work.0, &config.source, model, config.modeling, projection)?;
         Ok((lock, work))
     })?;
     let mut files = BTreeMap::new();

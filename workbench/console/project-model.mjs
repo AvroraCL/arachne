@@ -111,7 +111,7 @@ export async function preparePaintGeometry(doc,options={}){
   }));
   return {...current,surfaceSources};
 }
-export async function prepareModelGeometry(doc,{signal,frozen=false}={}){
+export async function prepareModelGeometry(doc,{signal,frozen=false,projectionBatch}={}){
   if(signal?.aborted)return waitForGeometry(Promise.resolve(),signal);
   const ready=await waitForGeometry(modelGeometry(doc),signal);
   if(signal?.aborted)return waitForGeometry(Promise.resolve(),signal);
@@ -134,8 +134,10 @@ export async function prepareModelGeometry(doc,{signal,frozen=false}={}){
     const model=await registeredViewportModel(doc,{signal:owner});
     if(doc.modeling&&model.sha256!==doc.modeling.modelSha256)
       throw Error('工程建模绑定与登记模型不一致');
+    const batch=!ready.fingerprint&&doc.source.format==='glb'?projectionBatch:undefined;
+    const projection=batch?.get(model.sha256);
     const cfg=await prepareModelBuild(DATA,{source:baseline?.source||doc.source,modeling:ready.fingerprint?doc.modeling:null,out:ready.folder,modelFingerprint:ready.fingerprint,
-      model:model.file,modelSha256:model.sha256});
+      model:model.file,modelSha256:model.sha256,projection});
     if(owner.aborted){
       fs.rmSync(cfg,{force:true});
       owner.throwIfAborted();
@@ -162,6 +164,8 @@ export async function prepareModelGeometry(doc,{signal,frozen=false}={}){
           const result=await modelGeometry(doc,{checkBuiltCache:true});
           if(result.status!=='ready')throw Error(result.error||'模型表面准备未完成');
           update('complete');
+          // Only a freshly produced and verified result can seed this batch.
+          if(batch&&result.report)batch.set(model.sha256,{folder:ready.folder,report:result.report});
           resolve(result);
         }
         catch(error){reject(error);}

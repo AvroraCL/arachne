@@ -2935,6 +2935,9 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
     const sets=draft?[]:Object.keys(doc.paint.textureSets??{}).filter(name=>!hidden.has(name));
     const total=sets.length+Number(!hidden.has(doc.source.material));
     const reusedTextureSets=[];
+    // A verified projection is shareable only during this bake. Each material
+    // still builds its own surface, masks, report and publishable cache.
+    const projectionBatch=total>1?new Map():undefined;
     let completed=0;
     const bakeProgress=()=>({phase:'bake',completed,total});
     async function bakeStack(scoped,output,key){
@@ -2949,7 +2952,7 @@ export async function runPaintJob(j,doc,{renderExtension,stage,update,runProcess
         if(scoped===doc)update(j,{reusedPaintBake:{jobId:cached.id,revision:cached.revision}});
         return cached.report;
       }
-      const geometry=await preparePaintGeometry(scoped,{signal,frozen:true});
+      const geometry=await preparePaintGeometry(scoped,{signal,frozen:true,projectionBatch});
       const compose={...paintInput(scoped,scopeBinding),source:geometry.source,surfaceSources:geometry.surfaceSources,
         out:output,draft,bakeFingerprint:fingerprint};
       const bakeStage=(draft?'生成 1K 试算':'合成八通道并写回原 UV')+' · '+name;

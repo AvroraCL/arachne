@@ -20,6 +20,8 @@ struct Request {
     model: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     model_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    projection: Option<Box<RawValue>>,
 }
 
 fn prepare(data: &Path, request: Request) -> Result<PathBuf> {
