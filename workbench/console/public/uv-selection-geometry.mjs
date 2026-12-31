@@ -2839,7 +2839,8 @@ export const checkModelGeometryReport=(bytes,fingerprint,sourceSha256)=>
 
 export function recoverModelStepsGeometry(raw,objects,meshes){
   if(raw==null)return [];
-  return projectJSON('recover_model_steps',{objects,meshes},encoder.encode(raw));
+  const filtered=projectJSON('recover_model_steps',{objects,meshes,reuse:typeof raw==='string'},encoder.encode(raw));
+  return filtered??JSON.parse(raw);
 }
 
 export async function inspectObj(file){

@@ -281,15 +281,36 @@ test('ambiguous or repeated viewport targets cannot diverge from native geometry
   }
 });
 
+test('vertex validation distinguishes dense picks and sparse safe IDs at the target limit',()=>{
+  const targets=Array.from({length:4096},(_,id)=>({id}));
+  const state={version:1,binding:'a'.repeat(32),modelSha256:'b'.repeat(64),steps:[{matrix,targets}]};
+  const valid=()=>validateModelState(state,{pendingBinding:true});
+  const sparse=Number.MAX_SAFE_INTEGER;
+  targets[0]={mesh:0,vertices:[2,0,1]};
+  targets[1]={mesh:1,vertices:[1,sparse,0]};
+  assert.equal(valid(),state);
+  for(const [index,value] of [[0,2],[1,sparse]]){
+    targets[index].vertices.push(value);
+    assert.throws(valid,/绑定/);
+    targets[index].vertices.pop();
+  }
+  targets.push({id:4096});
+  assert.throws(valid,/绑定/);
+});
+
 test('browser draft recovery retains valid step order and drops stale scene bindings',()=>{
   const object={matrix,targets:[{id:7}]};
   const mesh={matrix,targets:[{mesh:'0',vertices:[2]}]};
   const absolute={type:'vertexPositions',targets:[{mesh:0,vertices:[0],positions:[.3,0,0]}]};
+  const complete=[object,mesh,{...absolute,label:'草稿🧩'}];
+  assert.deepEqual(recoverModelStepsGeometry(JSON.stringify(complete),[7],[3]),complete);
   const stale={matrix,targets:[{id:99,mesh:0,vertices:[1]}]};
   const outOfRange={matrix,targets:[{mesh:0,vertices:[3]}]};
   const truncatedAbsolute={type:'vertexPositions',targets:[{mesh:0,vertices:[1],positions:[1,2]}]};
   assert.deepEqual(recoverModelStepsGeometry(JSON.stringify([object,stale,mesh,outOfRange,absolute,truncatedAbsolute,null]),[7],[3]),
     [object,mesh,absolute]);
+  const mixed={matrix,targets:[...mesh.targets,...outOfRange.targets,...object.targets]};
+  assert.deepEqual(recoverModelStepsGeometry(JSON.stringify([mixed,object]),[7],[3]),[object]);
   assert.deepEqual(recoverModelStepsGeometry('[{"matrix":',[7],[3]),[]);
 });
 

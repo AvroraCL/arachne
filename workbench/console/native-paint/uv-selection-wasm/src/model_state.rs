@@ -3,7 +3,10 @@
 #[path = "../../model_history_digest.rs"]
 mod model_history_digest;
 
-use serde::Deserialize;
+use serde::{
+    de::{SeqAccess, Visitor},
+    Deserialize, Deserializer,
+};
 use serde_json::value::RawValue;
 use std::{
     borrow::Cow,
@@ -82,14 +85,52 @@ fn target_vertices(target: &Record<'_>, absolute: bool) -> Option<Option<Vec<u64
     Some(vertices)
 }
 
-fn viewport_targets(raw: &RawValue, absolute: bool) -> Option<()> {
-    let targets = bounded_list(raw, 4096)?;
-    if targets.is_empty() {
-        return None;
+// Stream target maps so we only keep one live and don't scan the large
+// vertex and position arrays an extra time to collect raw target slices.
+fn visit_targets<'a>(
+    raw: &'a RawValue,
+    limit: usize,
+    visit: impl FnMut(Record<'a>) -> Option<()>,
+) -> Option<()> {
+    struct Targets<F>(usize, F);
+    impl<'de, F: FnMut(Record<'de>) -> Option<()>> Visitor<'de> for Targets<F> {
+        type Value = Option<()>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a nonempty list of model targets")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(mut self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut count = 0;
+            while let Some(target) = seq.next_element::<Record>()? {
+                count += 1;
+                if count > self.0 || (self.1)(target).is_none() {
+                    return Ok(None);
+                }
+            }
+            Ok((count != 0).then_some(()))
+        }
     }
+    serde_json::Deserializer::from_str(raw.get())
+        .deserialize_seq(Targets(limit, visit))
+        .ok()?
+}
+
+fn unique_vertices(vertices: Vec<u64>) -> bool {
+    let count = vertices.len();
+    // Bound memory by the pick count even for sparse, 53-bit legacy IDs.
+    if vertices.iter().all(|&v| v < count as u64) {
+        let mut seen = vec![false; count];
+        vertices
+            .iter()
+            .all(|&v| !std::mem::replace(&mut seen[v as usize], true))
+    } else {
+        vertices.into_iter().collect::<HashSet<_>>().len() == count
+    }
+}
+
+fn viewport_targets(raw: &RawValue, absolute: bool) -> Option<()> {
     let mut used = HashSet::new();
-    for raw in targets {
-        let target: Record = parse(raw)?;
+    visit_targets(raw, 4096, |target| {
         let vertices = target_vertices(&target, absolute)?;
         if let Some(id) = target.get("id") {
             if absolute || target.len() != 1 || !used.insert((true, safe_id(id)?)) {
@@ -99,32 +140,23 @@ fn viewport_targets(raw: &RawValue, absolute: bool) -> Option<()> {
             let fields = if absolute { 3 } else { 2 };
             let mesh = safe_id(target.get("mesh")?)?;
             let vertices = vertices?;
-            let count = vertices.len();
-            if target.len() != fields
-                || !used.insert((false, mesh))
-                || vertices.into_iter().collect::<HashSet<_>>().len() != count
-            {
+            if target.len() != fields || !used.insert((false, mesh)) || !unique_vertices(vertices) {
                 return None;
             }
         }
-    }
-    Some(())
+        Some(())
+    })
 }
 
 fn native_targets(raw: &RawValue, absolute: bool) -> Option<()> {
-    let targets = bounded_list(raw, 4096)?;
-    if targets.is_empty() {
-        return None;
-    }
-    for raw in targets {
-        let target: Record = parse(raw)?;
+    visit_targets(raw, 4096, |target| {
         let label: Cow<'_, str> = parse(target.get("object")?)?;
         if label.is_empty() || label.encode_utf16().count() > 256 {
             return None;
         }
         target_vertices(&target, absolute)?;
-    }
-    Some(())
+        Some(())
+    })
 }
 
 fn step(view: &RawValue, native: Option<&RawValue>, version: u8) -> Option<()> {
@@ -198,6 +230,8 @@ pub(super) fn validate(bytes: &[u8], pending_binding: bool) -> bool {
 
 #[derive(Deserialize)]
 struct RecoveryBinding {
+    #[serde(default)]
+    reuse: bool,
     objects: HashSet<u64>,
     meshes: Vec<usize>,
 }
@@ -219,8 +253,7 @@ fn mesh_index(raw: &RawValue) -> Option<usize> {
 }
 
 impl RecoveryBinding {
-    fn target(&self, raw: &RawValue, absolute: bool) -> Option<()> {
-        let target: Record = parse(raw)?;
+    fn target(&self, target: Record<'_>, absolute: bool) -> Option<()> {
         if !absolute {
             if let Some(id) = target.get("id") {
                 return self.objects.contains(&legacy_id(id)?).then_some(());
@@ -257,26 +290,22 @@ impl RecoveryBinding {
                 return None;
             }
         }
-        let targets: Vec<&RawValue> = parse(step.get("targets")?)?;
-        if targets.is_empty() {
-            return None;
-        }
-        for target in targets {
-            self.target(target, absolute)?;
-        }
-        Some(())
+        visit_targets(step.get("targets")?, usize::MAX, |target| {
+            self.target(target, absolute)
+        })
     }
 }
 
-pub(super) fn recover<'a>(binding: &[u8], draft: &'a [u8]) -> Vec<&'a RawValue> {
+// An opt-in null reply lets the viewport parse its original string only when
+// every step survived validation. Old callers still receive the full array.
+pub(super) fn recover<'a>(binding: &[u8], draft: &'a [u8]) -> Option<Vec<&'a RawValue>> {
     let Ok(binding) = serde_json::from_slice::<RecoveryBinding>(binding) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
-    let Ok(steps) = serde_json::from_slice::<Vec<&RawValue>>(draft) else {
-        return Vec::new();
+    let Ok(mut steps) = serde_json::from_slice::<Vec<&RawValue>>(draft) else {
+        return Some(Vec::new());
     };
-    steps
-        .into_iter()
-        .filter(|step| binding.step(step).is_some())
-        .collect()
+    let count = steps.len();
+    steps.retain(|step| binding.step(step).is_some());
+    (!binding.reuse || count != steps.len()).then_some(steps)
 }
