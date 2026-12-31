@@ -483,6 +483,43 @@ impl TileCoordinates<'_> {
     }
 }
 
+// A proxy atlas is already sampled in tile order. Convert just the
+// current block, skipping blank runs without allocating a full f64 mask.
+fn visit_atlas_mask(bytes: &[u8], mut visit: impl FnMut(usize, &mut [f64])) {
+    const BLOCK: usize = 256;
+    let mut values = [0.; BLOCK];
+    for (index, chunk) in bytes.chunks(BLOCK).enumerate() {
+        if chunk == &[0; BLOCK][..chunk.len()] { continue; }
+        let weights = &mut values[..chunk.len()];
+        for (dst, &byte) in weights.iter_mut().zip(chunk) {
+            *dst = f64::from(crate::color_pixels::LINEAR_BYTES[byte as usize]);
+        }
+        visit(index * BLOCK, weights);
+    }
+}
+
+#[test]
+fn proxy_mask_preserves_sampled_values_across_empty_spans() {
+    let mut bytes = vec![0; 1031];
+    for (i, byte) in bytes.iter_mut().enumerate().skip(256).take(256) {
+        *byte = i as u8;
+    }
+    bytes[1030] = 73;
+    let mut output = vec![0.; bytes.len()];
+    let mut visits = Vec::new();
+    visit_atlas_mask(&bytes, |start, values| {
+        visits.push(start);
+        for (dst, &value) in output[start..].iter_mut().zip(values.iter()) {
+            *dst = value * 0.69;
+        }
+        values.fill(-1.);
+    });
+    assert_eq!(visits, [256, 1024]);
+    for (actual, byte) in output.into_iter().zip(bytes) {
+        assert_eq!(actual, 0.69 * f64::from(crate::color_pixels::LINEAR_BYTES[byte as usize]));
+    }
+}
+
 impl Layer {
     fn inspect(
         &self, tile: &TileCoordinates<'_>, ids: &[isize], uv: Option<MaterialUv<'_>>,
@@ -837,21 +874,28 @@ impl Layer {
             );
         }
         // No spatial effect or per-pixel ink can read across these spans.
-        if tile.grid && matches!(tile.side, 4096 | 8192) && self.layout.mask.is_none()
-            && self.geometry.is_none() && self.graph.is_none() && !self.has_mask_operations()
-            && !fills.iter().any(Fill::has_map)
+        if tile.grid && self.layout.mask.is_none() && self.geometry.is_none()
+            && self.graph.is_none() && !self.has_mask_operations() && !fills.iter().any(Fill::has_map)
         {
-            if let Some(mask) = self.mask.as_ref().filter(|m| m.atlas_mask().is_none()) {
+            if let Some(mask) = &self.mask {
+                let blend = |start: usize, weights: &mut [f64]| {
+                    let ids = &tile.ids[start..start + weights.len()];
+                    if self.opacity != 1. {
+                        for v in weights.iter_mut() { *v *= self.opacity; }
+                    }
+                    for fill in fills { fill.apply_constant(result, ids, weights); }
+                };
+                if let Some(bytes) = mask.atlas_mask() {
+                    let span = tile.start..tile.start + tile.ids.len();
+                    visit_atlas_mask(&bytes[span], blend);
+                    return Ok(());
+                }
                 let (bytes, size) = mask.bytes();
-                if size == [tile.side; 2] && crate::sampling::visit_grid_mask(
-                    bytes, tile.side, tile.uv, true, |start, weights| {
-                        let ids = &tile.ids[start..start + weights.len()];
-                        if self.opacity != 1. {
-                            for v in weights.iter_mut() { *v *= self.opacity; }
-                        }
-                        for fill in fills { fill.apply_constant(result, ids, weights); }
-                    },
-                ).is_some() { return Ok(()); }
+                if matches!(tile.side, 4096 | 8192) && size == [tile.side; 2]
+                    && crate::sampling::visit_grid_mask(bytes, tile.side, tile.uv, true, blend).is_some()
+                {
+                    return Ok(());
+                }
             }
         }
         // A single hard rectangle on black has no contribution outside its

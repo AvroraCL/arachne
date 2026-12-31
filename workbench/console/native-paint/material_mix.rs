@@ -416,15 +416,31 @@ pub(crate) fn finish_live<const STRIDE: usize>(
     // their original atlas cells. Fill them here and flip the rows for HTTP.
     let half = height / 2;
     let (lower, upper) = pixels.split_at_mut(half * width);
-    let mut upper = upper.rchunks_exact_mut(width);
-    for (y, (a, b)) in lower.chunks_exact_mut(width).zip(&mut upper).enumerate() {
-        flags(a, y);
-        flags(b, height - y - 1);
-        a.swap_with_slice(b);
+    let (center, upper) = upper.split_at_mut((height % 2) * width);
+    if !center.is_empty() { flags(center, half); }
+    let flip = |start: usize, lower: &mut [[u8; STRIDE]], upper: &mut [[u8; STRIDE]]| {
+        for (row, (a, b)) in lower.chunks_exact_mut(width).zip(upper.rchunks_exact_mut(width)).enumerate() {
+            let y = start + row;
+            flags(a, y);
+            flags(b, height - y - 1);
+            a.swap_with_slice(b);
+        }
+    };
+    // Pair opposite ends before splitting the work. The partial last strip
+    // is next to the center on both sides, even for odd heights.
+    const MIN_PAIRS: usize = crate::mask::DOCUMENT_TILE_PIXELS;
+    if lower.len() < 2 * MIN_PAIRS {
+        flip(0, lower, upper);
+        return;
     }
-    if let Some(center) = upper.next() {
-        flags(center, half);
-    }
+    let rows = MIN_PAIRS.div_ceil(width);
+    let mut strips: Vec<_> = lower.chunks_mut(rows * width)
+        .zip(upper.rchunks_mut(rows * width)).collect();
+    crate::pixel_bands::for_each_band(&mut strips, 1, |first, band| {
+        for (i, (a, b)) in band.iter_mut().enumerate() {
+            flip((first + i) * rows, a, b);
+        }
+    });
 }
 
 #[test]
@@ -450,6 +466,7 @@ fn live_status_preserves_priority_and_orientation_for_both_layouts() {
     }
     check::<6>(37, 4);
     check::<15>(32, 5);
+    check::<15>(797, 701);
 }
 
 /// # Safety
