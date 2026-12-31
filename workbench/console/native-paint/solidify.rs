@@ -1,9 +1,6 @@
 // Angle-weighted vertex offsets and oriented boundary edges, shared across material slots.
 use serde::Deserialize;
-use std::{
-    collections::BTreeMap,
-    io::{Read, Write},
-};
+use std::io::{BufReader, Read, Write};
 #[derive(Deserialize)]
 struct Input {
     points: Vec<[f64; 3]>,
@@ -52,17 +49,30 @@ pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::erro
         faces,
         distance,
         legacy,
-    } = serde_json::from_reader(input)?;
+    } = serde_json::from_reader(BufReader::new(input))?;
     if distance <= 0. || !distance.is_finite() {
         return Err("厚度必须大于零".into());
     }
     let mut normals = vec![[0.; 3]; points.len()];
-    let mut edges = BTreeMap::new();
-    for (f, face) in faces.iter().enumerate() {
-        let n = face.len();
-        if n < 3 || face.iter().any(|&i| i >= points.len()) {
+    // Bucket undirected edges by the smaller vertex. Prefix offsets keep
+    // the incidence table contiguous even for very large, sparse meshes.
+    let mut starts = vec![0usize; points.len() + 1];
+    for face in &faces {
+        if face.len() < 3 || face.iter().any(|&i| i >= points.len()) {
             return Err("无效面".into());
         }
+        for (&a, &b) in face.iter().zip(face.iter().cycle().skip(1)) {
+            starts[a.min(b)] += 1;
+        }
+    }
+    let mut total = 0;
+    for end in &mut starts {
+        total += *end;
+        *end = total;
+    }
+    let mut edges = vec![(0usize, 0usize, 0usize); total];
+    for (f, face) in faces.iter().enumerate() {
+        let n = face.len();
         let axis = if !legacy && n > 3 {
             Some(facing(&points, face)?)
         } else {
@@ -71,13 +81,9 @@ pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::erro
         for (i, &a) in face.iter().enumerate() {
             let b = face[(i + 1) % n];
             let c = face[(i + n - 1) % n];
-            let e = edges
-                .entry((a.min(b), a.max(b)))
-                .or_insert((0usize, a, b, f, i));
-            if e.0 > 0 && (e.0 > 1 || e.1 == a) {
-                return Err("存在非流形边或面朝向不一致".into());
-            }
-            e.0 += 1;
+            let end = &mut starts[a.min(b)];
+            *end -= 1;
+            edges[*end] = (a.max(b), f, i);
             let ray = |j: usize| unit(std::array::from_fn(|k| points[j][k] - points[a][k]));
             let u = ray(b)?;
             let v = ray(c)?;
@@ -97,14 +103,22 @@ pub fn run(input: impl Read, output: impl Write) -> Result<(), Box<dyn std::erro
             }
         }
     }
+    let mut rim = Vec::new();
+    for range in starts.windows(2) {
+        let fan = &mut edges[range[0]..range[1]];
+        // Preserve the original lexicographic rim order (including holes).
+        fan.sort_unstable_by_key(|edge| edge.0);
+        for pair in fan.chunk_by(|a, b| a.0 == b.0) {
+            match pair {
+                &[(_, f, i)] => rim.push((f, i)),
+                &[(_, f, i), (_, g, j)] if faces[f][i] != faces[g][j] => {}
+                _ => return Err("存在非流形边或面朝向不一致".into()),
+            }
+        }
+    }
     for normal in &mut normals {
         *normal = unit(*normal)?.map(|v| v * distance);
     }
-    let rim: Vec<_> = edges
-        .values()
-        .filter(|e| e.0 == 1)
-        .map(|e| (e.3, e.4))
-        .collect();
     Ok(serde_json::to_writer(output, &(normals, rim))?)
 }
 
@@ -120,6 +134,34 @@ mod tests {
         serde_json::from_slice::<(Vec<[f64; 3]>, serde_json::Value)>(&out)
             .unwrap()
             .0
+    }
+
+    #[test]
+    fn rim_keeps_sorted_edge_order_and_original_face_corners() {
+        let input = json!({
+            "points":[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],
+            "faces":[[2,3,0],[1,2,0]],"distance":1
+        });
+        let mut out = vec![];
+        run(input.to_string().as_bytes(), &mut out).unwrap();
+        let result: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        // (0,1), (0,3), (1,2), (2,3). The shared diagonal emits no rim.
+        assert_eq!(result[1], json!([[1, 2], [0, 1], [1, 0], [0, 0]]));
+    }
+
+    #[test]
+    fn rejects_inconsistent_winding_and_non_manifold_incidence() {
+        for faces in [
+            json!([[0, 1, 2], [2, 0, 3]]),
+            json!([[0, 1, 2], [0, 2, 3], [2, 0, 4]]),
+        ] {
+            let input = json!({
+                "points":[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,1]],
+                "faces":faces,"distance":1
+            });
+            let err = run(input.to_string().as_bytes(), std::io::sink()).unwrap_err();
+            assert!(err.to_string().contains("非流形边"));
+        }
     }
 
     #[test]
