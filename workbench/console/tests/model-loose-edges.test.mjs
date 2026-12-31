@@ -64,3 +64,16 @@ test('各自原点通过松散边连接两个表面选点，共享顶点不重�
   assert.equal(groups.length,2);
   for(const g of groups)assert.deepEqual(g.origin.toArray(),[.5,0,0]);
 });
+
+test('各自原点跳过未选中的端点，稀疏和密集选区对首个顶点及其别名分组相同',()=>{
+  for(const count of [5,48]){
+    const position=new BufferAttribute(new Float32Array(count*3),3);
+    position.setX(2,4);position.setX(3,8);
+    const mesh={geometry:{attributes:{position}},matrixWorld:new Matrix4().makeScale(-1,1,1)};
+    const topology={vertices:[0,1,2,3,0],edgeIndices:[0,1,1,2,2,3]};
+    const groups=splitOrigins([{mesh:0,vertices:[0,2,3,4]}],
+      [0,2,3].map(i=>({mesh,indices:[i]})),[mesh],()=>topology,()=>mesh);
+    assert.deepEqual(groups.map(g=>g.vertices),[[0,4],[2,3]]);
+    assert.deepEqual(groups.map(g=>g.origin.x),[0,-6]);
+  }
+});
