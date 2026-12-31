@@ -258,7 +258,7 @@ fn trace(
                 Ok(if ray {
                     Vec::new()
                 } else {
-                    bvh::build(triangles, primary_rays)
+                    bvh::build(triangles, primary_rays, studio.pinhole())
                 })
             },
         )?;
@@ -344,9 +344,9 @@ fn m01_bvh_covers_the_registration_once() {
     .unwrap();
     assert_eq!(triangles.len(), 88736);
     let mut preview = triangles.clone();
-    let baseline = bvh::build(&mut preview, 1);
+    let baseline = bvh::build(&mut preview, 1, None);
     assert_tree(&preview, &baseline);
-    let nodes = bvh::build(&mut triangles, u64::MAX);
+    let nodes = bvh::build(&mut triangles, u64::MAX, Some([1., 2., -3.]));
     assert_tree(&triangles, &nodes);
     // Each optimized triangle retains its exact original tie priority, UVs,
     // material and normal, even when the new split changes all the leaves.

@@ -182,6 +182,12 @@ impl Studio {
             agx,
         })
     }
+
+    pub(super) fn pinhole(&self) -> Option<[f32; 3]> {
+        let [x, y, z, _] = self.uniforms[0];
+        (self.uniforms[1][3] == 0.).then_some([x, y, z])
+    }
+
     pub(super) fn display_frame(&self, pixels: &[[f32; 4]], samples: u32) -> Result<Vec<[u8; 4]>> {
         let mut rgba = vec![[0; 4]; pixels.len()];
         let incomplete = std::sync::atomic::AtomicBool::new(false);

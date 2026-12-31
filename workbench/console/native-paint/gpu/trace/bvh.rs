@@ -64,7 +64,7 @@ impl Axis {
     }
 }
 
-fn split(items: &mut [Primitive], centers: Bounds) -> usize {
+fn split(items: &mut [Primitive], centers: Bounds, eye: Option<[f32; 3]>) -> usize {
     let mut best = f32::INFINITY;
     let mut plan = None;
     // Bound recursion even for exponentially spaced geometry. Coincident
@@ -115,9 +115,14 @@ fn split(items: &mut [Primitive], centers: Bounds) -> usize {
     let Some((axis, last)) = plan else {
         return items.len() / 2;
     };
+    // Visit the bin range on the camera side first. A nearer hit shrinks
+    // the distance limit for all following boxes without a GPU sorting stack.
+    // Orthographic rays have no common origin, so keep the original order.
+    let high_first =
+        eye.is_some_and(|p| p[axis.index] > axis.start + (last + 1) as f32 / axis.scale);
     let mut mid = 0;
     for i in 0..items.len() {
-        if axis.bin(&items[i]) <= last {
+        if (axis.bin(&items[i]) <= last) != high_first {
             items.swap(mid, i);
             mid += 1;
         }
@@ -150,7 +155,7 @@ fn median_split(tris: &mut [Triangle]) -> (Bounds, usize) {
     (bounds, mid)
 }
 
-fn area_split(items: &mut [Primitive]) -> (Bounds, usize) {
+fn area_split(items: &mut [Primitive], eye: Option<[f32; 3]>) -> (Bounds, usize) {
     let mut bounds = Bounds::EMPTY;
     let mut centers = Bounds::EMPTY;
     for p in items.iter() {
@@ -163,7 +168,7 @@ fn area_split(items: &mut [Primitive]) -> (Bounds, usize) {
     let mid = if items.len() <= LEAF {
         0
     } else {
-        split(items, centers)
+        split(items, centers, eye)
     };
     (bounds, mid)
 }
@@ -234,16 +239,21 @@ fn cost(nodes: &[Node]) -> f64 {
         .sum()
 }
 
-pub(super) fn build(tris: &mut [Triangle], primary_rays: u64) -> Vec<Node> {
+pub(super) fn build(tris: &mut [Triangle], primary_rays: u64, eye: Option<[f32; 3]>) -> Vec<Node> {
     let workers = if tris.len() < 2 * MIN_BRANCH {
         1
     } else {
         std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
     };
-    build_with_workers(tris, primary_rays, workers)
+    build_with_workers(tris, primary_rays, workers, eye)
 }
 
-fn build_with_workers(tris: &mut [Triangle], primary_rays: u64, workers: usize) -> Vec<Node> {
+fn build_with_workers(
+    tris: &mut [Triangle],
+    primary_rays: u64,
+    workers: usize,
+    eye: Option<[f32; 3]>,
+) -> Vec<Node> {
     let mut median = Vec::with_capacity(tris.len());
     // This also defines the existing winner of exact-distance ties. Changing
     // the order of coincident surfaces must not change decals or silhouettes.
@@ -257,7 +267,9 @@ fn build_with_workers(tris: &mut [Triangle], primary_rays: u64, workers: usize) 
         .map(|(i, t)| Primitive::new(i, t))
         .collect();
     let mut nodes = Vec::with_capacity(median.len());
-    emit(&mut order, 0, &mut nodes, workers, area_split);
+    emit(&mut order, 0, &mut nodes, workers, |items| {
+        area_split(items, eye)
+    });
     if cost(&nodes) >= cost(&median) {
         return median;
     }
@@ -303,8 +315,9 @@ mod tests {
         for rays in [1, u64::MAX] {
             let mut serial = input.clone();
             let mut parallel = input.clone();
-            let expected = build_with_workers(&mut serial, rays, 1);
-            let actual = build_with_workers(&mut parallel, rays, 5);
+            let eye = Some([60., 130., -1.]);
+            let expected = build_with_workers(&mut serial, rays, 1, eye);
+            let actual = build_with_workers(&mut parallel, rays, 5, eye);
             assert_eq!(actual.len(), expected.len());
             for (a, b) in actual.iter().zip(expected) {
                 assert_eq!(*a, b);
@@ -328,8 +341,38 @@ mod tests {
             let mut expected = tris.clone();
             let mut nodes = Vec::new();
             emit(&mut expected, 0, &mut nodes, 1, median_split);
-            assert_eq!(build(&mut tris, u64::MAX), nodes);
+            assert_eq!(build(&mut tris, u64::MAX, Some([100.; 3])), nodes);
             assert_eq!(tris, expected);
+        }
+    }
+
+    #[test]
+    fn perspective_order_follows_the_eye_without_moving_the_split() {
+        for axis in 0..3 {
+            let input = || {
+                (0..9)
+                    .map(|i| {
+                        let mut tri = [[0.; 4]; 9];
+                        for v in &mut tri[..3] {
+                            v[axis] = if i < 3 { -4. } else { 6. };
+                        }
+                        tri[0][(axis + 1) % 3] = 1.;
+                        tri[1][(axis + 2) % 3] = 1.;
+                        Primitive::new(i, &tri)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            for (eye, high) in [
+                (None, false),
+                (Some([-15.; 3]), false),
+                (Some([12.; 3]), true),
+            ] {
+                let mut items = input();
+                let (_, mid) = area_split(&mut items, eye);
+                assert_eq!(mid, if high { 6 } else { 3 });
+                assert!(items[..mid].iter().all(|item| (item.original >= 3) == high));
+                assert!(items[mid..].iter().all(|item| (item.original >= 3) != high));
+            }
         }
     }
 
@@ -344,7 +387,9 @@ mod tests {
             })
             .collect();
         let mut nodes = Vec::new();
-        emit(&mut primitives, 0, &mut nodes, 1, area_split);
+        emit(&mut primitives, 0, &mut nodes, 1, |items| {
+            area_split(items, None)
+        });
         // The isolated outlier would otherwise cause an unbalanced split.
         let right = nodes[1][0][3] as usize;
         let left_count: usize = nodes[1..right]
