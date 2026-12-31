@@ -1090,8 +1090,9 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind,me
     requireKernel();
     return handle||=kernel.open_model_edit_selection();
   }
-  function reset(action){
-    if(handle)kernel.reset_model_edit_selection(handle,action);
+  function reset(action,capacity=0){
+    // Older kernels ignore the hint. Older clients omit it (zero in WASM).
+    if(handle||capacity)kernel.reset_model_edit_selection(allocate(),action,capacity);
     snapshot=null;
   }
   // Read these borrowed rows synchronously. Copy them before
@@ -1243,7 +1244,7 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind,me
       const targets=state.targets??=resolveTargets(vertexRuns());
       return targets.map(({mesh,vertices})=>({mesh,vertices:vertices.slice()}));
     },
-    clear(){reset(0);},
+    clear(count=0){reset(0,Number.isSafeInteger(count)&&count>0&&count<=0xffffffff?count:0);},
     invert(){reset(1);},
     finishInvert(){reset(2);},
     neighborhood(primitives,owner,kind,action,expand=false,seed){

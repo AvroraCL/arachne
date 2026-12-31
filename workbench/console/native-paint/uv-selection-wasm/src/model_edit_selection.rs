@@ -137,9 +137,20 @@ pub unsafe extern "C" fn close_model_edit_selection(state: *mut EditSelection) {
 }
 
 #[no_mangle]
-pub extern "C" fn reset_model_edit_selection(state: &mut EditSelection, action: u32) {
+pub extern "C" fn reset_model_edit_selection(
+    state: &mut EditSelection,
+    action: u32,
+    capacity: usize,
+) {
     match action {
-        0 => state.items.clear(),
+        0 => {
+            state.items.clear();
+            // Full selections arrive in material-sized batches. Reserve the
+            // rows once, avoiding repeated heap growth as the map doubles.
+            if capacity > state.items.capacity() {
+                let _ = state.items.try_reserve_exact(capacity);
+            }
+        }
         1 => state.excluded = std::mem::take(&mut state.items).into_keys().collect(),
         2 => {
             if let Some(removed) = state.pending.take() {
@@ -286,6 +297,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn capacity_hint_keeps_selection_empty_and_reuses_allocations() {
+        let mut state = EditSelection::default();
+        reset_model_edit_selection(&mut state, 0, 1024);
+        let capacity = state.items.capacity();
+        assert!(capacity >= 1024);
+        assert!(state.items.is_empty());
+        toggle_model_edit_item(&mut state, 0, 7, 0, 2, 0, 2, -1, 0, 0, 0);
+        reset_model_edit_selection(&mut state, 0, 0);
+        assert!(state.items.is_empty());
+        assert_eq!(state.items.capacity(), capacity);
+        reset_model_edit_selection(&mut state, 0, usize::MAX);
+        assert_eq!(state.items.capacity(), capacity);
+    }
+
+    #[test]
     fn repeated_toggles_keep_survivor_order_and_update_the_active_material() {
         let mut state = EditSelection::default();
         for (mesh, id) in [(0, 2), (0, 3), (0, 5), (1, 3), (1, 6), (1, 3)] {
@@ -311,10 +337,10 @@ mod tests {
             )
         };
         state.apply_batch(0, (0..7).map(|id| row(1, id)));
-        reset_model_edit_selection(&mut state, 4);
+        reset_model_edit_selection(&mut state, 4, 0);
         state.apply_batch(5, [3, 8, 3, 1, 9, 0, 8].map(|id| row(2, id)).into_iter());
         state.apply_batch(5, [8, 3, 10, 6, 9].map(|id| row(3, id)).into_iter());
-        reset_model_edit_selection(&mut state, 2);
+        reset_model_edit_selection(&mut state, 2, 0);
         let selected =
             |s: &EditSelection| s.items.values().map(|v| (v[0], v[2])).collect::<Vec<_>>();
         assert_eq!(

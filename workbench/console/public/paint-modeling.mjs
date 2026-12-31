@@ -1003,12 +1003,42 @@ export function createPaintModeling(report, project = {}) {
     return true;
   }
 
+  // Count only distinct authored rows. At seams or unordered IDs let the
+  // kernel grow on demand so repeated copies cannot inflate a reservation.
+  function fullSelectionSize(parts,modes){
+    const last=new Map();
+    let count=0;
+    for(const mesh of parts){
+      const topology=meshTopology(mesh);
+      if(modes.has('face')){
+        if(!topology?.faces)return 0;
+        count+=topology.faces.size;
+      }
+      if(!modes.has('vertex')&&!modes.has('edge'))continue;
+      if(!topology?.vertices||mesh.userData.wire)return 0;
+      const owner=ownerOf(mesh);
+      let previous=last.get(owner)??-1;
+      for(const id of topology.vertices){
+        if(id!==(id|0)||id<=previous)return 0;
+        previous=id;
+      }
+      last.set(owner,previous);
+      if(modes.has('vertex'))count+=topology.vertices.length;
+      if(modes.has('edge')){
+        if(!topology.edgeIndices)return 0;
+        count+=topology.edgeIndices.length/2;
+      }
+    }
+    return count;
+  }
+
   function selectAll(include=true){
     if(!active||gesture||saving||pendingOperation||gizmo.dragging)return false;
     if(mode==='edit'){
       if(!object||topologyState==='loading')return false;
-      selected.clear();
-      if(include)for(const mesh of editMeshes())for(const kind of kinds())applyElements(mesh,{},'add',kind);
+      const parts=include?editMeshes():[],modes=kinds();
+      selected.clear(fullSelectionSize(parts,modes));
+      for(const mesh of parts)for(const kind of modes)applyElements(mesh,{},'add',kind);
     }else{
       assignObjectSelection(include?'all':'assign');
     }
