@@ -1068,40 +1068,57 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind,me
     if(handle)kernel.reset_model_edit_selection(handle,action);
     snapshot=null;
   }
-  // Only compactRuns reads these borrowed rows directly. Copy them before
+  // Read these borrowed rows synchronously. Copy them before
   // resolving faces or returning to callers that may grow kernel memory.
   function currentRows(){
     const count=handle&&kernel.model_edit_selection_size(handle);
     if(!count)return null;
-    const pointer=kernel.model_edit_selection_items(handle);
+    // The selection owns the output until its next snapshot. Keep the
+    // offset only, since another kernel call can replace memory.buffer.
+    const state=snapshot??={};
+    const pointer=state.pointer??=kernel.model_edit_selection_items(handle);
     return new Uint32Array(kernel.memory.buffer,pointer,count*4);
   }
-  function resolved(records){
+  function resolved(){
     const state=snapshot??={};
     if(state.items)return state;
-    const rows=(records??currentRows())?.slice();
+    const rows=currentRows()?.slice();
     if(!rows){state.items=[];return state;}
     const result=[];
     for(let i=0;i<rows.length;i+=4)
-      result.push(resolveItem(rows[i],rows[i+1],rows[i+2],rows[i+3]));
+      result.push(state.last&&i===rows.length-4?state.last:resolveItem(rows[i],rows[i+1],rows[i+2],rows[i+3]));
     state.items=result;
     return state;
   }
   function compactRuns(rows){
-    // Vertex and edge records already contain local indices. Faces still
-    // need topology lookups to expand authored polygons into triangles.
-    for(let i=1;i<rows.length;i+=4)if(rows[i]>1)return;
+    // Resolve faces only after copying the records, since topology lookups
+    // may grow WASM memory. Keep just the triangle indices in each run.
+    for(let i=1;i<rows.length;i+=4)if(rows[i]>1){rows=rows.slice();break;}
     const groups=[];
     for(let start=0;start<rows.length;){
-      const mesh=rows[start],kind=rows[start+1];
+      const mesh=rows[start],kind=Math.min(2,rows[start+1]);
       let end=start+4;
-      while(end<rows.length&&rows[end]===mesh&&rows[end+1]===kind)end+=4;
-      const indices=new Uint32Array((end-start)/4*(1+kind));
-      for(let i=0;start<end;start+=4){
-        indices[i++]=rows[start+2];
-        if(kind)indices[i++]=rows[start+3];
+      while(end<rows.length&&rows[end]===mesh&&Math.min(2,rows[end+1])===kind)end+=4;
+      let indices;
+      if(kind===2){
+        const faces=[];
+        let size=0;
+        for(;start<end;start+=4){
+          const face=resolveItem(mesh,rows[start+1],rows[start+2],rows[start+3]).indices;
+          faces.push(face);
+          size+=face.length;
+        }
+        indices=new Uint32Array(size);
+        let offset=0;
+        for(const face of faces){indices.set(face,offset);offset+=face.length;}
+      }else{
+        indices=new Uint32Array((end-start)/4*(1+kind));
+        for(let i=0;start<end;start+=4){
+          indices[i++]=rows[start+2];
+          if(kind)indices[i++]=rows[start+3];
+        }
       }
-      groups.push({mesh:meshes[mesh],kind:kind?'edge':'vertex',indices});
+      groups.push({mesh:meshes[mesh],kind:kind===2?'face':kind?'edge':'vertex',indices});
     }
     return groups;
   }
@@ -1111,9 +1128,8 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind,me
     const state=snapshot??={};
     if(state.runs)return state.runs;
     const rows=meshes&&!state.items?currentRows():null;
-    const compact=rows&&compactRuns(rows);
-    if(compact)return state.runs=compact;
-    const items=resolved(rows).items;
+    if(rows)return state.runs=compactRuns(rows);
+    const items=resolved().items;
     // Only merge consecutive entries, preserving transparent draw order
     // and the first representative when an authored vertex has UV splits.
     const groups=[];
@@ -1163,7 +1179,15 @@ export function createModelEditSelection(resolveItem,resolveTargets,entryKind,me
     },
     runs,vertexRuns,
     values(){return resolved().items.values();},
-    last(){return resolved().items.at(-1);},
+    last(){
+      const state=snapshot??={};
+      if(state.items)return state.items.at(-1);
+      if(state.last)return state.last;
+      const rows=currentRows();
+      if(!rows)return;
+      const i=rows.length-4;
+      return state.last=resolveItem(rows[i],rows[i+1],rows[i+2],rows[i+3]);
+    },
     targets(){
       // Each selection mutation replaces the snapshot, even when swapping
       // UV seam representatives leaves the authored selection key unchanged.

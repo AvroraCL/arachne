@@ -44,8 +44,7 @@ export function createPaintModeling(report, project = {}) {
   const kinds=()=>mixed??new Set([element]);
   const entryKind=indices=>indices.length===1?'vertex':indices.length===2?'edge':'face';
   function heterogeneous(kind=element){
-    if(mixed)for(const item of selected.values())if(entryKind(item.indices)!==kind)return true;
-    return false;
+    return !!mixed&&selected.runs().some(run=>run.kind!==kind);
   }
   const selectedObjects = new Set(), objects = new Map(), meshes = [], wireObjects=new Set();
   const privateMeshes = new Set();
@@ -2387,8 +2386,7 @@ export function createPaintModeling(report, project = {}) {
       if(type==='weld')return true;
       if(element!==(type==='bevel'?'edge':'face'))return false;
       if(!mixed)return true;
-      for(const item of selected.values())if(entryKind(item.indices)===element)return true;
-      return false;
+      return selected.runs().some(run=>run.kind===element);
     },
     meshOperation(type,implicit=false){
       if(!active||!object||gesture||saving||pendingOperation)return null;

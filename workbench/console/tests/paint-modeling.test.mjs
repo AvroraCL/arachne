@@ -156,6 +156,34 @@ test('edit keys follow owner changes without resolving vertex arrays',()=>{
   }finally{selection.dispose();}
 });
 
+test('active picks stay lazy across mixed face, edge and vertex runs',()=>{
+  const meshes=[{},{}],calls=[];
+  const selection=createModelEditSelection((mesh,kind,a,b)=>{
+    calls.push(kind);
+    const indices=kind===0?[a]:kind===1?[a,b]:kind===2?[0,1,2,0,2,3]:[a,a+1,a+2];
+    return {mesh:meshes[mesh],indices};
+  },null,row=>row.length===1?'vertex':row.length===2?'edge':'face',meshes);
+  try{
+    selection.addRows(0,1,'edge',[1,2,2,3]);
+    selection.pick(0,1,2,7,0,null,null,null,null,7);
+    selection.pick(0,1,3,8,0,null,null,null,null,8);
+    selection.addRows(1,2,'vertex',[5,3]);
+    const active=selection.last();
+    assert.deepEqual(active,{mesh:meshes[1],indices:[3]});
+    assert.equal(selection.last(),active);
+    assert.deepEqual(calls,[0]);
+    assert.deepEqual(selection.runs().map(({kind,indices})=>[kind,...indices]),[
+      ['edge',1,2,2,3],['face',0,1,2,0,2,3,8,9,10],['vertex',5,3]
+    ]);
+    assert.deepEqual(calls,[0,2,3]);
+    assert.equal([...selection.values()].at(-1),active);
+    selection.retain([0]);
+    assert.deepEqual(selection.last().indices,[8,9,10]);
+    selection.clear();
+    assert.equal(selection.last(),undefined);
+  }finally{selection.dispose();}
+});
+
 test('compact mesh runs read vertex and edge records without expanding every pick',()=>{
   const meshes=[{},{}];
   let resolved=0;
