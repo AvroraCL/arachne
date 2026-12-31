@@ -383,13 +383,12 @@ impl<const C: usize> ProjectedSamples<C> {
         let normal = matches!(fill.constant, ValueInput::Normal(_));
         if let Some(graph) = graph {
             let column = fill.blend.column;
-            let field: Vec<_> = graph.iter().flat_map(|pixel| pixel[column..column + C].iter().copied()).collect();
-            tile.accumulate(&mut self.values, axis, Samples::Single(&field), samples, None, normal);
+            tile.accumulate(&mut self.values, axis, |i, c| graph[i][column + c], samples, None, normal);
         } else if let Some(document) = &fill.document {
             let ink = document.sample::<C>(&samples.uv, true, true)?;
             let opacity = self.coverage.as_deref_mut().expect("projected document has coverage");
             tile.accumulate(
-                &mut self.values, axis, Samples::Single(ink.values.as_flattened()), samples,
+                &mut self.values, axis, |i, c| ink.values[i][c], samples,
                 Some((opacity, Samples::Single(&ink.alpha))), normal,
             );
         } else {
@@ -398,7 +397,7 @@ impl<const C: usize> ProjectedSamples<C> {
                 image_uv, true, matches!(fill.constant, ValueInput::Srgb(_)),
             )?;
             tile.accumulate(
-                &mut self.values, axis, Samples::Double(field.as_flattened()), samples, None, normal,
+                &mut self.values, axis, |i, c| field[i][c] as f32, samples, None, normal,
             );
         }
         Ok(())
@@ -720,9 +719,14 @@ impl Layer {
         if ids.is_empty() {
             return Ok(());
         }
-        let uv: Vec<_> = ids.iter().map(|&id| tile.uv[id as usize]).collect();
-        let texels: Vec<_> = ids.iter().map(|&id| tile.start + id as usize).collect();
-        let absolute_ids: Vec<_> = texels.iter().map(|&texel| texel as isize).collect();
+        // Projected sources already sample their own UV coordinates. Only a
+        // document overlay on a graph reads the original atlas coordinates.
+        let uv = if self.graph.is_some() && fills.iter().any(|fill| fill.document.is_some()) {
+            ids.iter().map(|&id| tile.uv[id as usize]).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let absolute_ids: Vec<_> = ids.iter().map(|&id| (tile.start + id as usize) as isize).collect();
         let weights = self.weights(tile, &ids)?;
         for (&id, &weight) in ids.iter().zip(&weights) {
             written[id as usize] |= u8::from(weight > 0.0);
@@ -754,7 +758,7 @@ impl Layer {
                 graph_texels.clear();
                 for &row in &samples.rows {
                     paint.push(result[ids[row as usize] as usize]);
-                    graph_texels.push(texels[row as usize] as i64);
+                    graph_texels.push(absolute_ids[row as usize] as i64);
                 }
                 let output = &mut graph_work[..samples.rows.len()];
                 graph.evaluate(&paint, &graph_texels, tile.side, Some(&samples.uv),

@@ -560,7 +560,7 @@ impl ProjectedTile {
         &self,
         values: &mut [[f32; C]],
         axis: usize,
-        field: Samples<'_>,
+        field: impl Fn(usize, usize) -> f32,
         samples: &AxisSamples,
         alpha: Option<(&mut [f32], Samples<'_>)>,
         normal: bool,

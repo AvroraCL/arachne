@@ -158,8 +158,11 @@ pub(crate) struct PlaneBasis<'a> {
     pub(crate) bitangent: Samples<'a>,
 }
 
+// Each source supplies a row and channel directly, retaining the same f32
+// conversion before weighting as the packed external API.
 pub(crate) fn accumulate<const CHANNELS: usize>(
-    values: &mut [[f32; CHANNELS]], ids: &[isize], weight: Samples, field: Samples,
+    values: &mut [[f32; CHANNELS]], ids: &[isize], weight: Samples,
+    field: impl Fn(usize, usize) -> f32,
     mut alpha: Option<(&mut [f32], Samples)>, basis: Option<PlaneBasis>,
 ) {
     let wide = weight.double() || alpha.as_ref().is_some_and(|(_, a)| a.double());
@@ -176,7 +179,7 @@ pub(crate) fn accumulate<const CHANNELS: usize>(
             };
         }
         if let Some(plane) = &basis {
-            let [x, y, z] = std::array::from_fn(|c| field.at(i * 3 + c) as f32 * 2.0 - 1.0);
+            let [x, y, z] = std::array::from_fn(|c| field(i, c) * 2.0 - 1.0);
             let x = f64::from(x) * plane.sign[i];
             let rotate = |axis: Samples| x * axis.at(row * 3 + plane.first)
                 + axis.multiply(row * 3 + plane.second, y);
@@ -187,7 +190,7 @@ pub(crate) fn accumulate<const CHANNELS: usize>(
             }
         } else {
             for (c, acc) in values[row].iter_mut().enumerate() {
-                let sample = field.at(i * CHANNELS + c) as f32;
+                let sample = field(i, c);
                 *acc = if wide {
                     (f64::from(*acc) + f64::from(sample) * strength) as f32
                 } else {
@@ -246,10 +249,10 @@ pub unsafe extern "C" fn arachne_accumulate_fill_plane_v1(
     };
     if channels == 1 {
         let values = unsafe { from_raw_parts_mut(values.cast::<[f32; 1]>(), rows) };
-        accumulate(values, ids, weight, field, alpha, None);
+        accumulate(values, ids, weight, |i, _| field.at(i) as f32, alpha, None);
     } else {
         let values = unsafe { from_raw_parts_mut(values.cast::<[f32; 3]>(), rows) };
-        accumulate(values, ids, weight, field, alpha, basis);
+        accumulate(values, ids, weight, |i, c| field.at(i * 3 + c) as f32, alpha, basis);
     }
 }
 
@@ -274,4 +277,38 @@ pub unsafe extern "C" fn arachne_finish_fill_plane_v1(
     if normal {
         finish_normals(values.as_chunks_mut::<3>().0);
     }
+}
+
+#[test]
+fn projected_channels_read_strided_graph_pixels_in_axis_order() {
+    fn compare<const C: usize>(column: usize) {
+        let ids = [2, 0, 1, 2, 0];
+        let weight = [0.23, 0.891, 0.0, 0.12, 0.00005];
+        let alpha = [0.5_f32, 1., 0.7, 0.55, 0.01];
+        let graph = std::array::from_fn::<_, 5, _>(|i| {
+            std::array::from_fn::<_, 14, _>(|c| ((i * 53 + c * 21) % 127) as f32 / 127.)
+        });
+        let flat: Vec<_> = graph.iter().flat_map(|v| &v[column..column + C]).copied().collect();
+        let mut actual = [[0.15; C]; 3];
+        let mut expected = actual;
+        let mut coverage = [0.23; 3];
+        let mut reference = coverage;
+        accumulate(
+            &mut actual, &ids, Samples::Double(&weight), |i, c| graph[i][column + c],
+            Some((&mut coverage, Samples::Single(&alpha))), None,
+        );
+        // The external API supplies packed rows and a double-precision weight.
+        // All five rows have valid destination indices and disjoint outputs.
+        unsafe {
+            arachne_accumulate_fill_plane_v1(
+                expected.as_mut_ptr().cast(), expected.len(), C, ids.as_ptr(), ids.len(),
+                weight.as_ptr().cast(), flat.as_ptr().cast(), alpha.as_ptr().cast(),
+                reference.as_mut_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null(), 0, 1,
+            );
+        }
+        assert_eq!(actual.map(|v| v.map(f32::to_bits)), expected.map(|v| v.map(f32::to_bits)));
+        assert_eq!(coverage.map(f32::to_bits), reference.map(f32::to_bits));
+    }
+    compare::<1>(13);
+    compare::<3>(9);
 }
