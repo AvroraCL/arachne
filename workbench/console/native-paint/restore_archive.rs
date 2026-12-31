@@ -447,7 +447,7 @@ fn unpack_assets<'a>(
 fn restore_manifest(original: &[u8], panorama: Option<&[u8]>, assets: &BTreeMap<&str, RestoredAsset<'_>>) -> Result<Box<RawValue>> {
     type Fields<'a> = IndexMap<String, &'a RawValue>;
     // Borrow nested paint, stroke and model records without rewriting their order.
-    let mut manifest: Fields<'_> = serde_json::from_slice(original)?;
+    let manifest: Fields<'_> = serde_json::from_slice(original)?;
     let mut paint: Fields<'_> = serde_json::from_str(manifest["paint"].get())?;
     let lighting;
     if let Some(bytes) = panorama {
@@ -458,9 +458,19 @@ fn restore_manifest(original: &[u8], panorama: Option<&[u8]>, assets: &BTreeMap<
     let checked: IndexMap<_, _> = original_assets.keys().map(|id| (id, &assets[id.as_str()])).collect();
     let checked = to_raw_value(&checked)?;
     paint.insert("assets".into(), &checked);
-    let paint = to_raw_value(&paint)?;
-    manifest.insert("paint".into(), &paint);
-    Ok(to_raw_value(&manifest)?)
+    // Write paint inline. The embedded panorama and animation can occupy
+    // most of the manifest, so serializing paint separately doubles peak RAM.
+    #[derive(Serialize)]
+    #[serde(untagged)]
+    enum Field<'a> {
+        Paint(&'a Fields<'a>),
+        Raw(&'a RawValue),
+    }
+    let document: IndexMap<_, _> = manifest.into_iter().map(|(key, raw)| {
+        let field = if key == "paint" { Field::Paint(&paint) } else { Field::Raw(raw) };
+        (key, field)
+    }).collect();
+    Ok(to_raw_value(&document)?)
 }
 
 fn unpack(archive: &Path, output: &Path) -> Result<Box<RawValue>> {
@@ -487,7 +497,7 @@ fn check_archive<T>(
     let report = input.json(if project { PROJECT } else { DELIVERY }, 8 * MIB, None)?;
     let hashes = object(field(&report, "fileSha256")?)?;
     let manifest_bytes = input.read(MANIFEST, 64 * MIB, Some(hash_of(hashes, MANIFEST)?))?;
-    let manifest = archive_json::parse(&manifest_bytes)?;
+    let manifest = archive_json::manifest_metadata(&manifest_bytes)?;
     require(compatible(&manifest,&report), "工程需要不同的格式或运行环境，请使用对应版本打开")?;
     metadata_matches(&manifest, &report, project)?;
     check_editable_manifest(&manifest, project)?;
@@ -580,7 +590,9 @@ pub fn inspect(archive: &Path, output: impl Write) -> Result<()> {
     require(project != input.entries.contains_key(DELIVERY), BAD_ZIP)?;
     let report = input.json(if project { PROJECT } else { DELIVERY }, 8 * MIB, None)?;
     let hashes = object(field(&report, "fileSha256")?)?;
-    let manifest = input.json(MANIFEST, 64 * MIB, Some(hash_of(hashes, MANIFEST)?))?;
+    let bytes = input.read(MANIFEST, 64 * MIB, Some(hash_of(hashes, MANIFEST)?))?;
+    let manifest = archive_json::manifest_metadata(&bytes)?;
+    drop(bytes);
     let version = number(field(&manifest, "version")?)?;
     let env = report["editable"].get("environment");
     let supported = compatible(&manifest,&report)
