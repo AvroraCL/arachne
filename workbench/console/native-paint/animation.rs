@@ -279,7 +279,13 @@ fn prepare_track(t: &mut Track) -> Result<(), String> {
         && t.keys
             .iter()
             .all(|k| k.channels.is_none() && k.curves.is_empty());
-    t.lanes = vec![Vec::new(); size];
+    // Packed tracks interpolate whole keys. Only modifiers (cycle) need
+    // per-channel indices even when every key supplies every component.
+    t.lanes = if t.packed_only && t.modifiers.is_empty() {
+        Vec::new()
+    } else {
+        vec![Vec::new(); size]
+    };
     let mut prev = None;
     for (n, k) in t.keys.iter().enumerate() {
         if k.channels.as_ref().is_some_and(|ch| {

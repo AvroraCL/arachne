@@ -1,6 +1,6 @@
 //! Shared glTF/FBX bake. Preserve the workbench's Y-up conversion,
 //! quaternion order and arithmetic when reducing a parent transform.
-use super::{mul, point, Clip, Matrix, V};
+use super::{mul, point, Clip, ForwardPlayback, Matrix, V};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -99,9 +99,87 @@ fn object(v: [f64; 9]) -> (V, Quat, V) {
     )
 }
 
+fn append_joint(
+    out: &mut Vec<f64>,
+    m: Matrix,
+    parent: Option<Matrix>,
+    head: V,
+) -> Result<(), String> {
+    let (local, w) = if let Some(parent) = parent {
+        let (inv, w) = inverse(parent)?;
+        (mul(inv, m), w)
+    } else {
+        (m, 1.)
+    };
+    let (pos, q) = bone(local, w, head);
+    out.extend(pos);
+    out.extend(q);
+    Ok(())
+}
+
+fn append_object(out: &mut Vec<f64>, values: [f64; 9]) {
+    let (pos, q, scale) = object(values);
+    out.extend(pos);
+    out.extend(q);
+    out.extend(scale);
+}
+
+impl ForwardPlayback {
+    fn bake(
+        &mut self,
+        clip: &Clip,
+        frames: std::ops::Range<u32>,
+        names: &[(String, String)],
+        channels: &mut [Vec<f64>],
+    ) -> Result<(), String> {
+        enum Source {
+            Bone(usize),
+            Object(usize),
+            Shape(usize),
+        }
+        let mut offsets = HashMap::new();
+        for &(index, offset) in &self.tracks {
+            let t = &clip.tracks[index];
+            if t.kind == "object" || t.kind == "shape" {
+                offsets.insert((t.kind.as_str(), t.target.as_str()), offset);
+            }
+        }
+        for (i, bone) in clip.bones.iter().enumerate() {
+            offsets.insert(("bone", bone.id.as_str()), i);
+        }
+        let mut sources = Vec::with_capacity(names.len());
+        for (kind, id) in names {
+            let &index = offsets
+                .get(&(kind.as_str(), id.as_str()))
+                .ok_or("动画烘焙数据异常")?;
+            sources.push(match kind.as_str() {
+                "bone" => Source::Bone(index),
+                "shape" => Source::Shape(index),
+                _ => Source::Object(index),
+            });
+        }
+        for frame in frames {
+            self.evaluate(clip, frame as f64);
+            for (source, out) in sources.iter().zip(channels.iter_mut()) {
+                match *source {
+                    Source::Bone(i) => {
+                        let parent = self.joints[i].0.map(|j| self.matrices[j]);
+                        append_joint(out, self.matrices[i], parent, clip.bones[i].head)?;
+                    }
+                    Source::Shape(i) => out.push(self.values[i]),
+                    Source::Object(i) => {
+                        append_object(out, std::array::from_fn(|j| self.values[i + j]))
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Deserialize)]
-struct Batch {
-    clip: Value,
+struct Batch<T> {
+    clip: T,
     start: u32,
     count: u32,
 }
@@ -111,8 +189,14 @@ impl Clip {
     // Channel-major f64 arrays follow it to avoid per-frame JS objects.
     pub(crate) fn bake_motion(input: &[u8]) -> Result<Vec<u8>, String> {
         let Batch { clip, start, count } =
-            serde_json::from_slice(input).map_err(|_| "无效的烘焙批次")?;
-        let clip = Self::read(clip)?;
+            serde_json::from_slice::<Batch<Self>>(input).map_err(|_| {
+                if serde_json::from_slice::<Batch<Value>>(input).is_ok() {
+                    "动画数据格式无效"
+                } else {
+                    "无效的烘焙批次"
+                }
+            })?;
+        let clip = Self::prepare(clip)?;
         if !(1..=128).contains(&count) || start < clip.start || start + count - 1 > clip.end {
             return Err("烘焙帧范围无效".into());
         }
@@ -121,8 +205,8 @@ impl Clip {
         let mut channels: Vec<Vec<f64>> = Vec::new();
         let bad = "动画烘焙数据异常";
         for frame in start..start + count {
-            let pose = clip.sample(frame as f64);
-            let pose = pose.as_array().ok_or(bad)?;
+            let sample = clip.sample(frame as f64);
+            let pose = sample.as_array().ok_or(bad)?;
             let mut matrices = HashMap::with_capacity(bones.len());
             for p in pose.iter().filter(|v| v["kind"] == "bone") {
                 let m: Matrix = serde_json::from_value(p["matrix"].clone()).map_err(|_| bad)?;
@@ -160,27 +244,29 @@ impl Clip {
                     "bone" => {
                         let b = bones.get(id).ok_or(bad)?;
                         let m = matrices[id];
-                        let (local, w) = if b.parent.is_empty() {
-                            (m, 1.)
+                        let parent = if b.parent.is_empty() {
+                            None
                         } else {
-                            let (inv, w) = inverse(*matrices.get(b.parent.as_str()).ok_or(bad)?)?;
-                            (mul(inv, m), w)
+                            Some(*matrices.get(b.parent.as_str()).ok_or(bad)?)
                         };
-                        let (pos, q) = bone(local, w, b.head);
-                        out.extend(pos);
-                        out.extend(q);
+                        append_joint(out, m, parent, b.head)?;
                     }
-                    _ => {
-                        let (pos, q, s) =
-                            object(serde_json::from_value(p["values"].clone()).map_err(|_| bad)?);
-                        out.extend(pos);
-                        out.extend(q);
-                        out.extend(s);
-                    }
+                    _ => append_object(
+                        out,
+                        serde_json::from_value(p["values"].clone()).map_err(|_| bad)?,
+                    ),
                 }
             }
             if index != channels.len() {
                 return Err(bad.into());
+            }
+            // Reuse the first frame's channel order through this immutable
+            // batch. IK, strips, drivers and camera cuts stay on clip.sample.
+            if frame == start && count > 1 {
+                if let Some(mut plan) = ForwardPlayback::prepare(&clip, &sample) {
+                    plan.bake(&clip, start + 1..start + count, &names, &mut channels)?;
+                    break;
+                }
             }
         }
         let header = serde_json::to_vec(&names).map_err(|_| bad)?;

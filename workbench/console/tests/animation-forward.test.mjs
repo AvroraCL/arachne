@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {liveMotion,sampleAnimation} from '../public/paint-delivery-options.mjs';
+import {applyProjectRender,liveMotion,sampleAnimation} from '../public/paint-delivery-options.mjs';
 
 const key=(frame,...values)=>({frame,values,interpolation:'linear'});
 const parent={id:'root',name:'Root',object:'body',head:[0,0,0],tail:[1,0,0],weight:0};
@@ -41,4 +41,29 @@ test('resident playback keeps changing camera layouts and post-track evaluation'
       for(const frame of [1,4,5.5,12,3,1])assert.deepEqual(session.sample(frame),sampleAnimation(source,frame));
     }finally{session.close();}
   }
+});
+
+test('bone, shape and pose IDs remain distinct for tracks and library actions',()=>{
+  const check=patch=>applyProjectRender({base:{color:'#111111',metallic:0,roughness:.5},layers:[],assets:{}},
+    {op:'animation',clip:{...clip,...patch}});
+  const pose=target=>({name:'Saved',joints:{[target]:{fk:[0,0,0,0,0,0]}}});
+  check({poses:[pose('child')]});
+  for(const [kind,target,values] of [['shape','root',[1]],['bone','face',[0,0,0,0,0,0]],['ik','face',[0,0,1]]]){
+    const track={kind,target,keys:[key(1,...values)]};
+    assert.throws(()=>check({tracks:[track]}),/找不到骨骼或形态键/);
+    assert.throws(()=>check({actions:[{name:'Test',track}]}),/找不到骨骼或形态键/);
+  }
+  assert.throws(()=>check({poses:[pose('face')]}),/姿态/);
+});
+
+test('packed cycles still use individual channel time domains after seeks',()=>{
+  const track={kind:'bone',target:'root',keys:[key(2,1,0,0,0,0,0),key(6,5,4,0,0,0,0)],modifiers:{0:{cycle:true}}};
+  const c={...clip,tracks:[track]},session=liveMotion(c);
+  try{
+    for(const [frame,x,y] of [[1,4,0],[2,1,0],[6,5,4],[8,3,4],[3,2,1]]){
+      const row=session.sample(frame)[0];
+      assert.deepEqual(row.values.slice(0,2),[x,y]);
+      assert.deepEqual(row,sampleAnimation(c,frame)[0]);
+    }
+  }finally{session.close();}
 });

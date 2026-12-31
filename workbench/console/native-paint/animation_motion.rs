@@ -305,15 +305,17 @@ impl Clip {
                 return Err("动作片段范围或权重无效".into());
             }
         }
+        // IDs are unique across bones and shapes. Reuse the checked
+        // membership tables instead of scanning the rig for every channel.
         for t in self
             .tracks
             .iter()
             .chain(self.strips.iter().map(|s| &s.action))
             .chain(self.actions.iter().map(|a| &a.track))
         {
-            if (matches!(t.kind.as_str(), "bone" | "ik")
-                && !self.bones.iter().any(|b| b.id == t.target))
-                || (t.kind == "shape" && !self.shapes.iter().any(|s| s.id == t.target))
+            if (matches!(t.kind.as_str(), "bone" | "ik") && !owners.contains_key(&t.target))
+                || (t.kind == "shape"
+                    && (!ids.contains(&t.target) || owners.contains_key(&t.target)))
             {
                 return Err("找不到骨骼或形态键".into());
             }
@@ -334,7 +336,7 @@ impl Clip {
                 !name(&p.name)
                     || p.joints.is_empty()
                     || p.joints.iter().any(|(id, v)| {
-                        !self.bones.iter().any(|b| b.id == *id)
+                        !owners.contains_key(id)
                             || !valid("bone", &v.fk)
                             || v.ik.as_ref().is_some_and(|x| !bounded(x))
                             || v.blend.is_some_and(|w| !(0.0..=1.).contains(&w))
@@ -661,12 +663,17 @@ impl ForwardPlayback {
             } else {
                 false
             };
-            if row["matrix"] == true {
+            if row.get("matrix").is_some() {
                 let index = *indices.get(row["target"].as_str()?)?;
                 offsets[index] = Some((size, keyed));
                 size += 12;
             }
-            size += row["values"].as_u64()? as usize;
+            // The preview stores component counts in its layout. The bake
+            // path passes its first evaluated pose with the channels intact.
+            size += match &row["values"] {
+                Value::Array(values) => values.len(),
+                count => count.as_u64()? as usize,
+            };
         }
         let mut joints = Vec::with_capacity(clip.bones.len());
         for (b, slot) in clip.bones.iter().zip(offsets) {
@@ -681,7 +688,7 @@ impl ForwardPlayback {
         })
     }
 
-    pub(super) fn sample(&mut self, clip: &Clip, frame: f64) -> Vec<u8> {
+    fn evaluate(&mut self, clip: &Clip, frame: f64) {
         for &(index, offset) in &self.tracks {
             let row = clip.tracks[index].at(frame);
             self.values[offset..offset + row.len()].copy_from_slice(&row);
@@ -697,6 +704,10 @@ impl ForwardPlayback {
             self.matrices.push(matrix);
             self.values[offset + 6..offset + 18].copy_from_slice(matrix.as_flattened());
         }
+    }
+
+    pub(super) fn sample(&mut self, clip: &Clip, frame: f64) -> Vec<u8> {
+        self.evaluate(clip, frame);
         let size = 4 + self.values.len() * 8;
         let mut bytes = Vec::with_capacity(size);
         bytes.extend_from_slice(&(size as u32).to_le_bytes());
