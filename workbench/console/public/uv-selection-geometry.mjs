@@ -603,6 +603,32 @@ export function captureModelVertexPositions(attribute,indices,data=new Float64Ar
   return data;
 }
 
+// Dense packed history steps can be transformed in place. Other attribute
+// layouts and older kernels retain the general capture/writeback path.
+export function replayModelVertexTransform(attribute,vertices,matrix){
+  if(!kernel?.replay_model_vertex_transform||matrix.length!==16||!vertices.length)return false;
+  const format=modelAttributeFormat(attribute);
+  if(format?.bits!==0||format.stride!==3||format.offset!==0||format.normalized)return false;
+  const count=vertices.length,staging=17+Math.ceil(count/2);
+  let data=coordinates(staging);
+  new Uint32Array(data.buffer,coordinatePointer+17*8,count).set(vertices);
+  if(!kernel.viewport_vertex_span(coordinatePointer+17*8,count,coordinatePointer+16*8))return false;
+  const [first,rows]=new Uint32Array(data.buffer,coordinatePointer+16*8,2);
+  if(first+rows>attribute.count)return false;
+  const offset=first*3,length=rows*3,needed=staging+Math.ceil(length/2);
+  if(needed>coordinateCapacity){
+    data=coordinates(needed);
+    new Uint32Array(data.buffer,coordinatePointer+17*8,count).set(vertices);
+  }
+  const pointsAt=coordinatePointer+staging*8;
+  data.set(matrix);
+  new Float32Array(data.buffer,pointsAt,length).set(format.array.subarray(offset,offset+length));
+  kernel.replay_model_vertex_transform(pointsAt,rows,coordinatePointer+17*8,count,first,coordinatePointer);
+  format.array.set(new Float32Array(kernel.memory.buffer,pointsAt,length),offset);
+  attribute.needsUpdate=true;
+  return true;
+}
+
 export function openModelVertexDrag(attribute,vertices){
   const format=modelAttributeFormat(attribute);
   if(!vertices.length||format?.bits!==0||format.stride!==3||format.offset!==0||format.normalized)return null;

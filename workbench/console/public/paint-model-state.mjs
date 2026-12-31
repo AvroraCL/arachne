@@ -1,6 +1,6 @@
 import {Matrix4} from 'three';
 import {captureVertexPositions,rebuildModelGeometry,transformVertexPositions,writeVertexPositions} from './model-edit-steps.mjs';
-import {planViewportModelReplay} from './uv-selection-geometry.mjs';
+import {planViewportModelReplay,replayModelVertexTransform} from './uv-selection-geometry.mjs';
 
 // The Rust replay planner shares the hierarchy math used to export GLB.
 // Three keeps its typed attribute storage, including interleaved attributes.
@@ -37,8 +37,9 @@ export function replayModelVertices(steps,vertices,positionFor){
   for(const step of steps)for(const target of step.targets){
     if(target.id!==undefined)continue;
     const position=positionFor(Number(target.mesh)),matrix=vertices[vertexIndex++];
-    if(matrix)transformVertexPositions(position,target.vertices,captureVertexPositions(position,target.vertices),local.fromArray(matrix));
-    else writeVertexPositions(position,target);
+    if(!matrix)writeVertexPositions(position,target);
+    else if(!replayModelVertexTransform(position,target.vertices,matrix))
+      transformVertexPositions(position,target.vertices,captureVertexPositions(position,target.vertices),local.fromArray(matrix));
   }
 }
 

@@ -362,7 +362,61 @@ pub(super) fn project_columns(point: Point, matrix: &Matrix) -> Point {
 pub struct ModelVertexDrag {
     original: Vec<[f32; 3]>,
     preview: Vec<[f32; 3]>,
-    selected: Vec<usize>,
+    selected: Option<Vec<usize>>,
+}
+
+// viewport_vertex_span bounds rows by twice the number of picks. A bitmap
+// deduplicates rows in linear time and visits them in ascending buffer order.
+// An empty mask denotes the whole span.
+fn vertex_mask(rows: usize, first: u32, indices: &[u32]) -> Vec<u32> {
+    let mut mask = vec![0; rows.div_ceil(32)];
+    let mut remaining = rows;
+    for &index in indices {
+        if first_visit(&mut mask, index - first) {
+            remaining -= 1;
+        }
+    }
+    if remaining == 0 {
+        Vec::new()
+    } else {
+        mask
+    }
+}
+
+fn for_each_picked(mask: &[u32], mut visit: impl FnMut(usize)) {
+    for (word, &bits) in mask.iter().enumerate() {
+        let mut bits = bits;
+        while bits != 0 {
+            visit(32 * word + bits.trailing_zeros() as usize);
+            bits &= bits - 1;
+        }
+    }
+}
+
+/// # Safety
+/// The positions span contains rows writable XYZ triples. The disjoint
+/// indices slice has count indices, all inside the span starting at first.
+#[no_mangle]
+pub unsafe extern "C" fn replay_model_vertex_transform(
+    input: *mut [f32; 3],
+    rows: usize,
+    indices: *const u32,
+    count: usize,
+    first: u32,
+    matrix: &Matrix,
+) {
+    let points = unsafe { from_raw_parts_mut(input, rows) };
+    let mask = vertex_mask(rows, first, unsafe { from_raw_parts(indices, count) });
+    let transform = |point: &mut [f32; 3]| {
+        *point = project_columns(point.map(f64::from), matrix).map(|v| v as f32);
+    };
+    if mask.is_empty() {
+        for point in points {
+            transform(point);
+        }
+    } else {
+        for_each_picked(&mask, |index| transform(&mut points[index]));
+    }
 }
 
 /// # Safety
@@ -378,12 +432,14 @@ pub unsafe extern "C" fn open_model_vertex_drag(
 ) -> Box<ModelVertexDrag> {
     let original = unsafe { from_raw_parts(input, rows) }.to_vec();
     let preview = original.clone();
-    let mut selected: Vec<_> = unsafe { from_raw_parts(indices, count) }
-        .iter()
-        .map(|&index| (index - first) as usize)
-        .collect();
-    selected.sort_unstable();
-    selected.dedup();
+    let mask = vertex_mask(rows, first, unsafe { from_raw_parts(indices, count) });
+    // Decode sparse spans once. Every preview frame visits the same rows.
+    let selected = (!mask.is_empty()).then(|| {
+        let size = mask.iter().map(|bits| bits.count_ones() as usize).sum();
+        let mut selected = Vec::with_capacity(size);
+        for_each_picked(&mask, |index| selected.push(index));
+        selected
+    });
     Box::new(ModelVertexDrag {
         original,
         preview,
@@ -403,13 +459,13 @@ fn write_vertex_drag<const AFFINE: bool>(
         }
         point.map(|value| value as f32)
     };
-    if drag.selected.len() == drag.original.len() {
-        for (&from, to) in drag.original.iter().zip(&mut drag.preview) {
-            *to = transform(from, bounds.as_deref_mut());
+    if let Some(selected) = &drag.selected {
+        for &index in selected {
+            drag.preview[index] = transform(drag.original[index], bounds.as_deref_mut());
         }
     } else {
-        for &index in &drag.selected {
-            drag.preview[index] = transform(drag.original[index], bounds.as_deref_mut());
+        for (&from, to) in drag.original.iter().zip(&mut drag.preview) {
+            *to = transform(from, bounds.as_deref_mut());
         }
     }
     drag.preview.as_ptr()
@@ -654,4 +710,35 @@ pub unsafe extern "C" fn model_origin_deltas(
     for (matrix, &offset) in from_raw_parts_mut(out, count).iter_mut().zip(offsets) {
         *matrix = transpose(about(offset, delta));
     }
+}
+
+#[test]
+fn history_mask_keeps_gaps_and_applies_duplicate_rows_only_once() {
+    let mut points = [[0.0f32; 3]; 35];
+    let mut shift = IDENTITY;
+    shift[3][0] = 2.0;
+    let picks = [
+        66, 63, 64, 32, 32, 35, 66, 64, 37, 39, 41, 43, 45, 47, 49, 51, 53, 55, 57, 59, 61,
+    ];
+    unsafe {
+        replay_model_vertex_transform(
+            points.as_mut_ptr(),
+            points.len(),
+            picks.as_ptr(),
+            picks.len(),
+            32,
+            &shift,
+        );
+    }
+    for (i, point) in points.iter().enumerate() {
+        assert_eq!(
+            point[0],
+            if picks.contains(&(32 + i as u32)) {
+                2.0
+            } else {
+                0.0
+            }
+        );
+    }
+    assert!(vertex_mask(35, 32, &(32..67).rev().collect::<Vec<_>>()).is_empty());
 }

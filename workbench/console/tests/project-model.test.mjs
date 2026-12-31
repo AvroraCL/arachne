@@ -442,6 +442,23 @@ test('Rust vertex batches preserve captured positions, exact preview bounds and 
   }
 });
 
+test('history replay transforms overlapping vertex picks once and preserves attribute offsets',()=>{
+  const base=Float32Array.from({length:138},(_,i)=>(i-37)/91);
+  const expected=new BufferAttribute(base.slice().subarray(6,132),3);
+  const original=base.slice(),actual=new BufferAttribute(base.subarray(6,132),3);
+  const selected=[39,35,8,7,7,10,37,39,36,19,11,13,16,18,14,22,23,25,27,28,30,31];
+  const matrices=[new Matrix4().makeScale(-1,2,.5),new Matrix4().makeTranslation(1,0,-.125)];
+  const steps=matrices.map(()=>({targets:[{mesh:0,vertices:selected}]}));
+  for(const matrix of matrices){
+    transformVertexPositions(expected,selected,captureVertexPositions(expected,selected),matrix);
+  }
+  replayModelVertices(steps,matrices.map(m=>m.elements),()=>actual);
+  assert.deepEqual(actual.array,expected.array);
+  assert.equal(actual.version,2);
+  assert.deepEqual(base.subarray(0,6),original.subarray(0,6));
+  assert.deepEqual(base.subarray(132),original.subarray(132));
+});
+
 test('packed vertex drags keep one immutable baseline, preserve gaps and restore on cancel',()=>{
   const position=new Float32BufferAttribute(Array.from({length:30},(_,i)=>Math.fround((i-12)/17)),3);
   const vertices=[8,2,3,7,5,2],original=position.array.slice();
