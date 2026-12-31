@@ -1,7 +1,7 @@
 use crate::compact_json::compact_json;
 use crate::validate_project;
 use crate::file_hash::digest_hex;
-use crate::history_change::{changed_glb, describe, Change};
+use crate::history_change::{changed_glb, describe, describe_fields, Change};
 use crate::transaction::{
     append_operation, clear_stage, create_stage, prepare_directory, remove_file,
     open_working_project, parse_project_revision, recover, replace, save_if_current, matches_base, sync_write, take_host_error, Failure, HostReader,
@@ -178,8 +178,8 @@ fn document_id(document: &Document<'_>) -> Option<String> {
 }
 
 fn entry(
-    snapshot: &RawValue,
-    neighbor: &RawValue,
+    snapshot: &Document<'_>,
+    neighbor: &Document<'_>,
     options: &Options,
     reverse: bool,
 ) -> Option<Entry> {
@@ -188,7 +188,7 @@ fn entry(
     } else {
         (snapshot, neighbor)
     };
-    let Change { label, detail } = describe(before, after).ok()?;
+    let Change { label, detail } = describe_fields(before, after).ok()?;
     Some(Entry {
         weld_start: None,
         hash: save_snapshot(snapshot, &options.layout)?,
@@ -197,29 +197,30 @@ fn entry(
     })
 }
 
-fn migrate(history: History<'_>, current: &RawValue, options: &Options) -> Option<Index> {
+fn migrate(history: History<'_>, current: &Document<'_>, options: &Options) -> Option<Index> {
     let history = match history {
         History::Indexed(index) => return Some(index),
         History::Legacy(history) => history,
     };
-    let id = document_id(&serde_json::from_str(current.get()).ok()?)?;
+    let id = document_id(current)?;
     let stack = |states: &[&RawValue], reverse| -> Option<Vec<Entry>> {
         let states = &states[states.len().saturating_sub(options.limit)..];
-        states
-            .iter()
-            .enumerate()
-            .map(|(i, &state)| {
-                if document_id(&serde_json::from_str(state.get()).ok()?)? != id {
-                    return None;
-                }
-                entry(
-                    state,
-                    states.get(i + 1).copied().unwrap_or(current),
-                    options,
-                    reverse,
-                )
-            })
-            .collect()
+        // Look ahead one revision to describe each transition. Hold at most
+        // two sets of borrowed fields even when migrating long legacy history.
+        let mut pairs = states.iter()
+            .map(|raw| serde_json::from_str::<Document<'_>>(raw.get()).ok())
+            .peekable();
+        let mut entries = Vec::with_capacity(states.len());
+        while let Some(state) = pairs.next() {
+            let state = state?;
+            if document_id(&state)? != id { return None; }
+            let neighbor = match pairs.peek() {
+                Some(next) => next.as_ref()?,
+                None => current,
+            };
+            entries.push(entry(&state, neighbor, options, reverse)?);
+        }
+        Some(entries)
     };
     Some(Index {
         undo: stack(&history.undo, false)?,
@@ -237,6 +238,17 @@ fn append_index(
     history: History<'_>,
     before: &RawValue,
     after: &RawValue,
+    options: &Options,
+) -> Option<Index> {
+    let before = serde_json::from_str(before.get()).ok()?;
+    let after = serde_json::from_str(after.get()).ok()?;
+    append_fields(history, &before, &after, options)
+}
+
+fn append_fields(
+    history: History<'_>,
+    before: &Document<'_>,
+    after: &Document<'_>,
     options: &Options,
 ) -> Option<Index> {
     let mut index = migrate(history, before, options)?;
@@ -484,8 +496,7 @@ fn commit_fields<'a>(
         Ok(previous) => previous,
         Err(error) => return Some(error.response()),
     };
-    let before = serde_json::from_slice::<&RawValue>(&previous).ok()?;
-    let current: Document<'_> = serde_json::from_str(before.get()).ok()?;
+    let current: Document<'_> = serde_json::from_slice(&previous).ok()?;
     let actual = revision(&current)?;
     if !matches_base(options.expected_file.as_deref()) {
         return Some(br#"{"baseChanged":true}"#.to_vec());
@@ -501,25 +512,26 @@ fn commit_fields<'a>(
     if let Err(error) = validate_project(|key| document.get(key).copied()) {
         return history_error(error);
     }
-    document.insert("revision".into(), &revision);
-    document.insert("updated".into(), time);
     let record = read_index_file()?;
     let history = read_index(&record)?;
     let mut index = if options.weld_start.is_some_and(|start| start != expected) {
-        let index = migrate(history, before, &options)?;
+        let index = migrate(history, &current, &options)?;
         if !index.redo.is_empty() || index.undo.last().and_then(|e| e.weld_start) != options.weld_start {
             return history_error("焊接之后已有其他操作，请重新选择顶点");
         }
         index
     } else {
-        append_index(history, before, after, &options)?
+        append_fields(history, &current, &document, &options)?
     };
     if let Some(start) = options.weld_start {
         index.undo.last_mut()?.weld_start = Some(start);
     }
     // The undo snapshot now owns everything it needs. Release the working
     // bytes before staging another full document alongside the history index.
+    drop(current);
     drop(previous);
+    document.insert("revision".into(), &revision);
+    document.insert("updated".into(), time);
     let log = (actual + 1, serde_json::from_str(time.get()).ok()?, operation);
     publish_revision(&options, document, &index, [log], false, options.draft)
 }
@@ -603,8 +615,7 @@ pub(crate) fn travel(bytes: &[u8], receipt: bool) -> Option<Vec<u8>> {
         Ok(previous) => previous,
         Err(error) => return Some(error.response()),
     };
-    let before: &RawValue = serde_json::from_slice(&previous).ok()?;
-    let mut current: Document<'_> = serde_json::from_str(before.get()).ok()?;
+    let mut current: Document<'_> = serde_json::from_slice(&previous).ok()?;
     let raw_source = current.get("source").copied().filter(|source| source.get().starts_with('{'));
     let Some(raw_source) = raw_source.filter(|_| {
         document_id(&current).as_deref() == Some(id.as_str())
@@ -621,7 +632,7 @@ pub(crate) fn travel(bytes: &[u8], receipt: bool) -> Option<Vec<u8>> {
     };
     let record = read_index_file()?;
     let history = read_index(&record)?;
-    let result = restore_with(history, before, &options, direction, steps, Some(updated),
+    let result = restore_with(history, (&current, previous.trim_ascii()), &options, direction, steps, Some(updated),
         |restored, index, direction, steps| {
             // The working document can still contain package-relative paths.
             let Some(source) = options.layout.map_raw_source(restored.get("source")?, false) else {
@@ -679,7 +690,8 @@ fn restore(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
         &RawValue,
         Option<&RawValue>,
     ) = serde_json::from_slice(bytes).ok()?;
-    restore_with(history, current, &options, direction, steps, updated,
+    let fields = serde_json::from_str(current.get()).ok()?;
+    restore_with(history, (&fields, current.get().as_bytes()), &options, direction, steps, updated,
         |restored, index, _, _| {
             #[derive(Serialize)]
             struct Restored<'a> {
@@ -695,7 +707,7 @@ fn restore(history: History<'_>, bytes: &[u8]) -> Option<Vec<u8>> {
 
 fn restore_with(
     mut history: History<'_>,
-    current: &RawValue,
+    (current_doc, current_bytes): (&Document<'_>, &[u8]),
     options: &Options,
     direction: &RawValue,
     steps: &RawValue,
@@ -723,15 +735,14 @@ fn restore_with(
         return history_error(format!("当前只能{label} {count} 步"));
     }
     let start = count.checked_sub(steps)?;
-    let mut index = migrate(history, current, options)?;
+    let mut index = migrate(history, current_doc, options)?;
     let (from, to) = match direction {
         Direction::Undo => (&mut index.undo, &mut index.redo),
         Direction::Redo => (&mut index.redo, &mut index.undo),
     };
-    let snapshot = load_snapshot(&from.get(start)?.hash, current.get().as_bytes())?;
+    let snapshot = load_snapshot(&from.get(start)?.hash, current_bytes)?;
     let mut restored: Document<'_> = serde_json::from_slice(&snapshot).ok()?;
-    let current_doc: Document<'_> = serde_json::from_str(current.get()).ok()?;
-    if document_id(&restored)? != document_id(&current_doc)? {
+    if document_id(&restored)? != document_id(current_doc)? {
         return None;
     }
     let previous_source = restored.get("source").copied();
@@ -757,14 +768,14 @@ fn restore_with(
     }
     let revision;
     if let Some(updated) = updated {
-        revision = next_revision(&current_doc)?;
+        revision = next_revision(current_doc)?;
         restored.insert("revision".into(), &revision);
         restored.insert("updated".into(), updated);
         if let Some(receipts) = current_doc.get("strokeSaveReceipts") {
             restored.insert("strokeSaveReceipts".into(), receipts);
         }
     }
-    let mut hash = save_snapshot(current, &options.layout)?;
+    let mut hash = save_snapshot(current_doc, &options.layout)?;
     for mut entry in from.drain(start..).rev() {
         entry.weld_start = None;
         std::mem::swap(&mut entry.hash, &mut hash);
@@ -895,8 +906,9 @@ fn matches_snapshot(file: HostReader, expected: &[u8]) -> bool {
     matches!(decoder.read(&mut buffer[..1]), Ok(0))
 }
 
-fn save_snapshot(document: &RawValue, layout: &Layout) -> Option<String> {
-    let mut content: Document<'_> = serde_json::from_str(document.get()).ok()?;
+fn save_snapshot(document: &Document<'_>, layout: &Layout) -> Option<String> {
+    // Clone the small index, not the potentially huge values it borrows.
+    let mut content = document.clone();
     let source = layout.map_raw_source(content.get("source")?, true)?;
     content.insert("source".into(), &source);
     content.retain(|key, _| !matches!(key.as_str(), "revision" | "updated" | "strokeSaveReceipts"));

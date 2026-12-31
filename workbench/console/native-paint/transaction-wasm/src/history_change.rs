@@ -542,13 +542,17 @@ pub(super) fn describe(
 ) -> Result<Change> {
     let before = object(Some(before))?;
     let after = object(Some(after))?;
+    describe_fields(&before, &after)
+}
+
+pub(super) fn describe_fields(before: &Object<'_>, after: &Object<'_>) -> Result<Change> {
     let a = fields(before.get("paint"))?;
     let b = fields(after.get("paint"))?;
     let mut labels = Vec::new();
     if changed_glb(before.get("source").copied(), after.get("source").copied())? {
         labels.push("更新工程模型".into());
     }
-    if changed(&before, &after, "modeling") {
+    if changed(before, after, "modeling") {
         labels.push("模型编辑".into());
     }
     if changed(&a, &b, "renderPreset") {
