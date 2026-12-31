@@ -3,47 +3,20 @@
 //! non-final block ends with a byte-aligned sync flush, so a standard decoder
 //! can continue with the next independent dictionary.
 use super::CacheResult;
-use crate::parallel_deflate::{compress, Block, BLOCK};
+use crate::parallel_deflate::{Block, BLOCK};
 use crc32fast::Hasher;
 use std::{
     collections::VecDeque,
     io::{self, Read, Seek, Write},
-    thread,
 };
 use zip::{read::read_zipfile_from_stream, ZipWriter};
 
 pub(super) const MIN_SIZE: usize = 8 * BLOCK;
 
 fn blocks<'a>(header: &[u8], data: &'a mut [u8], workers: usize) -> io::Result<Vec<Block<'a>>> {
-    let count = data.len().div_ceil(BLOCK);
-    let group = count.div_ceil(workers);
-    thread::scope(|scope| {
-        let mut jobs = Vec::new();
-        for (index, batch) in data.chunks_mut(group * BLOCK).enumerate() {
-            jobs.push(thread::Builder::new().spawn_scoped(scope, move || {
-                batch
-                    .chunks_mut(BLOCK)
-                    .enumerate()
-                    .map(|(local, bytes)| {
-                        let number = index * group + local;
-                        compress(
-                            if number == 0 { header } else { &[] },
-                            bytes,
-                            number + 1 == count,
-                        )
-                    })
-                    .collect::<io::Result<Vec<_>>>()
-            })?);
-        }
-        let mut result = Vec::with_capacity(count);
-        for job in jobs {
-            result.extend(
-                job.join()
-                    .map_err(|_| io::Error::other("UV 缓存压缩失败"))??,
-            );
-        }
-        Ok(result)
-    })
+    // Assign blocks on demand so densely painted rows do not all land on
+    // the same worker. Keep the NPY header in the first DEFLATE block.
+    crate::parallel_deflate::blocks(header, vec![data], BLOCK, true, workers)
 }
 
 struct Segments<'a>(VecDeque<&'a [u8]>);
@@ -67,7 +40,7 @@ pub(super) fn write<W: Write + Seek>(
     data: &mut [u8],
 ) -> CacheResult<()> {
     let size = u32::try_from(header.len() + data.len())?;
-    let workers = thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let workers = crate::pixel_bands::bake_limit();
     let parts = blocks(header, data, workers)?;
     let mut pieces = Segments(VecDeque::with_capacity(parts.len() * 2));
     let mut crc = Hasher::new();
@@ -105,7 +78,20 @@ mod tests {
 
     #[test]
     fn sync_blocks_are_independent_of_worker_count() {
-        let original: Vec<u8> = (0..BLOCK * 3 + 17).map(|i| (i % 113) as u8).collect();
+        // Mix empty and noisy areas, including an incompressible last block.
+        let mut seed = 91u32;
+        let original: Vec<u8> = (0..BLOCK * 7 + 17)
+            .map(|i| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                match i / BLOCK {
+                    0 | 2 => 0,
+                    1 | 6 => (i % 113) as u8,
+                    _ => seed as u8,
+                }
+            })
+            .collect();
         let mut data = original.clone();
         let encoded = |data: &mut [u8], workers| {
             let mut bytes = Vec::new();

@@ -20,11 +20,7 @@ pub(crate) struct Block<'a> {
     pub(crate) crc: Hasher,
 }
 
-pub(crate) fn compress<'a>(
-    header: &[u8],
-    input: &'a mut [u8],
-    last: bool,
-) -> io::Result<Block<'a>> {
+fn compress<'a>(header: &[u8], input: &'a mut [u8], last: bool) -> io::Result<Block<'a>> {
     let mut crc = Hasher::new();
     crc.update(header);
     crc.update(input);
@@ -50,12 +46,15 @@ pub(crate) fn compress<'a>(
     })
 }
 
-// Keep only borrowed slices for the part list. Each worker allocates
-// scratch for a single block, even for an incompressible 4K plane.
-fn gzip_blocks<'a>(
+/// Return blocks in source order regardless of which worker handles them.
+/// ZIP embeds its NPY header in the first block. Streaming gzip terminates
+/// only its last batch. Scratch space is bounded to one block per worker.
+pub(crate) fn blocks<'a>(
+    header: &[u8],
     planes: Vec<&'a mut [u8]>,
     block: usize,
     last: bool,
+    workers: usize,
 ) -> io::Result<Vec<Block<'a>>> {
     let mut chunks: Vec<_> = planes
         .into_iter()
@@ -63,9 +62,9 @@ fn gzip_blocks<'a>(
         .map(|bytes| (bytes, None))
         .collect();
     let count = chunks.len();
-    crate::pixel_bands::for_each_task(&mut chunks, 8, |number, (bytes, output)| {
+    crate::pixel_bands::for_each_task(&mut chunks, workers, |number, (bytes, output)| {
         *output = Some(compress(
-            &[],
+            if number == 0 { header } else { &[] },
             std::mem::take(bytes),
             last && number + 1 == count,
         ));
@@ -87,7 +86,7 @@ pub(crate) fn gzip(planes: Vec<&mut [u8]>, output: &mut Vec<u8>) -> io::Result<(
         }
         return stream.finish().map(|_| ());
     }
-    let parts = gzip_blocks(planes, BLOCK, true)?;
+    let parts = blocks(&[], planes, BLOCK, true, 8)?;
     let compressed: usize = parts.iter().map(|p| p.body.len() + p.extra.len()).sum();
     output.reserve_exact(compressed + 18);
     output.extend_from_slice(HEADER);
@@ -149,7 +148,7 @@ impl StreamingGzip {
             return Ok(());
         }
         self.size = self.size.wrapping_add(self.pending.len() as u32);
-        let parts = gzip_blocks(vec![&mut self.pending], BATCH / 8, last)?;
+        let parts = blocks(&[], vec![&mut self.pending], BATCH / 8, last, 8)?;
         append(parts, &mut self.output, &mut self.crc);
         self.pending.clear();
         Ok(())
