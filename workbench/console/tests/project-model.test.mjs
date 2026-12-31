@@ -248,6 +248,23 @@ test('server resolves material-split vertices to one native edit and refuses mis
   assert.throws(()=>nativeModelSteps(glb,steps),/绑定/);
   assert.throws(()=>nativeModelSteps(glb,[{matrix,targets:[{id:2}]}]),/绑定/);
 });
+test('native history keeps first-seen vertex order across split and instanced meshes',()=>{
+  const glb={nodes:[{name:'left',mesh:0},{name:'right',mesh:0}],scenes:[{nodes:[0,1]}],meshes:[{primitives:[
+    {attributes:{POSITION:0}},{attributes:{POSITION:1}}]}],accessors:[{count:3},{count:3}]};
+  const base=0xfffffff0;
+  for(const last of [base+2,1]){
+    const topology={primitives:{'0:0':{vertices:[base,base+1,base]},'0:1':{vertices:[base,last,base+1]}}};
+    const steps=[{matrix,targets:[{mesh:3,vertices:[1,0]},{mesh:0,vertices:[1,0,2]},{mesh:1,vertices:[1,2]}]},
+      {matrix,targets:[{id:1}]}];
+    const native=nativeModelSteps(glb,steps,topology);
+    assert.deepEqual(native[0].targets,[{object:'right',vertices:[last,base]},{object:'left',vertices:[base+1,base,last]}]);
+    assert.deepEqual(nativeModelSteps(glb,steps,topology,undefined,native),native);
+    const check=history=>nativeModelSteps(glb,steps,topology,undefined,history);
+    assert.throws(()=>check(native.slice(0,1)),/网格目标或共享顶点/);
+    native[1].targets[0].object='left';
+    assert.throws(()=>check(native),/网格目标或共享顶点/);
+  }
+});
 test('project geometry fingerprint invalidates on changes and rejects singular transforms',()=>{
   const state={version:1,binding:'a'.repeat(32),modelSha256:'b'.repeat(64),
     steps:[{matrix,targets:[{id:0}]}],nativeSteps:[{matrix:[...matrix],targets:[{object:'wing'}]}]};
