@@ -27,9 +27,13 @@ if(browserTest){
   await fs.writeFile(path.join(dir,'registry.json'),'{"installed":');
 }
 async function openCenter(page,project){
-  await openPluginProject(page,base,project);
-  await page.locator('#open-settings:enabled').click();
-  await page.locator('#settings-tab-plugins').click();
+  // A cold viewport can signal ready before the browser processes its first
+  // pointer event. Share the startup budget through the first interactive tab.
+  const deadline=performance.now()+180000;
+  const remaining=()=>Math.max(1,Math.ceil(deadline-performance.now()));
+  await openPluginProject(page,base,project,remaining());
+  await page.locator('#open-settings:enabled').click({timeout:remaining()});
+  await page.locator('#settings-dialog[open] #settings-tab-plugins').click({timeout:remaining()});
 }
 const server=spawn(process.execPath,['server.mjs','--port',String(port)],{
   stdio:['pipe','inherit','inherit'],env:{...process.env,ARACHNE_SERVICE_STDIN:'1',ARACHNE_PLUGIN_PYTHON:python,ARACHNE_ALLOW_EXTERNAL_DATA:'1',ARACHNE_DATA_DIR:tmp.path}
