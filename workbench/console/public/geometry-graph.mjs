@@ -4,6 +4,19 @@ const move={x:['X (mm)',0],y:['Y (mm)',0],z:['Z (mm)',0]};
 const scale=axis=>['缩放 '+axis,1,.00001];
 export const columns=['位置 X','位置 Y','位置 Z','法线 X','法线 Y','法线 Z','UV 横向','UV 纵向','索引'];
 function node(label,params={},inputs={geometry:geom},output='geometry'){return {label,params,inputs,output};}
+export const zoneParams={
+  repeat:{iterations:['循环次数',3,0,4096,1]},
+  simulation:{start:['起始帧',1,0,1000000,1],frame:['模拟到帧',2,0,1000000,1],fps:['帧率',24,1,240],substeps:['每帧步数',1,1,32,1]}
+};
+export function zoneCount(n){
+  if(!n.zone)return 1;
+  if(!Object.hasOwn(zoneParams,n.zone))throw Error('未知节点区域');
+  for(const [key,[label,,min,max,step]] of Object.entries(zoneParams[n.zone])){
+    const v=n[key];
+    if(!Number.isFinite(v)||v<min||v>max||step===1&&!Number.isInteger(v))throw Error(label+'无效');
+  }
+  return n.zone==='repeat'?n.iterations:Math.max(0,n.frame-n.start)*n.substeps;
+}
 export const types={
   group:node('节点组',{name:['组名','节点组']}),
   source:node('组输入',{},{}),
@@ -15,6 +28,10 @@ export const types={
   material:node('分配材质',{material:['目标材质','']},{geometry:geom,selection:mask}),
   transfer:node('表面数据传递',{channel:['传递','normal',{normal:'法线',uv:'UV',color:'顶点色',named:'命名属性'}],name:['属性名','weight'],mix:['混合',1,0,1]},{geometry:geom,reference:['来源','geometry']}),
   store:node('写入命名属性',{name:['属性名','weight'],domain:['范围','face',{vertex:'顶点',face:'面',corner:'面角'}]},{geometry:geom,value:['值','field']}),
+  zoneValue:node('区域输入',{source:['读取','index',{index:'迭代索引',frame:'帧',time:'经过秒数',delta:'步长 (秒)'}]}, {},'field'),
+  exists:node('属性存在',{name:['属性名','weight']},{},'field'),
+  removeAttribute:node('移除命名属性',{name:['属性名','weight']}),
+  renameAttribute:node('重命名属性',{name:['属性名','weight'],destination:['新名称','mask']}),
   named:node('读取命名属性',{name:['属性名','weight'],fallback:['默认值',0]}, {},'field'),
   uv:node('生成 UV',{plane:['投影','box',{xy:'XY',xz:'XZ',yz:'YZ',box:'盒式'}],size:['尺寸 (mm)',500,.00001],u:['偏移 U',0],v:['偏移 V',0]},{geometry:geom,u:['U','field'],v:['V','field']}),
   offset:node('沿法线偏移',{mm:['距离 (mm)',1]},{geometry:geom,factor:['顶点权重','field']}),
@@ -49,7 +66,7 @@ export function fromChain(rows=[{type:'line',count:3}]){
 export function externalTarget(graph){
   return graph.nodes.some(n=>n.type==='group'&&externalTarget(n.graph)||n.type==='transfer'&&!graph.links.some(l=>l.to===n.id&&l.input==='reference')||n.type==='scatter'||n.type==='boolean'&&!graph.links.some(l=>l.to===n.id&&l.input==='tool'));
 }
-export function graphPlan(graph,viewer,editing=false,depth=0,budget={remaining:1024}){
+export function graphPlan(graph,viewer,editing=false,depth=0,budget={remaining:1024,steps:0},multiple=1){
   if(graph?.version!==2||!Array.isArray(graph.nodes)||graph.nodes.length>130||!Array.isArray(graph.links)||graph.links.length>390)throw Error('几何节点图无效或超过 128 个运算节点');
   if(depth>8||(budget.remaining-=graph.nodes.length)<0)throw Error('节点组最多嵌套 8 层，总计 1024 个节点');
   const nodes=new Map(),inputs=new Map(),ends={};
@@ -63,7 +80,9 @@ export function graphPlan(graph,viewer,editing=false,depth=0,budget={remaining:1
     if(n.type==='group'){
       if(!Array.isArray(n.published)||n.published.length>1024||n.published.some(p=>typeof p!=='string'||p.length>600))
         throw Error('节点组公开参数无效');
-      graphPlan(n.graph,null,false,depth+1,budget);
+      const steps=multiple*zoneCount(n);
+      if((budget.steps+=steps)>8192)throw Error('嵌套区域计算超过 8192 步，请减少循环次数或模拟帧数');
+      graphPlan(n.graph,null,false,depth+1,budget,steps);
     }
     const {params,label}=types[n.type];
     for(const [k,[name,def,min=-1e7,max=1e7,step]] of Object.entries(params)){
@@ -99,11 +118,15 @@ export function graphPlan(graph,viewer,editing=false,depth=0,budget={remaining:1
   for(const id of nodes.keys())visit(id,false);
   return {nodes,inputs,order,root};
 }
-export function fieldCode(plan,id){
+export function fieldCode(plan,id,clock){
   const code=[],indices=new Map();
   function emit(key){
     if(indices.has(key))return indices.get(key);
     const n=plan.nodes.get(key),spec=types[n.type],ports=plan.inputs.get(key);
+    if(n.type==='zoneValue'){
+      const value=clock?.[n.source]??0;
+      indices.set(key,code.push({type:'value',value})-1);return indices.get(key);
+    }
     const item={type:n.type};
     for(const param of Object.keys(spec.params))item[param]=n[param];
     for(const name of Object.keys(spec.inputs))item[name]=emit(ports.get(name)??ports.get('a'));

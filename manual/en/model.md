@@ -205,6 +205,10 @@ The workbench keeps the original mesh if a shorter array would remove an edited 
 
 Select a mesh and open Object → Deform and Simplify → Geometry Nodes. Follow the green links from Group Input to Group Output. Select the Linear Array header and press Shift+A to insert Join Geometry. Drag the green socket on Group Input to Geometry B to include the original with the array. Insert a Transform after the array to move its first copy away from the original.
 
+- Surface Transfer interpolates normals, UVs, vertex colors or named attributes from a scene object or a connected geometry branch.
+- Group connected nodes with Ctrl+G and choose Repeat or Simulation. Zero iterations pass the input through. Each simulation step carries geometry and named attributes forward. Advancing the frame may reuse the previous result. Rewinding or changing an input recomputes it.
+- Connect Zone Input before grouping to read iteration, frame, step duration or elapsed seconds. You can check, rename and remove named attributes. Set the target frame in the group manually. Timeline playback is independent.
+
 - Drag headers to move nodes or drag empty space to box select. Pan with the middle mouse button, zoom with the wheel and press Home to frame all nodes. Right-click a socket to disconnect. Ctrl+Z undoes an edit. Green circles carry geometry and gray diamonds carry numeric fields.
 - Connect Normal Z from Read Attribute and a Value of 0.9 to inputs A and B of Math. Choose Greater Than and feed the result to Selection on Extrude Faces to affect upward faces. Fields can also control vertex offsets or instance scale. Boolean takes a cutter from another branch or a scene object. Inspect narrow extruded faces before subdividing.
 - Connect Surface Scatter between the input and output. Choose a different visible mesh. Count controls the number of area-weighted candidates. Density and minimum spacing can reduce the final count. Connect Normal Z to Density to favor upward surfaces. Enable Align to Normal and keep the seed fixed for repeatable layouts.

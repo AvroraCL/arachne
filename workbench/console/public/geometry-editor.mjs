@@ -1,7 +1,7 @@
 import {packGroup,unpackGroup,groupParameters} from './geometry-groups.mjs';
 import {canvasDragPan,canvasWheelFactor,dragNodePositions,fitNodeView,marqueeNodeView,nearestNodePort,
   nodeViewPoint,nodeWireCubic,zoomCanvasPose} from './uv-selection-geometry.mjs';
-import {columns,fromChain,graphPlan,makeNode,types} from './geometry-graph.mjs';
+import {columns,fromChain,graphPlan,makeNode,types,zoneParams} from './geometry-graph.mjs';
 
 const el=(tag,className='',textContent='')=>Object.assign(document.createElement(tag),{className,textContent});
 function button(parent,label,title,action){
@@ -16,6 +16,7 @@ function inspect(info,panel){
   panel.replaceChildren();
   if(!info)return;
   panel.append(el('div','',info.faces+' 面　'+info.instances+' 实例　'+info.ms.toFixed(2)+' ms'));
+  if(info.steps!=null)panel.append(el('small','',info.steps+' 步，复用 '+(info.resumed??0)+' 步'));
   const picker=el('select'),wrap=el('div','gn-table');
   picker.setAttribute('aria-label','检查属性');
   const tables=info.tables??[info];
@@ -261,6 +262,17 @@ export function geometryEditor(parent,initial,onChange,materials=[]){
   }
   let publishing;
   function groupControls(card,group){
+    const mode=el('select');
+    mode.setAttribute('aria-label','节点组计算方式');
+    for(const [key,title] of [['','普通组'],['repeat','循环区域'],['simulation','模拟区域']])mode.add(new Option(title,key));
+    mode.value=group.zone??'';
+    mode.oninput=e=>e.stopPropagation();
+    mode.onchange=()=>edit(()=>{
+      if(mode.value)group.zone=mode.value;else delete group.zone;
+      for(const [key,[,value]] of Object.entries(zoneParams[group.zone]??{}))group[key]??=value;
+    });
+    card.append(mode);
+    for(const [key,spec] of Object.entries(zoneParams[group.zone]??{}))param(card,group,key,spec);
     const tools=el('div','gn-group-tools');
     button(tools,'公开参数','设置公开参数',()=>{publishing=publishing===group.id?null:group.id;draw();fit();});
     button(tools,'导出组','导出节点组',()=>{

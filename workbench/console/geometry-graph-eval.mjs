@@ -3,7 +3,7 @@ import {sampleFields} from './geometry-field-runner.mjs';
 import {materialIndex,bindAttributes,domainCorners,editAttributes} from './geometry-attributes.mjs';
 import {evaluatePath,followCurve,sweep} from './geometry-curves.mjs';
 import {Box3,Euler,Matrix3,Matrix4,Quaternion,Vector3} from 'three';
-import {fieldCode,graphPlan,types} from './public/geometry-graph.mjs';
+import {fieldCode,graphPlan,types,zoneCount} from './public/geometry-graph.mjs';
 import {capacity,geometryGraph,geometryNodes} from './public/uv-selection-geometry.mjs';
 import {polygonNormal,worldMatrix} from './mesh-glb.mjs';
 import {editMesh,markerCopies} from './mesh-operators.mjs';
@@ -91,7 +91,7 @@ function placement([x,y,z,turn,size]){
 // A branch that edits geometry always gets its own cage, including UV corners.
 export async function evaluateGraph(inputs,op,ctx,initial){
   const {doc,transform,indexSelection,copyCage,viewer,inspect}=ctx;
-  const plan=graphPlan(op.graph,viewer),results=new Map(),debug={viewer:plan.root,nodes:[]};
+  const plan=ctx.zonePlan??graphPlan(op.graph,viewer),results=new Map(),debug={viewer:plan.root,nodes:[]};
   const world=worldMatrix(doc,op.node),bounds=new Box3();
   for(const mesh of inputs)for(const f of mesh.faces.values())for(const c of f)bounds.expandByPoint(c.p);
   const center=bounds.getCenter(new Vector3()),metric=world.clone().setPosition(0,0,0);
@@ -136,8 +136,8 @@ export async function evaluateGraph(inputs,op,ctx,initial){
     return {parts,matrix:world.clone().invert().multiply(worldMatrix(doc,id))};
   }
   async function sample(id,domain,rows,info,mesh){
-    const field=fieldCode(plan,id);
-    const records=mesh&&field.some(x=>x.type==='named')?domainCorners(mesh,domain):null;
+    const field=fieldCode(plan,id,ctx.clock);
+    const records=mesh&&field.some(x=>x.type==='named'||x.type==='exists')?domainCorners(mesh,domain):null;
     const values=await sampleFields(field,rows,records,info);
     if(inspect&&id){
       const examples=rows.slice(0,8);
@@ -148,7 +148,7 @@ export async function evaluateGraph(inputs,op,ctx,initial){
     }
     return values;
   }
-  async function evaluate(n,info){
+  async function evaluate(n,info,resume){
     const ports=plan.inputs.get(n.id),get=name=>results.get(ports.get(name));
     if(n.type==='source')return initial??base(inputs);
     if(['curve','profile','resample'].includes(n.type))return evaluatePath(n,get('curve'));
@@ -159,7 +159,21 @@ export async function evaluateGraph(inputs,op,ctx,initial){
       checkSize(result,ms.length,op.shared);return result;
     }
     if(n.type==='output')return g;
-    if(n.type==='group')return evaluateGraph(inputs,{...op,graph:n.graph},{...ctx,viewer:undefined,inspect:false},g);
+    if(n.type==='group'){
+      const count=zoneCount(n),child={...ctx,viewer:undefined,inspect:false,zonePlan:graphPlan(n.graph)};
+      const sub={...op,graph:n.graph};
+      let state=resume?.state??g;
+      if(resume)info.resumed=resume.index;
+      for(let index=resume?.index??0;index<count;index++){
+        if(n.zone==='simulation'){
+          const delta=1/(n.fps*n.substeps);
+          child.clock={index,frame:n.start+(index+1)/n.substeps,delta,time:(index+1)*delta};
+        }else if(n.zone)child.clock={...ctx.clock,index};
+        state=await evaluateGraph(inputs,sub,child,state);
+      }
+      if(n.zone)info.steps=count;
+      return state;
+    }
     if(n.type==='join'){
       const other=get('other');
       if(g.meshes===other.meshes){
@@ -176,7 +190,7 @@ export async function evaluateGraph(inputs,op,ctx,initial){
       const matrices=[],field=ports.get('density');
       if(n.type==='scatter'){
         const {parts,matrix}=external();
-        const code=fieldCode(plan,field),corners=code.some(x=>x.type==='named')?[]:null;
+        const code=fieldCode(plan,field,ctx.clock),corners=code.some(x=>x.type==='named'||x.type==='exists')?[]:null;
         // Legacy scatter sequences sample once per input instance, in order.
         const legacy=ms.length>1&&!n.align&&!field&&!n.minDistance;
         const tris=[],target=relative.clone().multiply(matrix);
@@ -235,7 +249,7 @@ export async function evaluateGraph(inputs,op,ctx,initial){
       const linked=get('reference');
       const src=linked?{parts:bake(linked),matrix:new Matrix4()}:external();
       transferSurface(parts,src,world,n);
-    }else if(['uv','material','store'].includes(n.type)){
+    }else if(['uv','material','store','removeAttribute','renameAttribute'].includes(n.type)){
       await editAttributes(parts,n,ports,ctx,metric,pivot,sample,meshSamples,row,info);
     }else if(n.type==='subdivide'){
       subdivideSlots(parts,{type:'subdivide',count:n.count});
@@ -298,7 +312,7 @@ export async function evaluateGraph(inputs,op,ctx,initial){
     if(entry?.result){
       g=entry.result;
       Object.assign(info,entry.info,{cached:true});
-    }else try{g=await evaluate(n,info);}catch(error){throw Error(types[n.type].label+'：'+error.message,{cause:error});}
+    }else try{g=await evaluate(n,info,entry?.resume);}catch(error){throw Error(types[n.type].label+'：'+error.message,{cause:error});}
     if(cache)cache.keep(entry,g,info);
     results.set(n.id,g);
     for(const id of plan.inputs.get(n.id).values()){

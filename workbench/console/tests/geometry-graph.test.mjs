@@ -365,3 +365,65 @@ test('M-01 Dorsal transfers rest-space skin to Cowl without dropping influences'
     assert.ok(Math.abs(transferred[1].bindings.Cowl.weights[i]-.6)<1e-6);
   }
 });
+
+test('M-01 repeat zones replay the same operations, support zero and reject excessive nested work',async()=>{
+  const step={type:'transform',x:12},graph=fromChain([step]);
+  const zone=packGroup(graph,new Set(['n1']),'loop');
+  Object.assign(zone,{zone:'repeat',iterations:4});
+  const output=async g=>{
+    const file=unpack((await evaluateMesh(source,{operation:op(g)})).bytes);
+    // The two modifier histories differ. Compare all emitted vertex streams.
+    return Buffer.from(file.bin);
+  };
+  const repeated=await output(graph);
+  assert.ok(repeated.equals(await output(fromChain(Array(4).fill(step)))));
+  zone.iterations=0;
+  assert.ok((await output(graph)).equals(await output(fromChain([]))));
+  zone.iterations=4096;
+  const nested=packGroup(graph,new Set(['loop']),'outside');
+  Object.assign(nested,{zone:'repeat',iterations:4});
+  assert.throws(()=>graphPlan(graph),/8192/);
+});
+test('M-01 simulation feedback per substep, rewind and named attribute lifecycle',async()=>{
+  const graph=fromChain([{type:'store',name:'age',domain:'vertex'}]);
+  attach(graph,'named','last',{name:'age'},[['last','sum','a']]);
+  attach(graph,'zoneValue','dt',{source:'delta'},[['dt','sum','b']]);
+  attach(graph,'math','sum',{operation:'add'},[['sum','n1','value']]);
+  const zone=packGroup(graph,new Set(['n1']),'sim');
+  Object.assign(zone,{zone:'simulation',start:1,frame:4,fps:24,substeps:2});
+  const sample=async()=>{
+    const result=await evaluateMesh(source,{operation:op(JSON.parse(JSON.stringify(graph)))});
+    const part=loadPart(unpack(result.bytes),node,0);
+    return [...part.faces.values()][0][0].extra;
+  };
+  const first=await sample();
+  assert.ok(Math.abs(first._ARACHNE_616765[0]-.125)<1e-6);
+  zone.frame=2;
+  assert.ok(Math.abs((await sample())._ARACHNE_616765[0]-1/24)<1e-6);
+  zone.frame=4;
+  assert.deepEqual(await sample(),first);
+  const after=(type,id,params)=>{
+    const wire=graph.links.find(l=>l.to==='n2');
+    attach(graph,type,id,params,[[wire.from,id,'geometry']]);wire.from=id;
+  };
+  after('renameAttribute','rename',{name:'age',destination:'t'});
+  assert.ok((await sample())._ARACHNE_74);
+  after('removeAttribute','remove',{name:'t'});
+  assert.equal((await sample())?._ARACHNE_74,undefined);
+});
+test('M-01 simulation previews only reuse forward steps with identical settings',async()=>{
+  const graph=fromChain([{type:'transform',x:1}]),session={};
+  const zone=packGroup(graph,new Set(['n1']),'sim');
+  Object.assign(zone,{zone:'simulation',frame:5,start:1,substeps:2,fps:24});
+  const run=cache=>evaluateMesh(source,{operation:op(graph),preview:true,previewEncoding:'binary32',gpuInstances:true},null,cache);
+  const debug=r=>r.geometryDebug.nodes.find(n=>n.id==='sim');
+  await run(session);
+  zone.frame=6;
+  const next=await run(session);
+  assert.equal(debug(next).resumed,8);
+  assert.deepEqual(next.visibleParts,(await run({})).visibleParts);
+  zone.frame=2;
+  assert.equal(debug(await run(session)).resumed,undefined);
+  zone.frame=7;zone.fps=30;
+  assert.equal(debug(await run(session)).resumed,undefined);
+});

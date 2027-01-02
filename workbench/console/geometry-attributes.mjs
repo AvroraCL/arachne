@@ -17,12 +17,13 @@ export function domainCorners(mesh,domain){
   return records;
 }
 export function bindAttributes(field,records){
-  if(!field.some(x=>x.type==='named'))return field;
+  if(!field.some(x=>x.type==='named'||x.type==='exists'))return field;
 
   return field.map(item=>{
-    if(item.type!=='named')return item;
+    if(item.type!=='named'&&item.type!=='exists')return item;
     const key=attributeKey(item.name);
     if(!records)throw Error('命名属性需要顶点、面或面角输入');
+    if(item.type==='exists')return {type:'named',values:records.map(cs=>+cs.every(c=>c.extra?.[key]!=null))};
     return {type:'named',values:records.map(cs=>cs.reduce((sum,c)=>sum+(c.extra?.[key]?.[0]??item.fallback),0)/cs.length)};
   });
 }
@@ -64,6 +65,25 @@ export function materialIndex(doc,name){
   return index;
 }
 export async function editAttributes(parts,n,ports,ctx,metric,pivot,sample,meshSamples,row,info){
+  if(n.type==='removeAttribute'||n.type==='renameAttribute'){
+    const key=attributeKey(n.name),to=n.type==='renameAttribute'?attributeKey(n.destination):null;
+    if(key===to)return;
+    for(const mesh of parts){
+      if(!mesh.channelNames?.includes(key))continue;
+      if(to&&mesh.channelNames.includes(to))throw Error('目标属性已存在');
+      for(const face of mesh.faces.values())for(const c of face){
+        if(!c.extra?.[key])continue;
+        c.extra={...c.extra};
+        if(to)c.extra[to]=c.extra[key];
+        delete c.extra[key];
+        if(!Object.keys(c.extra).length)delete c.extra;
+      }
+      mesh.channelNames=mesh.channelNames.filter(k=>k!==key);
+      if(to)mesh.channelNames.push(to);
+      if(!mesh.channelNames.length)delete mesh.channelNames;
+    }
+    return;
+  }
   const extras=[],domain=n.type==='material'?'face':n.type==='uv'?'corner':n.domain;
   const target=n.type==='material'?materialIndex(ctx.doc,n.material):-1;
   const inverse=metric.clone().invert();

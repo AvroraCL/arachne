@@ -41,7 +41,7 @@ export async function sampleFields(field,samples,records,info){
   // attributes on the exact WASM path, even when GPU fields are requested.
   if(process.env.ARACHNE_GPU_FIELDS==='1'&&samples.length>=65536&&samples.length<=1800000&&
     field.length<=32&&field.filter(op=>op.type==='noise').length*samples.length>=1000000&&
-    !field.some(op=>['named','switch'].includes(op.type))){
+    !field.some(op=>['named','exists','switch'].includes(op.type))){
     try{
       const {computeFields}=await import('./gpu-fields.mjs');
       const {backend,values}=await computeFields({field,rows:samples});
