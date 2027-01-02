@@ -13,6 +13,7 @@ export const types={
   transform:node('变换',{...move,rx:['旋转 X (°)',0],ry:['旋转 Y (°)',0],angle:['旋转 Z (°)',0],scale:['整体缩放',1,.00001],sx:scale('X'),sy:scale('Y'),sz:scale('Z')},{geometry:geom,selection:mask,factor:['缩放倍率','field']}),
   randomize:node('随机变化',{seed,angle:['旋转 ±°',30,0],scale:['缩放 ±',.2,0,.999]}),
   material:node('分配材质',{material:['目标材质','']},{geometry:geom,selection:mask}),
+  transfer:node('表面数据传递',{channel:['传递','normal',{normal:'法线',uv:'UV',color:'顶点色',named:'命名属性'}],name:['属性名','weight'],mix:['混合',1,0,1]},{geometry:geom,reference:['来源','geometry']}),
   store:node('写入命名属性',{name:['属性名','weight'],domain:['范围','face',{vertex:'顶点',face:'面',corner:'面角'}]},{geometry:geom,value:['值','field']}),
   named:node('读取命名属性',{name:['属性名','weight'],fallback:['默认值',0]}, {},'field'),
   uv:node('生成 UV',{plane:['投影','box',{xy:'XY',xz:'XZ',yz:'YZ',box:'盒式'}],size:['尺寸 (mm)',500,.00001],u:['偏移 U',0],v:['偏移 V',0]},{geometry:geom,u:['U','field'],v:['V','field']}),
@@ -46,7 +47,7 @@ export function fromChain(rows=[{type:'line',count:3}]){
   return {version:2,nodes,links:nodes.slice(1).map(({id},i)=>({from:nodes[i].id,to:id,input:'geometry'}))};
 }
 export function externalTarget(graph){
-  return graph.nodes.some(n=>n.type==='group'&&externalTarget(n.graph)||n.type==='scatter'||n.type==='boolean'&&!graph.links.some(l=>l.to===n.id&&l.input==='tool'));
+  return graph.nodes.some(n=>n.type==='group'&&externalTarget(n.graph)||n.type==='transfer'&&!graph.links.some(l=>l.to===n.id&&l.input==='reference')||n.type==='scatter'||n.type==='boolean'&&!graph.links.some(l=>l.to===n.id&&l.input==='tool'));
 }
 export function graphPlan(graph,viewer,editing=false,depth=0,budget={remaining:1024}){
   if(graph?.version!==2||!Array.isArray(graph.nodes)||graph.nodes.length>130||!Array.isArray(graph.links)||graph.links.length>390)throw Error('几何节点图无效或超过 128 个运算节点');
@@ -88,7 +89,7 @@ export function graphPlan(graph,viewer,editing=false,depth=0,budget={remaining:1
     for(const [port,[label,kind]] of Object.entries(spec.inputs)){
       const next=inputs.get(id).get(port);
       if(next)visit(next,active);
-      else if(active&&!editing&&(kind==='geometry'&&port!=='tool'||kind==='curve'||kind==='profile'||n.type==='store'||['field','vector'].includes(spec.output)&&!(n.type==='vectorMath'&&n.operation==='normalize'&&port==='b')))throw Error(spec.label+'未连接'+label);
+      else if(active&&!editing&&(kind==='geometry'&&port!=='tool'&&port!=='reference'||kind==='curve'||kind==='profile'||n.type==='store'||['field','vector'].includes(spec.output)&&!(n.type==='vectorMath'&&n.operation==='normalize'&&port==='b')))throw Error(spec.label+'未连接'+label);
     }
     pending.delete(id);seen.add(id);if(active)order.push(n);
   }

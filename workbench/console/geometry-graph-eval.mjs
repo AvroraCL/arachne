@@ -1,3 +1,4 @@
+import {transferSurface} from './geometry-transfer.mjs';
 import {sampleFields} from './geometry-field-runner.mjs';
 import {materialIndex,bindAttributes,domainCorners,editAttributes} from './geometry-attributes.mjs';
 import {evaluatePath,followCurve,sweep} from './geometry-curves.mjs';
@@ -230,7 +231,11 @@ export async function evaluateGraph(inputs,op,ctx,initial){
       return {meshes:g.meshes.map(m=>({...m,material})),matrices:ms};
     }
     const parts=bake(g);
-    if(['uv','material','store'].includes(n.type)){
+    if(n.type==='transfer'){
+      const linked=get('reference');
+      const src=linked?{parts:bake(linked),matrix:new Matrix4()}:external();
+      transferSurface(parts,src,world,n);
+    }else if(['uv','material','store'].includes(n.type)){
       await editAttributes(parts,n,ports,ctx,metric,pivot,sample,meshSamples,row,info);
     }else if(n.type==='subdivide'){
       subdivideSlots(parts,{type:'subdivide',count:n.count});

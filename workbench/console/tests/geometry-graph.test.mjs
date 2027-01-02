@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 import {evaluateMesh,meshHistory} from '../hard-surface.mjs';
-import {BufferAttribute,BufferGeometry,DoubleSide,InstancedMesh,Matrix3,Matrix4,MeshBasicMaterial,Raycaster,Vector3} from 'three';
+import {Float32BufferAttribute,BufferAttribute,BufferGeometry,DoubleSide,InstancedMesh,Matrix3,Matrix4,MeshBasicMaterial,Raycaster,Vector3} from 'three';
 import {primitiveGlb} from '../primitive-model.mjs';
 import {unpack,writer,rows,worldMatrix,loadPart} from '../mesh-glb.mjs';
 import {graphPlan,fromChain,makeNode} from '../public/geometry-graph.mjs';
@@ -328,5 +328,40 @@ test('M-01 dense fields preserve sample order and bounded noise error on the nat
   }finally{
     if(previous===undefined)delete process.env.ARACHNE_GPU_FIELDS;
     else process.env.ARACHNE_GPU_FIELDS=previous;
+  }
+});
+
+test('M-01 interpolate surface normals and UVs from another object and accept a geometry reference',async()=>{
+  for(const channel of ['uv','normal']){
+    const graph=fromChain([{type:'transfer',channel}]);
+    const next=unpack((await evaluateMesh(source,{operation:op(graph)})).bytes);
+    const before=loadPart(unpack(source),node,0),after=loadPart(next,node,0);
+    const vectors=m=>[...m.faces.values()].flat().map(c=>c[channel==='normal'?'n':'uv'].toArray());
+    assert.notDeepEqual(vectors(before),vectors(after));
+    assert.ok(vectors(after).flat().every(Number.isFinite));
+  }
+  const graph=fromChain([{type:'store',domain:'corner'},{type:'transfer',channel:'named'}]);
+  attach(graph,'value','v',{value:.75},[['v','n1','value']]);
+  graph.links.push({from:'n1',to:'n2',input:'reference'});
+  const res=unpack((await evaluateMesh(source,{operation:op(graph)})).bytes);
+  const a=res.doc.meshes[res.doc.nodes[node].mesh].primitives[0].attributes;
+  assert.ok(Object.keys(a).some(k=>k.startsWith('_ARACHNE_')));
+});
+
+test('M-01 Dorsal transfers rest-space skin to Cowl without dropping influences',async()=>{
+  const {manageWeights}=await import('../public/skin-weights.mjs');
+  const file=unpack(source);
+  function surface(id){
+    const prim=doc.meshes[doc.nodes[id].mesh].primitives[0];
+    const geometry=new BufferGeometry().setAttribute('position',new Float32BufferAttribute(rows(file,prim.attributes.POSITION,'VEC3').flat(),3));
+    if(prim.indices!=null)geometry.setIndex(rows(file,prim.indices,'SCALAR').flat());
+    return {geometry,matrixWorld:worldMatrix(doc,id)};
+  }
+  const a=surface(node),b=surface(cutter);
+  const bones=[{object:'Dorsal',weight:.4},{object:'Dorsal',weight:.6}];
+  const transferred=manageWeights(bones,'Dorsal',[a],{action:'transfer',surface:true,target:'Cowl'},[b]);
+  for(let i=0;i<b.geometry.attributes.position.count;i++){
+    assert.ok(Math.abs(transferred[0].bindings.Cowl.weights[i]-.4)<1e-6);
+    assert.ok(Math.abs(transferred[1].bindings.Cowl.weights[i]-.6)<1e-6);
   }
 });

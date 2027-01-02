@@ -1,3 +1,4 @@
+import {projector} from './surface-sampler.mjs';
 import {Vector3} from 'three';
 import {weightNeighbors,sparseWeights} from './uv-selection-geometry.mjs';
 
@@ -11,20 +12,37 @@ function positions(meshes){
   }
   return out;
 }
-export function manageWeights(bones,object,meshes,{action,threshold=.01,limit=4,target},destination){
+function surfaceMap(meshes,destination){
+  const ids=[];
+  let offset=0;
+  for(const {geometry:g} of meshes){
+    const n=g.attributes.position.count,m=g.index?.count??n;
+    if(m%3)throw Error('表面传递需要三角网格');
+    for(let i=0;i<m;i++)ids.push(offset+(g.index?g.index.getX(i):i));
+    offset+=n;
+  }
+  const project=projector(positions(meshes),ids),v=new Vector3();
+  const points=positions(destination),out=new Float64Array(points.length*2);
+  for(let i=0;i<points.length;i+=3){
+    const hit=project(v.fromArray(points,i));
+    out.set(hit.ids,2*i);out.set(hit.weights,2*i+3);
+  }
+  return out;
+}
+export function manageWeights(bones,object,meshes,{action,threshold=.01,limit=4,target,surface=false},destination){
   if(!['transfer','smooth','clean','limit'].includes(action)||!Number.isInteger(limit)||limit<1||
     !(threshold>=0&&threshold<=1))throw Error('权重选项无效');
   const transfer=action==='transfer',name=transfer?target:object;
   if(transfer&&(!target||object===target||!destination))throw Error('请选择另一个目标网格');
   const count=(destination||meshes).reduce((n,m)=>n+m.geometry.attributes.position.count,0);
-  const map=transfer?weightNeighbors(positions(meshes),positions(destination)):null;
+  const map=transfer?(surface?surfaceMap(meshes,destination):weightNeighbors(positions(meshes),positions(destination))):null;
   const records=bones.map(b=>{
     const src=skinOf(b,object),dst=skinOf(b,name),locked=b.weightLocked;
     return {b,src,dst,locked,skin:locked?dst:src,weights:{}};
   }).filter(o=>o.src||o.dst);
   const free=records.filter(o=>!o.locked);
   if(!free.some(o=>o.src))throw Error('没有可编辑的权重');
-  sparseWeights(records,count,{action,threshold,limit,map,meshes},(i,id,w)=>{records[id].weights[i]=w;});
+  sparseWeights(records,count,{action:transfer&&surface?"surface":action,threshold,limit,map,meshes},(i,id,w)=>{records[id].weights[i]=w;});
   const result=new Map();
   for(const {b,src,weights} of free){
     const skin={weight:0,weights};

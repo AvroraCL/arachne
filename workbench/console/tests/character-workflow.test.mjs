@@ -136,3 +136,12 @@ test('sparse smoothing shares split vertices within a primitive and invalidates 
   const locked={object:'a',weight:.7,weightLocked:true};
   assert.throws(()=>manageWeights([...bones,locked,locked],'a',[a],{action:'limit'}),/锁定/);
 });
+
+test('surface transfer blends barycentric influences and leaves locked destination weights intact',()=>{
+  const src=mesh('a',[0,0,0,1,0,0,0,1,0]),dst=mesh('b',[.25,.25,1,.5,0,0,0,1,0]);
+  const bones=[0,1,2].map(i=>({id:String(i),object:'a',weight:0,weights:{[i]:1}}));
+  bones.push({id:'fixed',object:'b',weightLocked:true,weight:.2,weights:{}});
+  const result=manageWeights(bones,'a',[src],{action:'transfer',surface:true,target:'b'},[dst]);
+  assert.equal(result[3],bones[3]);
+  assert.deepEqual(result.slice(0,3).map(b=>b.bindings.b.weights[0]),[.4,.2,.2]);
+});

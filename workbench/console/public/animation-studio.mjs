@@ -193,14 +193,14 @@ export function mountStudio(ctx,s,inspector,actions,groups,{button,field,select,
       scalar('最大影响数',settings.limit,1,256,1,v=>settings.limit=v);
       const targets=objects.filter(([id])=>id!==source);
       let dest=targets[0]?.[0];
-      const manage=action=>{
+      const manage=(action,surface=false)=>{
         if(action==='transfer'&&items.some(b=>skinOf(b,dest))&&!confirm('替换目标网格未锁定的权重？'))return;
-        return save({bones:view().manageWeights(items,source,{action,target:dest,threshold:settings.threshold,limit:settings.limit})});
+        return save({bones:view().manageWeights(items,source,{action,surface,target:dest,threshold:settings.threshold,limit:settings.limit})});
       };
       row(act('清理权重',()=>manage('clean')),act('平滑权重',()=>manage('smooth')),act('限制影响数',()=>manage('limit')));
       if(targets.length){
         pick('传递到',targets,dest,id=>dest=id);
-        row(act('按最近顶点传递权重',()=>manage('transfer')));
+        row(act('按表面传递权重',()=>manage('transfer',true)),act('按最近顶点传递权重',()=>manage('transfer')));
       }
       heading('姿态　已选 '+ids.size);
       tip('在视口点选骨骼，Shift 加选。镜像按左 / 右或 .L / .R 配对。');

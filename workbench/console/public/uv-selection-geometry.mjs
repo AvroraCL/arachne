@@ -3665,7 +3665,7 @@ export function skinBrushInfluences(bones,count,painting){
 }
 
 export function sparseWeights(records,count,{action,threshold=0,limit=0,offset=0,meshes,map},emit){
-  const code={clean:1,limit:2,smooth:3,transfer:4,bind:5}[action];
+  const code={clean:1,limit:2,smooth:3,transfer:4,bind:5,surface:8}[action];
   const links=code===3?meshes.map(m=>skinAdjacency(m.geometry)):[];
   const keys=records.map(({skin})=>Object.keys(skin?.weights??{}));
   const data=coordinates(4+records.length*3+keys.reduce((n,k)=>n+2*k.length,0)+

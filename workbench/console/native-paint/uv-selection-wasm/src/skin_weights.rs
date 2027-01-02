@@ -237,6 +237,13 @@ pub fn process(mut data: &[f64], action: u32, n: usize, bones: usize) -> Result<
         if budget < -1e-7 || action == 2 && used > limit {
             return Err("锁定权重已超出限制");
         }
+        // Each projected point carries 3 source IDs and barycentric weights.
+        // Keep only sparse influences and apply locks in destination space.
+        let surface = if action == 8 {
+            Some(take(&mut data, 6)?)
+        } else {
+            None
+        };
         let src = if action == 4 {
             take(&mut data, 1)?[0] as usize
         } else {
@@ -253,7 +260,39 @@ pub fn process(mut data: &[f64], action: u32, n: usize, bones: usize) -> Result<
             continue;
         }
         values.clear();
-        free.visit(src, |id, w| values.push((id, w)));
+        if let Some(row) = surface {
+            if row[..3]
+                .iter()
+                .any(|v| !v.is_finite() || *v != *v as u32 as f64)
+                || row[3..].iter().any(|v| !(0.0..=1.0).contains(v))
+                || (row[3..].iter().sum::<f64>() - 1.).abs() > 1e-6
+            {
+                return Err(INVALID);
+            }
+            ids.clear();
+            for j in 0..3 {
+                if row[j + 3] == 0. {
+                    continue;
+                }
+                free.visit(row[j] as usize, |id, w| {
+                    if sums[id] == 0. {
+                        ids.push(id);
+                    }
+                    sums[id] += w * row[j + 3];
+                });
+            }
+            for &id in &ids {
+                values.push((id, sums[id]));
+                sums[id] = 0.;
+            }
+            values.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            if used > limit {
+                return Err("锁定权重已超出限制");
+            }
+            values.truncate(limit - used);
+        } else {
+            free.visit(src, |id, w| values.push((id, w)));
+        }
         if !neighbors.is_empty() {
             ids.clear();
             for &j in neighbors {
