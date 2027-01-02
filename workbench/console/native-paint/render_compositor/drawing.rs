@@ -152,7 +152,8 @@ impl PickRows {
                 }
                 if let Ok(i) = table.binary_search_by_key(&key, |pair| pair.0) {
                     let alpha = super::sample(row, image.offset[8] + x * stride, image.half);
-                    let alpha = (alpha.clamp(0., 1.) * 65535.).round() as u16;
+                    let alpha = (alpha.clamp(0., 1.).min(super::coverage(row, image, x)) * 65535.)
+                        .round() as u16;
                     self.hits[table[i].1] += usize::from(alpha > 0);
                     let line = &mut self.pixels[table[i].1];
                     line[4 * x + 2..4 * x + 4].copy_from_slice(&alpha.to_be_bytes());
@@ -220,22 +221,35 @@ pub fn prepare(config: &Path) -> Result<Vec<Value>> {
     }
     let mut file = File::open(&req.source)?;
     let len = usize::try_from(file.metadata()?.len())?;
-    let stride = 8 + w * (28 + usize::from(req.bits) / 2);
-    let header_len = len
-        .checked_sub(stride * h)
-        .filter(|n| *n <= 17 * 1024 * 1024)
-        .ok_or(BAD)?;
-    let mut header = vec![0; header_len];
-    file.read_exact(&mut header)?;
-    let image = parse_header(&header, len)?;
-    if [image.w, image.h] != req.size || image.step != stride || !image.rows.is_empty() {
-        return Err(BAD.into());
-    }
+    // Try the shorter header first. Older files omit the coverage plane.
+    // Validate the actual channel layout and row offsets before streaming.
+    let mut header = Vec::new();
+    let mut candidates = [32, 28].into_iter().filter_map(|aux| {
+        let stride = 8 + w * (aux + usize::from(req.bits) / 2);
+        len.checked_sub(stride * h)
+            .filter(|n| *n <= 17 * 1024 * 1024)
+            .map(|n| (stride, n))
+    });
+    let (image, stride, header_len) = loop {
+        let (stride, n) = candidates.next().ok_or(BAD)?;
+        let previous = header.len();
+        header.resize(n, 0);
+        file.read_exact(&mut header[previous..])?;
+        if let Ok(image) = parse_header(&header, len) {
+            if [image.w, image.h] == req.size
+                && image.step == stride
+                && image.rows.is_empty()
+                && image.half == (req.bits == 16)
+            {
+                break (image, stride, n);
+            }
+        }
+    };
     let mut row = vec![0; stride];
     let mut range = [f32::MAX, 0f32];
     if req.passes.contains(&Pass::Depth) {
         // Range normalization only needs the Z plane. Skip the remaining
-        // 8 or 10 interleaved words per pixel on the preliminary pass.
+        // interleaved words per pixel on the preliminary pass.
         for y in 0..h {
             let offset = header_len + y * stride + image.offset[3];
             file.seek(SeekFrom::Start(offset as u64))?;

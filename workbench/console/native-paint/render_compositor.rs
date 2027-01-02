@@ -1,6 +1,6 @@
 // Only the workbench's verified, uncompressed multi-pass EXR layout is accepted.
 pub mod drawing;
-use crate::{filters, render_exr_spaces::exr_space, render_layers::PLANES};
+use crate::{filters, render_exr_spaces::exr_space, render_layers::planes};
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -67,14 +67,14 @@ fn parse_header(mut data: &[u8], len: usize) -> Result<Image<'_>> {
     if w > 8192 || h > 8192 {
         return Err(BAD.into());
     }
-    let labels = serde_json::from_slice(attr("arachneMasks")?)?;
+    let labels: Value = serde_json::from_slice(attr("arachneMasks")?)?;
     let space = std::str::from_utf8(attr("colorInteropID")?)?;
     exr_space(space).ok_or(BAD)?;
     let mut channels = attr("channels")?;
     let mut half = false;
     let mut offset = [0; 12];
     let mut step = 8;
-    for (name, k) in PLANES {
+    for (name, k) in planes(labels["coverage"] == true) {
         if text(&mut channels)? != name {
             return Err(BAD.into());
         }
@@ -184,6 +184,14 @@ fn pixels<'a>(image: &'a Image<'_>) -> Result<impl Iterator<Item = [f32; 4]> + '
         })
     }))
 }
+fn coverage(row: &[u8], image: &Image, x: usize) -> f32 {
+    if image.offset[7] == 0 {
+        1.
+    } else {
+        sample(row, image.offset[7] + 4 * x, false).clamp(0., 1.)
+    }
+}
+
 fn plane<'a>(image: &'a Image<'a>, k: usize) -> impl Iterator<Item = f32> + 'a {
     image
         .rows
@@ -301,10 +309,17 @@ fn apply_nodes(src: &Image, other: Option<&Image>, plan: &[Node]) -> Result<Vec<
                 if id == 0 || src.labels[key].get(id.to_string()).is_none() {
                     return Err("遮罩编号不存在".into());
                 }
-                for ((p, z), v) in rgba.iter_mut().zip(&mut depth).zip(plane(src, k)) {
+                for (i, ((p, z), v)) in rgba.iter_mut().zip(&mut depth).zip(plane(src, k)).enumerate() {
                     if v != id as f32 {
                         *p = [0.; 4];
                         *z = 0.;
+                    } else if src.offset[7] != 0 && p[3] > 0. {
+                        // The premultiplied beauty may already include this alpha.
+                        let row = &src.rows[(i / w) * src.step..];
+                        let scale = (coverage(row, src, i % w) / p[3]).min(1.);
+                        for v in p {
+                            *v *= scale;
+                        }
                     }
                 }
             }
@@ -349,12 +364,16 @@ use crate::matte_manifest::{attribute,manifest};
 use crate::matte_manifest::{matte_bits,matte_hash};
 fn crypto(src: &Image, mut out: impl Write) -> Result<()> {
     let (mut header, channels, ids) = manifest(&src.labels)?;
-    // Keep every original channel. Insert both RGBA groups after A and B.
+    // Crypto groups follow A, B and optional Coverage.Y in EXR lexical order.
+    let split = planes(src.offset[7] != 0)
+        .take_while(|&(_, k)| k != 3)
+        .map(|(name, _)| name.len() + 17)
+        .sum::<usize>();
     for &(key, kind, value) in &src.attrs {
         if key == "channels" {
-            let mut data = value[..36].to_vec();
+            let mut data = value[..split].to_vec();
             data.extend_from_slice(&channels);
-            data.extend_from_slice(&value[36..]);
+            data.extend_from_slice(&value[split..]);
             attribute(&mut header, key, kind, &data)?;
         } else {
             attribute(&mut header, key, kind, value)?;
@@ -377,7 +396,7 @@ fn crypto(src: &Image, mut out: impl Write) -> Result<()> {
                 let bits = *ids[layer].get(id).ok_or(BAD)?;
                 let p = ((layer * 4 + 2) * src.w + x) * 4;
                 planes[p..p + 4]
-                    .copy_from_slice(&(if bits == 0 { 0f32 } else { 1f32 }).to_le_bytes());
+                    .copy_from_slice(&(if bits == 0 { 0f32 } else { coverage(row, src, x) }).to_le_bytes());
                 planes[p + 4 * src.w..p + 4 * src.w + 4].copy_from_slice(&bits.to_le_bytes());
             }
         }

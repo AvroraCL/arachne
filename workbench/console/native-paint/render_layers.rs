@@ -12,11 +12,12 @@ use std::{
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const INVALID: &str = "多层 EXR 数据与冻结画面不一致";
-// Source layout: [normal XYZ, depth], [object, material, shadow, reserved].
+// Source layout: [normal XYZ, depth], [object, material, shadow, coverage].
 // OpenEXR requires the physical channel order to be lexicographic.
-pub(crate) const PLANES: [(&str, usize); 11] = [
+const PLANES: [(&str, usize); 12] = [
     ("A", 8),
     ("B", 9),
+    ("Coverage.Y", 7),
     ("Depth.Z", 3),
     ("G", 10),
     ("Material.ID", 5),
@@ -27,6 +28,9 @@ pub(crate) const PLANES: [(&str, usize); 11] = [
     ("R", 11),
     ("Shadow.Y", 6),
 ];
+pub(crate) fn planes(coverage: bool) -> impl Iterator<Item = (&'static str, usize)> {
+    PLANES.into_iter().filter(move |&(_, i)| i != 7 || coverage)
+}
 fn number(r: &mut impl Read) -> Result<u32> {
     let mut bytes = [0; 4];
     r.read_exact(&mut bytes)?;
@@ -55,7 +59,8 @@ pub(crate) fn pack(
     }
     let mut labels = vec![0; len];
     extra.read_exact(&mut labels)?;
-    let _: serde_json::Value = serde_json::from_slice(&labels)?;
+    let info: serde_json::Value = serde_json::from_slice(&labels)?;
+    let coverage = info["coverage"] == true;
     let mut standard = [0; 1024];
     let base_len = image_header(
         &mut standard,
@@ -73,7 +78,7 @@ pub(crate) fn pack(
         return Err(INVALID.into());
     }
     let color_bytes = width as usize * (bits as usize / 8);
-    let size = u32::try_from(color_bytes * 4 + width as usize * 28)?;
+    let size = u32::try_from(color_bytes * 4 + width as usize * (if coverage { 32 } else { 28 }))?;
     let stride = 8 + color_bytes as u64 * 4;
     let first = base_len as u64 + 8 * u64::from(height);
     let mut offset = [0; 8];
@@ -84,7 +89,7 @@ pub(crate) fn pack(
         }
     }
     let mut channels = Vec::new();
-    for (key, k) in PLANES {
+    for (key, k) in planes(coverage) {
         channels.extend(key.as_bytes());
         channels.push(0);
         channels.extend(if k >= 8 && bits == 16 { 1u32 } else { 2u32 }.to_le_bytes());
@@ -125,7 +130,7 @@ pub(crate) fn pack(
         extra.read_exact(&mut aux)?;
         out.write_all(&row.to_le_bytes())?;
         out.write_all(&size.to_le_bytes())?;
-        for (_, k) in PLANES {
+        for (_, k) in planes(coverage) {
             if k >= 8 {
                 let start = (k - 8) * color_bytes;
                 out.write_all(&rgba[start..start + color_bytes])?;
@@ -136,7 +141,8 @@ pub(crate) fn pack(
                     .zip(plane.chunks_exact_mut(4))
                 {
                     dst.copy_from_slice(&pixel[component..component + 4]);
-                    if !f32::from_le_bytes((*dst).try_into()?).is_finite() {
+                    let value = f32::from_le_bytes((*dst).try_into()?);
+                    if !value.is_finite() || (k == 7 && !(0.0..=1.0).contains(&value)) {
                         return Err(INVALID.into());
                     }
                 }

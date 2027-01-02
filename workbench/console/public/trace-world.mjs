@@ -8,18 +8,7 @@ import {worldSun} from './world-texture.mjs';
 import {waterSurface,waterUniforms,syncWake,resolveWake} from './ocean.mjs';
 import {heightFog,createFogPalette} from './world-fog.mjs';
 
-const functions=`
-uniform float seaLevel,density;
-uniform bool showSky;
-uniform vec3 fogSun;
-${heightFog}
-#ifdef ARACHNE_WATER
-${swellShader}
-#ifdef ARACHNE_WET
-${wetShader}
-#endif
-${waterSurface}
-// Refine the intersection inside the vertical bounds of the wave field.
+export const seaIntersection=`// Refine the intersection inside the vertical bounds of the wave field.
 // Keep a bracket so a grazing ray cannot jump past the horizon.
 float seaHit(Ray r,float limit,out vec3 gradient){
   if(r.direction.y>=-1e-6||r.origin.y<seaLevel-amplitude*1.5-min(.022*wake.w,.46))return -1.;
@@ -55,6 +44,20 @@ float seaHit(Ray r,float limit,out vec3 gradient){
   gradient=swell(r.origin.xz+t*r.direction.xz,t);
   return t;
 }
+`;
+
+const functions=`
+uniform float seaLevel,density;
+uniform bool showSky;
+uniform vec3 fogSun;
+${heightFog}
+#ifdef ARACHNE_WATER
+${swellShader}
+#ifdef ARACHNE_WET
+${wetShader}
+#endif
+${waterSurface}
+${seaIntersection}
 #endif
 `;
 

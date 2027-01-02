@@ -86,7 +86,9 @@ Choose OpenEXR in output settings and enable Multilayer EXR. Beauty keeps its se
 - Select `Object.ID` and `Material.ID` by value to make masks. Zero denotes background or ground. The `arachneMasks` attribute maps IDs to names.
 - `Shadow.Y` records hard occlusion toward the center of the first active light.
 
-Auxiliary channels sample meshes at pixel centers with an alpha cutoff. They exclude depth of field, procedural water, volume fog and soft penumbrae.
+Select 程序海洋 to mask the procedural ocean. Depth and normals use the same waves and wake as the beauty pass. Depth of field adds eight fixed aperture samples to the auxiliary passes and increases GPU memory use and render time.
+
+With depth of field, water or blended transparency, the file can include `Coverage.Y`. Compositing, drawing and Cryptomatte export use this foreground coverage. Cutouts retain their alpha threshold. Only one object and material pair survives per pixel, so defocused edges may differ slightly from the beauty pass. Volume fog and soft penumbrae are excluded.
 
 ## Pin and compare renders
 
