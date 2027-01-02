@@ -58,6 +58,18 @@ pub enum Edit {
         #[arg(long, conflicts_with = "project")]
         glb: PathBuf,
     },
+    /// 只读检查 GLB 的拓扑与 UV：非流形边、开放边界、绕序冲突、退化面、重复面和按材质槽的 UV 重叠
+    #[command(after_help = "缺陷进 issues 并以退出码 6 结束；开放边界、UV 重叠和缺 UV 默认只进 warnings。\n--closed 把开放边界升级为缺陷，用于声明为封闭实体的资产（只判边的关联次数，不检查顶点邻域）。\nUV 重叠按材质身份光栅采样并用左上规则处理共享边，--uv-grid 越大越精确，代价按平方增长。")]
+    CheckGeometry {
+        #[arg(long, conflicts_with = "project")]
+        glb: PathBuf,
+        /// 声明资产为封闭实体，开放边界边计入 issues
+        #[arg(long)]
+        closed: bool,
+        /// UV 重叠光栅分辨率，默认 512
+        #[arg(long, default_value_t = 512, value_parser = clap::value_parser!(u32).range(64..=1024))]
+        uv_grid: u32,
+    },
     /// 新建部件：用 --name 和 --shape，或用 --from 批量添加 JSON 部件数组
     Add {
         #[command(flatten)]
@@ -268,6 +280,9 @@ pub fn edit(cmd: Edit, project: Option<&str>, data: Option<PathBuf>) -> Result<V
     }
     let file = match &cmd {
         Edit::Resize { .. } => unreachable!(),
+        Edit::CheckGeometry { glb, closed, uv_grid } => {
+            return part_scene::check_geometry(glb, *closed, *uv_grid as usize);
+        }
         Edit::CheckMaterials { glb } => {
             let report = part_scene::check_materials(glb)?;
             if report["valid"] == false {
@@ -324,7 +339,9 @@ pub fn edit(cmd: Edit, project: Option<&str>, data: Option<PathBuf>) -> Result<V
     let _lock = lock(&file)?;
     let mut s = read(&file)?;
     match cmd {
-        Edit::Resize { .. } | Edit::CheckMaterials { .. } => unreachable!("read-only GLB checks return before locking"),
+        Edit::Resize { .. } | Edit::CheckMaterials { .. } | Edit::CheckGeometry { .. } => {
+            unreachable!("read-only GLB checks return before locking")
+        }
         Edit::Add {
             from: Some(batch), ..
         } => {
