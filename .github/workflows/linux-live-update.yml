@@ -1,0 +1,73 @@
+name: Linux live update rehearsal
+
+on:
+  push:
+    paths: &inputs
+      - '.github/workflows/linux-live-update.yml'
+      - 'workbench/console/update*.mjs'
+      - 'workbench/console/public/updates.mjs'
+      - 'workbench/console/scripts/build-update.mjs'
+      - 'workbench/console/scripts/package-linux.mjs'
+      - 'workbench/console/tests/update-*.mjs'
+      - 'workbench/console/tests/linux-update-rehearsal-ci.mjs'
+      - 'workbench/console/native-paint/release_supervisor.rs'
+      - 'workbench/console/native-paint/local_workbench.rs'
+  pull_request:
+    paths: *inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-live-update-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: workbench/console
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install build and display dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential curl unzip xz-utils \
+            xvfb xauth fonts-liberation libgbm1 libgtk-3-0t64 libasound2t64 libnss3 libcups2t64 libvulkan1
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          npm ci
+          npm run install:chromium:linux
+          npm run install:oidn
+      - name: Build base portable Linux bundle
+        env:
+          ARACHNE_STAGE_CANDIDATE: '1'
+          ARACHNE_PACKAGE_OUTPUT_DIR: ${{ runner.temp }}/base
+        run: npm run package:linux:portable
+      - name: Rehearse update, restart, rollback and recovery against isolated TLS feed
+        timeout-minutes: 15
+        env:
+          ARACHNE_UPDATE_SHOTS: ${{ runner.temp }}/update-evidence
+        run: |
+          set -euo pipefail
+          version=$(node --input-type=module -e "import {APP_VERSION} from './public/app-version.mjs'; console.log(APP_VERSION)")
+          base_resources="$RUNNER_TEMP/base/arachne-$version-linux-x64/resources"
+          mkdir -p "$ARACHNE_UPDATE_SHOTS"
+          xvfb-run -a -s '-screen 0 1640x1040x24' node tests/linux-update-rehearsal-ci.mjs "$base_resources"
+      - name: Upload update rehearsal evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: linux-live-update-evidence
+          path: ${{ runner.temp }}/update-evidence
+          if-no-files-found: ignore
+          retention-days: 7
