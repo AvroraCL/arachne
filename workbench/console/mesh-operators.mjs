@@ -807,6 +807,14 @@ export function editMesh(mesh,op,copyPart){
         if(mirror&&n)n[axis]*=-1;
         const next={...c,p,n,id:ids.get(c.id)};
         if(mirror&&c.extra?.TANGENT)next.extra=reflect(c.extra);
+        if(mirror&&c.extra){
+          for(const key of Object.keys(c.extra))if(key.startsWith('$morph_')){
+            if(next.extra===c.extra)next.extra={...c.extra};
+            const delta=c.extra[key].slice();
+            delta['xyz'.indexOf(axis)]*=-1;
+            next.extra[key]=delta;
+          }
+        }
         if(op[copiedRigRow])next.rigRow=op[copiedRigRow](c.rigRow,i);
         // Record the source point and the path of copies only for a dependency replay.
         if(op.traceStep!=null&&!op.plane)next.lineage=(c.lineage??c.p.toArray().join(','))+'@'+op.traceStep+':'+i;

@@ -1,5 +1,5 @@
 import {subdivisionInput} from './mesh-subdivision-cage.mjs';
-import {refineCornerData} from './mesh-corner-data.mjs';
+import {blendData,refineCornerData} from './mesh-corner-data.mjs';
 import {capacity,weightedEditNormals} from './public/uv-selection-geometry.mjs';
 import {combinePrimitives} from './mesh-boolean.mjs';
 import {spawnSync} from 'node:child_process';
@@ -178,6 +178,7 @@ export function refineStroke(mesh,op){
       const a=tri[i],b=tri[(i+1)%3],id=splits.get(edgeKey(a.id,b.id));
       if(id==null)continue;
       const mid={id,p:a.p.clone().lerp(b.p,.5),uv:a.uv.clone().lerp(b.uv,.5),n:null};
+      if(a.extra)mid.extra=blendData([a.extra,b.extra],[.5,.5]);
       pieces=pieces.flatMap(f=>{
         const j=f.indexOf(a);
         if(j<0||f[(j+1)%3]!==b)return [f];

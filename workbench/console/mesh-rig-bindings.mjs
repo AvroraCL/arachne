@@ -1,8 +1,9 @@
 import {reversedShellFaces,copiedRigRow} from './mesh-corner-data.mjs';
 import {refineRigRows} from './mesh-rig-subdivision.mjs';
-import {Matrix4} from 'three';
+import {projector} from './mesh-surface-transfer.mjs';
+import {Matrix4,Vector3} from 'three';
 import {isDeepStrictEqual} from 'node:util';
-import {accessorRange,unpack,triangles} from './mesh-glb.mjs';
+import {accessorRange,rows,unpack,triangles} from './mesh-glb.mjs';
 import {capacity} from './public/uv-selection-geometry.mjs';
 
 const mismatch=()=>{throw Error('无法核对编辑前后的蒙皮和形态键顶点，已保留原工程');};
@@ -274,10 +275,79 @@ function traceClipping(bytes,node,owners){
 export const triangleRigSteps=new Set(['weightedNormals','setNormals','markSeam','clearSeam','vertexPatch','transformGeometry',
   'triangulateFaces','flipNormals','normalsOutside','normalsInside','curveDeform','shrinkwrap']);
 
+export const surfaceRigSteps=new Set(['difference','union','intersection','dynamic','voxel']);
+
+// Project weights in local bind space. Reverse the stencil once so sparse
+// animation tracks pay only for the rows they actually influence.
+function surfacePlan(input,output,node,dest){
+  const slots=(file,n)=>file.doc.meshes[file.doc.nodes[n].mesh].primitives;
+  const before=slots(input,node),after=slots(output,dest);
+  const count=(file,p)=>file.doc.accessors[p.attributes.POSITION].count;
+  const offsets=[];
+  let size=0;
+  for(const p of before){offsets.push(size);size+=count(input,p);}
+  const length=after.reduce((n,p)=>n+count(output,p),0);
+  const heads=new Uint32Array(size),links=new Uint32Array(length*3),factors=new Float64Array(length*3);
+  const data=({doc,bin},p)=>accessorRange(doc,p.attributes.POSITION,'VEC3',bin.length).flatValues(bin);
+  const point=new Vector3();
+  let pos=0;
+  for(const [i,p] of after.entries()){
+    let slot=i;
+    if(before.length!==after.length){
+      const matches=before.flatMap((q,k)=>q.material===p.material?[k]:[]);
+      if(matches.length!==1)mismatch();
+      slot=matches[0];
+    }
+    const src=before[slot];
+    if(src.material!==p.material)mismatch();
+    const positions=data(input,src);
+    const project=projector(positions,src.indices==null?null:rows(input,src.indices,'SCALAR',true));
+    const target=data(output,p);
+    for(let j=0;j<target.length;j+=3){
+      const {ids,weights}=project(point.fromArray(target,j));
+      for(let k=0;k<3;k++,pos++)if(weights[k]>0){
+        const from=offsets[slot]+ids[k];
+        links[pos]=heads[from];heads[from]=pos+1;factors[pos]=weights[k];
+      }
+    }
+  }
+  const original=input.doc.nodes[node].name,name=output.doc.nodes[dest].name;
+  return {name,surface:{heads,links,factors},cloneFrom:node===dest?undefined:original};
+}
+
+function applySurface(clip,{name,surface:{heads,links,factors},cloneFrom}){
+  if(cloneFrom)splitBindings(clip,[{name:cloneFrom},{name}],true);
+  let total=0;
+  function remap(record,field){
+    if(!record?.[field])return;
+    const result={},base=record.weight??0;
+    for(const [key,value] of Object.entries(record[field])){
+      if(!Object.hasOwn(heads,key))mismatch();
+      for(let j=heads[key];j;j=links[j-1]){
+        const to=Math.floor((j-1)/3),w=factors[j-1];
+        if(!Object.hasOwn(result,to))checkRows(++total);
+        if(field==='deltas'){
+          const out=result[to]??=[0,0,0];
+          for(let k=0;k<3;k++)out[k]+=value[k]*w;
+        }else result[to]=Math.min(1,Math.max(0,(result[to]??base)+(value-base)*w));
+      }
+    }
+    record[field]=result;
+  }
+  for(const b of clip.bones??[])remap(b.object===name?b:b.bindings?.[name],'weights');
+  for(const s of clip.shapes??[])if(s.object===name)remap(s,'deltas');
+}
+
 export function rigBindings(before,after,request,steps,owners,frames,operationTrace,materialFragments){
   if(regionRigSteps.has(request.operation?.type))return operationTrace&&regionPlans(operationTrace,after,materialFragments);
   const cages=operationTrace?.cages,trace=cages?undefined:operationTrace;
   const readInput=()=>({...unpack(before),materialFragments});
+  if(surfaceRigSteps.has(request.operation?.type)){
+    const {node,type}=request.operation,input=readInput();
+    if(!owners.includes(input.doc.nodes[node].name))return;
+    const dest=type==='voxel'?steps.at(-1).output:node;
+    return [surfacePlan(input,unpack(after),node,dest)];
+  }
   if(['uvAtlas','uvCopy','uvEdit','uvRelax'].includes(request.operation?.type)){
     const input=readInput(),output=unpack(after),plans=[];
     const {doc}=input;
@@ -664,6 +734,7 @@ function copyPlan(input,output,step,old,name,trace,target){
 }
 
 export function applyRigBindings(clip,plan){
+  if(plan.surface)return applySurface(clip,plan);
   if(plan.subdivision){
     if(plan.cage)applyRigBindings(clip,plan.cage);
     return refineRigRows(clip,plan,checkRows,conflict);

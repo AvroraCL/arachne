@@ -47,6 +47,8 @@ async function handleJob({file,request,output,baked,rigOwners}){
   if(lastInput!==bytes){
     lastInput=bytes;session={};
   }
+  if(request.operation?.type==='voxel'&&rigOwners?.includes(unpack(bytes).doc.nodes[request.operation.node]?.name))
+    request.operation.bindSpace=true;
   const trace=rigOwners?.length?traceRigOperation(bytes,request,rigOwners):undefined;
   const result=await evaluateMesh(bytes,request,bakedBytes,session,trace);
   if(request.preview&&['uvAtlas','uvRelax'].includes(request.operation?.type))return result;

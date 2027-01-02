@@ -1,4 +1,5 @@
 import {tangentTransform,shellCornerData} from './mesh-corner-data.mjs';
+import {transferChannels} from './mesh-surface-transfer.mjs';
 import {syncLinks,planStack,moveLocal,geometryFrame,resizeArray,remapEdit} from './mesh-stack.mjs';
 import {autoQuad} from './mesh-auto-quad.mjs';
 import {cutMeshes} from './mesh-cut.mjs';
@@ -268,6 +269,7 @@ function changeSteps(previous,request,nextNode,rebind,frames,baked){
   if(type==='voxel'){
     if(index!=null||!Number.isInteger(count)||count<8||count>128)throw Error('体素分辨率无效');
     op.output=nextNode;
+    if(operation.bindSpace===true)op.bindSpace=true;
   }
   if(type==='inset'){
     op.individual=operation.individual===true;
@@ -1051,9 +1053,9 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
     }
     let loopEdges;
     let target=part(op.node,op.primitive);
-    if(target.channelNames?.some(name=>name.startsWith('$morph_'))&&['mirror','curveDeform','geometryNodes'].includes(op.type))
+    if(target.channelNames?.some(name=>name.startsWith('$morph_'))&&['curveDeform','geometryNodes'].includes(op.type))
       throw Error('该操作会改变形态键方向，请先转换为静态副本');
-    if(target.channelNames?.length&&[...booleans,'replaceTriangles','dynamic','voxel'].includes(op.type))
+    if(target.channelNames?.length&&op.type==='replaceTriangles')
       throw Error('该操作暂不支持转移附加顶点属性，请保留原件并使用静态副本');
     const world=worldMatrix(doc,op.node);
     op.nodeName=doc.nodes[op.node].name;
@@ -1106,7 +1108,28 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
       if(!auto&&count!==1)throw Error('体素重构需要单材质网格');
       const copies=auto&&count>1?Array.from({length:count},(_,i)=>copyCage(part(op.node,i))):null;
       const result=copies?joinMarkedParts(copies):auto?copyCage(target):{...target};
+      const restore=!auto&&transferChannels(target);
       if(auto)autoQuad(result,op);else surfaceGeometry(result,op);
+      if(restore)restore(result);
+      // Skins address the skeleton in the original bind space. A world-space
+      // offset would change every shape delta and invalidate inverse binds.
+      const object=doc.nodes[op.node],baseMesh=doc.meshes[object.mesh];
+      if(!auto&&(op.bindSpace||object.skin!=null||baseMesh.primitives.some(p=>p.targets))){
+        indexSelection(result);
+        appendGenerated(doc,op.output,changed,'体素重构 '+op.output,[result]);
+        const clone=doc.nodes[op.output],outputMesh=doc.meshes[clone.mesh];
+        for(const k of ['skin','translation','rotation','scale','matrix','weights'])
+          if(object[k]!=null)clone[k]=structuredClone(object[k]);
+        for(const k of ['weights','extras'])if(baseMesh[k]!=null)outputMesh[k]=structuredClone(baseMesh[k]);
+        const parent=doc.nodes.find(n=>n.children?.includes(op.node));
+        if(parent){
+          const roots=doc.scenes[doc.scene??0].nodes;
+          roots.splice(roots.indexOf(op.output),1);
+          parent.children.push(op.output);
+        }
+        if(step===steps.length-1)selection={node:op.output,object:true};
+        continue;
+      }
       transform(result,world);
       let min=Infinity,max=-Infinity;
       for(const face of result.faces.values())for(const {p} of face){min=Math.min(min,p.x);max=Math.max(max,p.x);}
@@ -1155,7 +1178,11 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
           matrix:world.clone().invert().multiply(worldMatrix(doc,node))};
       });
       op.cutterName=doc.nodes[op.cutter].name;
-      if(inputs.length===1)await booleanMesh(target,cutterMesh,matrix,0,op.type,op.repair,others,op.tolerant);
+      const recoverChannels=inputs.map(transferChannels);
+      if(inputs.length===1){
+        await booleanMesh(target,cutterMesh,matrix,0,op.type,op.repair,others,op.tolerant);
+        recoverChannels[0]?.(target);
+      }
       else{
         const merged=combinePrimitives(inputs);
         merged.atlasPlan=target.atlasPlan;merged.materials=inputs.map(m=>m.material);merged.legacyAtlas=target.legacyAtlas;merged.reservedUv=target.reservedUv;merged.reservedCells=target.reservedCells;
@@ -1170,6 +1197,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
         obj.mesh=doc.meshes.push({...source,primitives:survivors.map(i=>structuredClone(source.primitives[i]??{}))})-1;
         inputs.forEach((_,i)=>changed.delete(op.node+':'+i));
         for(const [i,old] of survivors.entries()){
+          recoverChannels[old]?.(outputs[old]);
           finishAtlas(op.node,outputs[old]);indexSelection(outputs[old]);changed.set(op.node+':'+i,{node:op.node,i,mesh:outputs[old]});
         }
         target=outputs[survivors[0]];

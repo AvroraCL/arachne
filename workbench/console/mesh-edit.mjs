@@ -6,7 +6,7 @@ import {spawn} from 'node:child_process';
 import {scratchRoot} from './workbench-scratch.mjs';
 import {registeredViewportModel} from './viewport.mjs';
 import {writeModelGlb} from './paint.mjs';
-import {applyRigBindings,triangleRigSteps,regionRigSteps} from './mesh-rig-bindings.mjs';
+import {applyRigBindings,surfaceRigSteps,triangleRigSteps,regionRigSteps} from './mesh-rig-bindings.mjs';
 import {advanceSharedUVEndpoint,registerMeshEdit} from './model-registration.mjs';
 import {textureLayout} from './public/texture-layout.mjs';
 import {tileTransferPlan,withTileTransfer} from './uv-tile-transfer.mjs';
@@ -133,7 +133,7 @@ export async function editProjectMesh(doc,request,beforeCommit){
     const remap=switchLevel||triangleRigSteps.has(request.operation?.type)||regionRigSteps.has(request.operation?.type)||
       ['array','mirror','solidify','subdivide','setOrigin','applyTransform','joinObjects','separateMaterial','separateLoose',
       'separateFaces','duplicateFaces','duplicateObjects','assignMaterial','uvAtlas','uvCopy','uvEdit','uvRelax'].includes(request.operation?.type)||['link','duplicate'].includes(request.stack?.action);
-    const rigOwners=output&&clip&&remap?[...new Set([
+    const rigOwners=(output||sculpt?.type==='voxel')&&clip&&(remap||surfaceRigSteps.has(sculpt?.type))?[...new Set([
       ...(clip.bones??[]).flatMap(b=>[b.object,...Object.keys(b.bindings??{})]),
       ...(clip.shapes??[]).map(s=>s.object)
     ])]:undefined;
