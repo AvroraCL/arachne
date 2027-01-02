@@ -96,9 +96,11 @@ function collectDependencies(steps,index,rebind,stable=false){
     if(assemblyTypes.has(later.type)&&later.nodes.some(id=>unstable.has(id))&&
       !['parentObjects','unparentObjects'].includes(later.type))
       throw Error('后续物体操作使用了此网格，请先撤销相关操作');
-    if(later.type==='transformGeometry'&&later.targets.some(t=>unstable.has(t.node)))
-      throw Error('后续混合变换依赖原网格，请先撤销相关操作');
-    if(unstable.has(later.node)&&(later.parts||later.moves||later.cageMoves||later.type==='replaceTriangles'))
+    // Absolute positions in local edits must follow their copy even when
+    // only its spacing changed and the vertex numbers happened to survive.
+    if((later.type==='vertexPatch'||later.type==='dynamic'||later.type==='transformGeometry')&&
+       (later.targets??[later]).some(t=>t.primitive!==-1&&changed.has(t.node)))rebind.set(i,null);
+    if(unstable.has(later.node)&&(later.parts||later.moves&&later.type!=='vertexPatch'||later.cageMoves||later.type==='replaceTriangles'))
       throw Error('第 '+(i+1)+' 步直接依赖旧网格，无法安全重放');
     if(later.targets?.some(t=>unstable.has(t.node))||
       unstable.has(later.node)&&(later.edge||later.triangles||later.vertices))
@@ -109,6 +111,7 @@ function collectDependencies(steps,index,rebind,stable=false){
     if(later.type==='shrinkwrap'&&changed.has(later.cutter))changed.add(later.node);
     if(changed.has(later.node)&&['bevel','autoBevel','decimate'].includes(later.type))unstable.add(later.node);
   }
+  rebind.affected=changed;
 }
 // A parameter change may move rows without changing their identity. Only
 // replay deltas through steps that preserve that correspondence. Anything
@@ -595,7 +598,7 @@ async function replayMesh(bytes,request,bakedBytes,capture,session,measure,trace
   }
   if(!capture&&rebind.size){
     if(request.move&&rebind.has(request.index+request.move))throw Error('无法将修改器移过依赖其结果的选区');
-    if(bakedBytes||previous.frames.some(f=>f.at>request.index))
+    if(bakedBytes||previous.frames.some(f=>f.at>request.index&&f.changes.some(c=>!c.matrix&&rebind.affected.has(c.node))))
       throw Error('后续变换或 UV 记录需要原拓扑，无法安全重放');
     await replayMesh(bytes,{},null,rebind);
   }

@@ -815,3 +815,28 @@ test('M-01 上盖带骨架和形态动画挤出后仍保留可播放的权重和
     assert.ok(Math.abs(extra.$morph_0_POSITION[1]-.02)<1e-6);
   }
 });
+
+test('M-01 阵列改数量、间距后保留副本顶点局部位移，删除目标时拒绝重放',async()=>{
+  const node=nodeFor('Dorsal'),array={type:'array',node,axis:'X',mm:400,count:3};
+  const a=await evaluateMesh(source,{operation:array});
+  const positions=bytes=>{
+    const f=unpack(bytes),p=f.doc.meshes[f.doc.nodes[node].mesh].primitives[0];
+    return rows(f,p.attributes.POSITION,'VEC3');
+  };
+  const pts=positions(a.bytes),row=pts.length/3*2,xyz=pts[row].slice();
+  xyz[2]+=.001;
+  const b=await apply(node,'vertexPatch',{moves:[[row,xyz]]},a.bytes);
+  for(const count of [3,4]){
+    const operation={...array,count,mm:600};
+    const c=await evaluateMesh(b.bytes,{index:0,operation});
+    const baseline=positions((await evaluateMesh(source,{operation})).bytes);
+    const points=positions(c.bytes);
+    assert.equal(points.length,baseline.length);
+    assert.ok(Math.abs(points[row][0]-baseline[row][0])<1e-6);
+    assert.ok(Math.abs(points[row][2]-baseline[row][2]-.001)<1e-6);
+    assert.deepEqual(points[0],baseline[0]);
+    assert.equal(meshHistory(c.bytes).length,2);
+  }
+  await assert.rejects(evaluateMesh(b.bytes,{index:0,operation:{...array,count:2},recoverSelection:true}),/第 2 步/);
+  assert.equal(meshHistory(b.bytes)[0].count,3);
+});
