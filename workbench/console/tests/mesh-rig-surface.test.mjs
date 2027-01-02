@@ -52,3 +52,32 @@ for(const type of ['difference','intersection','union','mirror','voxel','dynamic
   assert.equal(Object.keys(clip.shapes.at(-1).deltas).length,w.length);
   if(type==='voxel')assert.deepEqual(bone.weights,values(.4));
 });
+
+test('M-01 跨工程引用保留骨骼、形态、动画，刷新不复制通道',async t=>{
+  const fs=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const dir=await fs.mkdtemp(join(tmpdir(),'link-rig-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const {bytes,node,name}=fixture(true);
+  const {doc,bin}=unpack(bytes),out=writer(doc,bin);
+  const joint=doc.skins[0].joints[0];
+  doc.animations=[{name:'lift',channels:[{sampler:0,target:{node:joint,path:'translation'}}],
+    samplers:[{input:out.attribute([0,1],'SCALAR',5126),output:out.attribute([0,0,0,0,1,0],'VEC3',5126)}]}];
+  const source=join(dir,'source.glb'),output=join(dir,'linked.glb'),target=join(dir,'target.glb'),file=join(dir,'link.json');
+  await fs.writeFile(source,out.finish());
+  await fs.writeFile(target,execFileSync(paintToolsExecutable(),['primitive-glb','cube','主体']));
+  let size;
+  for(const refresh of [false,true,true]){
+    await fs.writeFile(file,JSON.stringify({source,target,output,refresh,prefix:'test_',parts:[{index:node,name,matrix:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}]}));
+    execFileSync(paintToolsExecutable(),['link-geometry',file]);
+    const data=await fs.readFile(output),{doc:m}=unpack(data);
+    const obj=m.nodes.find(n=>n.name==='test_'+name);
+    assert.ok(m.meshes[obj.mesh].primitives[0].targets[0].POSITION>=0);
+    assert.equal(m.animations.length,1);
+    assert.equal(m.animations[0].channels[0].target.node,m.skins[obj.skin].joints[0]);
+    assert.equal(m.nodes[m.skins[obj.skin].joints[0]].name.endsWith('_A'),true);
+    size??=data.length;assert.equal(data.length,size);
+    await fs.rename(output,target);
+  }
+});

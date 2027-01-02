@@ -24,15 +24,18 @@ export function setupLinks({project,projects,post,run,canOpen,closeMenus}){
       label.append(title,input);panel.append(label);controls.set(key,input);
     }
     const material=link.kind==='material';
+    const motion=document.createElement('input');
     if(material){
       note.textContent='勾选要保留的本地内容。取消勾选并刷新将恢复源值。';
-      for(const [key,title] of Object.entries({base:'底色',baseChannels:'通道参数',layers:'图层',materialGraph:'材质节点'})){
+      for(const [key,title] of Object.entries({base:'底色',baseChannels:'通道参数',layers:'图层',materialGraph:'材质节点',textureLayout:'UDIM 瓦片'})){
         const input=document.createElement('input');
         input.type='checkbox';input.checked=link.keep?.includes(key)??false;
         field(key,title,input);
       }
     }else{
-      note.textContent='为源材质指定本地材质。绑定和动画留在本工程，拓扑不兼容时会停止刷新。';
+      note.textContent='指定本地材质或保留本地关键帧。';
+      motion.type='checkbox';motion.checked=!!link.keepMotion;
+      const label=document.createElement('label');label.append('保留本地动画',motion);panel.append(label);
       for(const {name,index} of data.materials){
         const select=document.createElement('select');
         select.add(new Option('跟随源材质',''));
@@ -45,7 +48,7 @@ export function setupLinks({project,projects,post,run,canOpen,closeMenus}){
     save.type='button';save.textContent='应用并刷新';
     save.onclick=()=>{
       const values=material?{keep:[...controls].filter(([,c])=>c.checked).map(([k])=>k)}:
-        {overrides:Object.fromEntries([...controls].filter(([,c])=>c.value).map(([k,c])=>[k,c.value]))};
+        {keepMotion:motion.checked,overrides:Object.fromEntries([...controls].filter(([,c])=>c.value).map(([k,c])=>[k,c.value]))};
       apply({action:'override',id:link.id,sourceRevision:data.revision,...values}).catch(message);
     };
     panel.append(save);row.after(panel);
@@ -53,7 +56,7 @@ export function setupLinks({project,projects,post,run,canOpen,closeMenus}){
   asset.onchange=()=>{
     const paint=asset.selectedOptions[0]?.dataset.kind==='material';
     target.parentElement.hidden=!paint;
-    get('note').textContent=paint?'将替换所选材质的图层和节点，可撤销。':'按源位置引用静态网格和 GLB 基础材质。绘制图层可另行引用。';
+    get('note').textContent=paint?'将替换所选材质的图层和节点，可撤销。':'引用网格、GLB 骨骼、动画和基础材质。可单独引用绘制图层和 UDIM 瓦片。';
   };
   source.onchange=async()=>{
     const request=++serial;

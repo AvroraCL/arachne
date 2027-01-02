@@ -252,3 +252,47 @@ for(const set of [saved.paint,...['Signal','Alloy','Graphite'].map(n=>saved.pain
  assert.equal(set.materialGraph.nodes.find(n=>n.id==='pattern').params.scale,17);
 travel(id,saved.revision,'undo');
 assert.deepEqual(read(id).paint.materialGraph,before);
+
+// Material overrides include the editable tile stack and keep local changes.
+{
+ const {commit}=await import('../store.mjs');
+ const src=await savePaintCopy(read(id),{revision:read(id).revision,name:'瓦片来源'});
+ const dst=await savePaintCopy(read(id),{revision:read(id).revision,name:'瓦片目标'});
+ const layout=color=>({size:512,tiles:[{number:1012,color}]});
+ const set=(doc,color)=>commit(doc.id,doc.revision,n=>{
+   n.paint.textureLayout={Signal:layout(color)};return n;
+ },'瓦片');
+ const origin=set(src,'#123456');
+ const copy=await projectLinks(dst,{revision:dst.revision,source:origin.id,sourceRevision:origin.revision,
+   action:'link',kind:'material',key:'Signal',target:'Signal'});
+ assert.deepEqual(copy.paint.textureLayout.Signal,layout('#123456'));
+ const local=set(copy,'#654321'),updated=set(origin,'#112233');
+ const request={revision:local.revision,id:copy.paint.assetLinks.at(-1).id,sourceRevision:updated.revision};
+ await assert.rejects(projectLinks(local,{...request,action:'refresh'}),/本地瓦片/);
+ const kept=await projectLinks(local,{...request,action:'override',keep:['textureLayout']});
+ assert.deepEqual(kept.paint.textureLayout.Signal,layout('#654321'));
+ const back=await projectLinks(kept,{...request,revision:kept.revision,action:'override',keep:[]});
+ assert.deepEqual(back.paint.textureLayout.Signal,layout('#112233'));
+ console.log('PASS M-01 linked UDIM refresh and override');
+}
+{
+ const doc=read(id);
+ const src=await savePaintCopy(doc,{revision:doc.revision,name:'附带骨骼动画'});
+ const dst=await savePaintCopy(doc,{revision:doc.revision,name:'本地时间轴'});
+ const update=async (v,weight)=>runPaintCommands(v,{revision:v.revision,operations:[{op:'animation',
+   clip:{...clip,bones:[{...clip.bones[0],object:'Marker_R',weight}]}}]});
+ const origin=await update(src,.5);
+ const copy=await projectLinks(dst,{revision:dst.revision,source:origin.id,sourceRevision:origin.revision,
+   action:'link',kind:'model'});
+ const record=copy.paint.assetLinks.at(-1),name='L'+record.id.slice(0,8)+'_Marker_R';
+ const bone=doc=>doc.paint.animation.bones.find(b=>b.object===name);
+ assert.equal(bone(copy).weight,.5);
+ assert.ok(copy.paint.animation.tracks.some(t=>t.target===bone(copy).id));
+ const changed=await update(origin,.7);
+ const synced=await projectLinks(copy,{revision:copy.revision,id:record.id,sourceRevision:changed.revision,action:'refresh'});
+ assert.equal(bone(synced).weight,.7);
+ const changedAgain=await update(changed,.6);
+ const local=await projectLinks(synced,{revision:synced.revision,id:record.id,sourceRevision:changedAgain.revision,action:'override',overrides:{},keepMotion:true});
+ assert.equal(bone(local).weight,.7);
+ console.log('PASS M-01 project rig and keyed animation refresh, local override');
+}

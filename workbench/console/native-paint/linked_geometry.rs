@@ -1,4 +1,5 @@
-// Append selected static meshes without decoding vertices. The caller resolves
+mod scene;
+// Append selected meshes without decoding vertices. The caller resolves
 // hierarchy and project identity. Reuse unchanged views on a linked refresh.
 use crate::glb_binary::{split_glb, write_glb};
 use serde::Deserialize;
@@ -162,7 +163,8 @@ impl Merge<'_> {
                 if let Some(versions) = self.views.get(&label) {
                     for &idx in versions.iter().rev() {
                         let previous = &self.dst[kind][idx];
-                        v["byteOffset"] = json!(previous["byteOffset"].as_u64().unwrap_or_default());
+                        v["byteOffset"] =
+                            json!(previous["byteOffset"].as_u64().unwrap_or_default());
                         if v == *previous && bytes(previous, &self.buffer)? == data {
                             replace = Some(idx);
                             break;
@@ -197,15 +199,24 @@ impl Merge<'_> {
         *id = json!(n);
         Ok(())
     }
-    fn part(&mut self, p: Part, refresh: bool, overrides: &HashMap<usize, usize>) -> Result<()> {
+    fn part(
+        &mut self,
+        p: &Part,
+        refresh: bool,
+        overrides: &HashMap<usize, usize>,
+    ) -> Result<usize> {
         let node = &self.src["nodes"][p.index];
-        if node.get("skin").is_some() {
-            return Err("骨骼模型请先转为静态网格".into());
-        }
         let mut mesh = self.src["meshes"][index(&node["mesh"])?].clone();
         for prim in mesh["primitives"].as_array_mut().ok_or("源网格无效")? {
-            if prim.get("targets").is_some() || prim.get("extensions").is_some() {
-                return Err("暂不支持形态键或压缩网格".into());
+            if prim.get("extensions").is_some() {
+                return Err("暂不支持压缩网格".into());
+            }
+            if let Some(targets) = prim.get_mut("targets") {
+                for target in targets.as_array_mut().ok_or("形态键无效")? {
+                    for a in target.as_object_mut().ok_or("形态键属性无效")?.values_mut() {
+                        self.remap("accessors", a)?;
+                    }
+                }
             }
             for a in prim["attributes"]
                 .as_object_mut()
@@ -265,6 +276,7 @@ impl Merge<'_> {
             }
             *self.dst["meshes"].get_mut(m).ok_or("引用网格已移除")? = mesh;
             self.dst["nodes"][n] = json!({"name":name,"mesh":m,"matrix":p.matrix});
+            Ok(n)
         } else {
             let m = self.append("meshes", mesh)?;
             let n = self.append("nodes", json!({"name":name,"mesh":m,"matrix":p.matrix}))?;
@@ -273,8 +285,8 @@ impl Merge<'_> {
                 .as_array_mut()
                 .ok_or("缺少场景根节点")?
                 .push(json!(n));
+            Ok(n)
         }
-        Ok(())
     }
 }
 pub fn link_geometry(config: &Path) -> Result<()> {
@@ -320,8 +332,36 @@ pub fn link_geometry(config: &Path) -> Result<()> {
         }
         overrides.insert(source, id);
     }
-    for p in r.parts {
-        merge.part(p, r.refresh, &overrides)?;
+    let joint_prefix = format!("{}joint_", merge.prefix);
+    let clip_prefix = format!("{}clip_", merge.prefix);
+    if r.parts.iter().any(|p| {
+        merge.src["nodes"][p.index].get("skin").is_some()
+            || merge.src["nodes"][p.index].get("weights").is_some()
+    }) || merge.src.get("animations").is_some()
+        || merge.dst["animations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|a| {
+                a["name"]
+                    .as_str()
+                    .is_some_and(|n| n.starts_with(&clip_prefix))
+            })
+        || merge.dst["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|v| {
+                v["name"]
+                    .as_str()
+                    .is_some_and(|n| n.starts_with(&joint_prefix))
+            })
+    {
+        merge.hierarchy(&r.parts, r.refresh, &overrides)?;
+    } else {
+        for p in &r.parts {
+            merge.part(p, r.refresh, &overrides)?;
+        }
     }
     merge.dst["buffers"][0]["byteLength"] = json!(merge.buffer.len());
     write_glb(&r.output, &serde_json::to_vec(&merge.dst)?, &merge.buffer)?;

@@ -45,13 +45,13 @@ Clearing the recent list or removing an entry only changes the list. Moving a pr
 
 ## Link assets from another project
 
-Choose File → Link project assets in the destination project. Pick a local GLB project and a static model, collection or material. Geometry keeps its source placement and GLB base materials. To reuse painted layers, link a material separately. Confirming replaces the destination texture set’s layers and nodes.
+Choose File → Link project assets in the destination project. Pick a local GLB project and a model, collection or material. Geometry keeps its source placement and GLB base materials. To reuse painted layers, link a material separately. Confirming replaces the destination texture set’s layers and nodes.
 
 Reopen the panel and refresh to pull changes. The saved copy works offline. Make local keeps that copy and breaks the link.
 
-Choose Local Overrides to assign a local material to a linked model or collection. Rig and animate the linked parts in the destination project. The source provides static meshes. If source membership, bound topology or local geometry conflicts with an update, the workbench keeps the existing copy. Bake source deformation into a static mesh first.
+Choose Local Overrides to assign a local material to a linked model or collection. Embedded GLB skins, morphs and animations travel with the mesh. Project object, bone and shape keys sync at matching frame rates. Keep Local Animation protects edited keys. If source membership, bound topology or local geometry conflicts with an update, the workbench keeps the existing copy. For cross-collection dependencies link the whole model. Cameras, audio and drivers stay local.
 
-For a linked material, check the base color, channel values, layers or node graph you want to keep locally. Apply and Refresh updates the remaining fields. Uncheck a field and refresh to restore its source value. Bake document-dependent or tiled materials to ordinary textures before linking.
+For a linked material, check the base color, channel values, layers or node graph you want to keep locally. Apply and Refresh updates the remaining fields. Uncheck a field and refresh to restore its source value. UDIM tiles and masks follow the source unless kept locally. Bake document-dependent materials before linking.
 
 ## Inspect project dependencies
 
