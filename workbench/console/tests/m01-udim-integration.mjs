@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto';
 import sharp from 'sharp';
 import {unpack,writer,rows} from '../mesh-glb.mjs';
 import {paintToolsExecutable} from '../paint-tools.mjs';
+import {renderNativeFrame} from '../native-trace.mjs';
 import {renderPathTrace} from '../path-trace-render.mjs';
 
 await using tmp=await createTestRun('m01udim-');
@@ -203,7 +204,17 @@ const settings={width:384,height:288,samples:3,maxBounces:hdr?1:2,transparent:fa
 // Measure emissive texels separately from AgX highlight desaturation and light spill.
 const emissionPass=hdr?{appearance:{viewTransform:'Raw',look:'None',exposure:0,gamma:1},
   lighting:{preset:'custom',rotation:0,lightStrength:0,environmentStrength:0,environmentColor:'#000000',lights:[]}}:{};
-const render=region=>renderPathTrace({settings,region,...emissionPass,material:name,maps:{},visibility:{},defaultVisibility:{}},{'/input/model.glb':out},{onSample(){}});
+let frame=0;
+async function render(region){
+  const input={settings,region,...emissionPass,material:name,maps:{},visibility:{},defaultVisibility:{}};
+  const files={'/input/model.glb':out};
+  if(!process.argv.includes('--native'))return renderPathTrace(input,files,{onSample(){}});
+  const pngFile=path.join(tmp.path,'native-'+(frame++)+'.png');
+  const result=await renderNativeFrame({...input,deliveredAtlas:true,settings:{...settings,device:'auto'}},files,{pngFile});
+  assert.ok(result.textureSampling.uploads>0);
+  console.log('Native tiles',result.textureSampling.backend,result.textureSampling.uploads,result.textureSampling.totalMs);
+  return {png:await fs.readFile(pngFile)};
+}
 const result=await render();
 await fs.writeFile(path.join(tmp.path,'render.png'),result.png);
 const rgb=await sharp(result.png).removeAlpha().raw().toBuffer();

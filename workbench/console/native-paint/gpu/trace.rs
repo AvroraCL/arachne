@@ -3,6 +3,7 @@ mod atlas;
 mod bvh;
 mod frame;
 mod hardware;
+mod panorama;
 mod scene;
 mod sky;
 mod studio;
@@ -17,9 +18,12 @@ use std::{
 use wgpu::{util::DeviceExt, BufferUsages as Usage};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn shader(ray: bool) -> String {
+fn shader(ray: bool, world: bool, glass: bool) -> String {
+    let features = format!("const HAS_WORLD:bool={world};\nconst HAS_GLASS:bool={glass};\n");
     [
+        features.as_str(),
         include_str!("trace/path.wgsl"),
+        include_str!("trace/panorama.wgsl"),
         include_str!("trace/texture.wgsl"),
         if ray {
             include_str!("trace/hardware.wgsl")
@@ -45,8 +49,15 @@ fn render(
     if width.div_ceil(8) > limit || height.div_ceil(8) > limit {
         return Err("preview dimensions exceed GPU dispatch limits".into());
     }
+    // Specialize once per scene. Opaque studio frames must not pay for
+    // refraction samples, panorama lookups, or extra random dimensions.
+    let source = shader(
+        nodes.is_empty(),
+        studio.panorama[0] != 0,
+        triangles.iter().any(|t| t[5][3] > 0.),
+    );
     let [pipeline] = gpu
-        .pipelines("Native model preview", &shader(nodes.is_empty()), ["trace"])
+        .pipelines("Native model preview", &source, ["trace"])
         .ok_or("preview shader failed")?;
     let init = |contents: &[u8], usage| {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -66,23 +77,26 @@ fn render(
         accel.as_entire_binding()
     };
     let config = init(
-        bytemuck::cast_slice(&[0u32; 8]),
+        bytemuck::cast_slice(&[0u32; 12]),
         Usage::UNIFORM | Usage::COPY_DST,
     );
+    let panorama = init(bytemuck::cast_slice(&studio.panorama), Usage::STORAGE);
     let rig = init(bytemuck::cast_slice(&studio.uniforms), Usage::STORAGE);
     // Keep staging + accumulation below 32 MiB irrespective of output size.
-    let rows = height.min(
+    let [left, first, right, bottom] = options.trace_window();
+    let span = right - left;
+    let rows = (bottom - first).min(
         (device
             .limits()
             .max_storage_buffer_binding_size
             .min(16 << 20)
             / 16)
-            / width,
+            / span,
     );
     if rows == 0 {
         return Err("GPU cannot fit one scanline".into());
     }
-    let size = u64::from(width) * u64::from(rows) * 16;
+    let size = u64::from(span) * u64::from(rows) * 16;
     let create = |usage| {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -97,6 +111,10 @@ fn render(
         label: None,
         layout: &pipeline.get_bind_group_layout(0),
         entries: &[
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: panorama.as_entire_binding(),
+            },
             wgpu::BindGroupEntry {
                 binding: 5,
                 resource: textures.as_entire_binding(),
@@ -123,10 +141,10 @@ fn render(
             },
         ],
     });
-    let mut image = options.allocate(width, height);
-    for top in (0..height).step_by(rows as usize) {
-        let count = rows.min(height - top);
-        let used = u64::from(count) * u64::from(width) * 16;
+    let mut image = options.allocate(span, bottom - first);
+    for top in (first..bottom).step_by(rows as usize) {
+        let count = rows.min(bottom - top);
+        let used = u64::from(count) * u64::from(span) * 16;
         for batch in 0..samples.div_ceil(4) {
             gpu.queue.write_buffer(
                 &config,
@@ -140,6 +158,10 @@ fn render(
                     count,
                     batch * 4,
                     options.transparent as u32,
+                    left,
+                    span,
+                    0,
+                    0,
                 ]),
             );
             let mut encoder = device.create_command_encoder(&Default::default());
@@ -147,7 +169,7 @@ fn render(
                 let mut pass = encoder.begin_compute_pass(&Default::default());
                 pass.set_pipeline(&pipeline);
                 pass.set_bind_group(0, &group, &[]);
-                pass.dispatch_workgroups(width.div_ceil(8), count.div_ceil(8), 1);
+                pass.dispatch_workgroups(span.div_ceil(8), count.div_ceil(8), 1);
             }
             if batch + 1 == samples.div_ceil(4) {
                 encoder.copy_buffer_to_buffer(&output, 0, &staging, 0, used);
@@ -285,9 +307,9 @@ fn trace(
         parallel,
         || Worker::for_preview(preference(), requested),
         || {
-            let atlas = atlas::Atlas::new(input, files)?;
+            let mut atlas = atlas::Atlas::new(input, files)?;
             let texture_ms = start.elapsed().as_millis();
-            let (triangles, bounds) = scene::triangles(model, input, &atlas)?;
+            let (triangles, bounds) = scene::triangles(model, input, &mut atlas)?;
             let studio = studio::Studio::new(input, bounds, width, height)?;
             Ok((atlas, texture_ms, triangles, studio))
         },
@@ -350,10 +372,12 @@ fn trace(
 fn validates_shader() {
     use wgpu::naga::{front::wgsl, valid::*};
     for ray in [false, true] {
-        let module = wgsl::parse_str(&shader(ray)).unwrap();
-        Validator::new(ValidationFlags::all(), Capabilities::all())
-            .validate(&module)
-            .unwrap();
+        for (world, glass) in [(false, false), (true, false), (false, true), (true, true)] {
+            let module = wgsl::parse_str(&shader(ray, world, glass)).unwrap();
+            Validator::new(ValidationFlags::all(), Capabilities::all())
+                .validate(&module)
+                .unwrap();
+        }
     }
 }
 
@@ -379,7 +403,7 @@ fn m01_bvh_covers_the_registration_once() {
     let (mut triangles, _) = scene::triangles(
         &path,
         &Value::Null,
-        &atlas::Atlas::new(&Value::Null, &Value::Null).unwrap(),
+        &mut atlas::Atlas::new(&Value::Null, &Value::Null).unwrap(),
     )
     .unwrap();
     assert_eq!(triangles.len(), 88736);

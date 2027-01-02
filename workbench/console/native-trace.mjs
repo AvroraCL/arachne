@@ -1,5 +1,7 @@
 // Consume only the same frozen inputs as the browser renderer. Keep unsupported
 // features explicit so a successful job cannot silently drop part of a scene.
+import {daylight} from './public/world-texture.mjs';
+import {createFogPalette} from './public/world-fog.mjs';
 import {renderEnvironment} from './path-trace-inputs.mjs';
 import {renderLimits} from './public/render-limits.mjs';
 import {execFile} from 'node:child_process';
@@ -17,11 +19,13 @@ export function nativeLimitations(input){
   if([s.width,s.height].some(v=>v>renderLimits.maxDimension)||s.samples>renderLimits.maxSamples||s.maxBounces>32)
     unsupported.push('尺寸、采样或反弹次数超过工作台上限');
   if(s.device==='cpu')unsupported.push('CPU');
-  if(lighting?.world)unsupported.push('世界环境');
+  const world=lighting?.world;
+  if(world&&(world.ocean||!['hdr','daylight'].includes(world.sky)||world.sky==='hdr'&&(!world.hdr||world.skyMix>0)))
+    unsupported.push('海洋或混合世界环境');
   if(input.modeling?.steps?.length||Object.keys(input.objectShading??{}).length)unsupported.push('建模步骤或着色覆盖');
-  if(input.deliveredAtlas||input.layerObjects||input.layerMaterial||input.holdout?.length)unsupported.push('UDIM 或视图层');
-  if(Object.keys(input.glassSurfaces??{}).length||
-    Object.values(input.sourceMaterials??{}).some(m=>m.mark||m.transmission))unsupported.push('玻璃或投射标识');
+  if(input.deliveredAtlas&&input.deliveredAtlas!==true||input.layerObjects||input.layerMaterial||input.holdout?.length)unsupported.push('UDIM 或视图层');
+  if(Object.values(input.glassSurfaces??{}).some(m=>!m.ior||m.iorMap||m.anisotropy||m.filmThickness||m.coat||m.sheen)||
+    Object.values(input.sourceMaterials??{}).some(m=>m.mark))unsupported.push('复杂玻璃或投射标识');
   if([input.visibility,input.defaultVisibility].some(v=>Object.values(v??{}).some(x=>x===false)))unsupported.push('物体可见性覆盖');
   if(!['AgX','Standard'].includes(appearance?.viewTransform??'AgX'))unsupported.push('显示变换');
   return unsupported;
@@ -33,7 +37,13 @@ export function nativeInput(input){
   if(unsupported.length)throw Error('原生路径暂不支持'+unsupported.join('、')+'，请去掉 --native 使用默认渲染器');
   const display=Array.from(displayParameters(appearance??renderAppearanceDefaults));
   const lights=lighting?.lights?.map(light=>({...light,kind:resolvedLightKind(light)}));
-  return {...input,referenceMemoryMiB:capacity.memoryMiB,settings:{...s,maxBounces:Math.max(1,s.maxBounces)},display,lighting:lights?{...lighting,lights}:lighting};
+  let world=lighting?.world;
+  if(world){
+    const {direction,color,gain,pixels}=daylight(world,true);
+    const {fogHorizon,fogBasis}=createFogPalette()(world,lighting.environmentStrength);
+    world={...world,hdr:pixels??world.hdr,sun:{direction,color,gain},horizon:[...fogHorizon],basis:[...fogBasis]};
+  }
+  return {...input,referenceMemoryMiB:capacity.memoryMiB,settings:{...s,maxBounces:Math.max(1,s.maxBounces)},display,lighting:world||lights?{...lighting,lights,world}:lighting};
 }
 
 export async function renderNativeFrame(input,files,{signal,pngFile,onSample}){

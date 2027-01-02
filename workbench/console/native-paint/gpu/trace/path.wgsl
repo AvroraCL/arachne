@@ -2,7 +2,7 @@ struct Triangle { a:vec4f,b:vec4f,c:vec4f,na:vec4f,nb:vec4f,nc:vec4f,color:vec4f
 struct Hit {t:f32, id:u32, uv:vec2f}
 @group(0) @binding(0) var<storage,read> tris:array<Triangle>;
 @group(0) @binding(2) var<storage,read_write> pixels:array<vec4f>;
-struct Frame { size:vec4u, band:vec4u }
+struct Frame { size:vec4u, band:vec4u, window:vec4u }
 @group(0) @binding(3) var<uniform> dispatchInfo:Frame;
 var<private> config:vec4u;
 var<private> covered:f32;
@@ -58,9 +58,11 @@ fn skyFactor(d:vec3f)->f32{
     return 0.45+0.55*t*t;
 }
 fn skyPdf(d:vec3f,factor:f32)->f32{
+    if(HAS_WORLD){return panoPdf(d);}
     return factor*studio[7].y*inverseSqrt(max(1e-10,1.-d.y*d.y));
 }
 fn sampleSky(u:f32,v:f32)->vec3f{
+    if(HAS_WORLD){return samplePano(u,v);}
     let row=studio[7].x*u;
     let i=min(u32(row),u32(studio[7].x)-1u);
     let angle=normalize(mix(studio[8u+i].xy,studio[9u+i].xy,row-f32(i)));
@@ -125,7 +127,7 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
     var indirectAo=1.;
     let firstLight=9u+u32(studio[7].x);
     let count=(arrayLength(&studio)-firstLight)/4u;
-    let choices=count+select(0u,1u,studio[4].w>0.&&any(studio[4].xyz>vec3f(0.)));
+    let choices=count+select(0u,1u,studio[4].w>0.&&(HAS_WORLD||any(studio[4].xyz>vec3f(0.))));
     for(var depth=0u;depth<config.w;depth++){
         let hit=sceneHit(o,d);
         // Pair explicit area-light sampling with BSDF paths hitting an emitter.
@@ -150,13 +152,20 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
         // Ambient occlusion attenuates indirect paths, never the emitter
         // intersections above or their paired direct-light samples.
         throughput*=indirectAo;
+        if(HAS_WORLD&&panoValue(2u)>0.&&(hit.id!=MISS||depth>0u||(panoValue(1u)>=0.&&dispatchInfo.band.w==0u))){
+            let haze=air(o,d,hit);
+            total+=throughput*haze.xyz*haze.w;
+            throughput*=1.-haze.w;
+        }
         if(hit.id==MISS){
             if(depth==0u){
                 if(dispatchInfo.band.w!=0u){covered=0.;return vec3f(0);}
-                return studio[4].xyz;
+                if(!HAS_WORLD){return studio[4].xyz;}
+                return total+throughput*background(d);
             }
             let factor=skyFactor(d);
             let w=powerWeight(lastPdf,skyPdf(d,factor)/max(1.,f32(choices)));
+            if(HAS_WORLD){return total+throughput*panorama(d)*(studio[4].w*w);}
             return total+throughput*studio[4].xyz*(studio[4].w*factor*w);
         }
         var face=vec3f(0,1,0);
@@ -167,7 +176,7 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
                 let behind=dot(point.xz,studio[1].xz);
                 let sweep=1.-smoothstep(2.5/18.,1.,2.5/max(2.5,behind));
                 let fade=max(sweep,smoothstep(18.,36.,length(point.xz)));
-                total+=throughput*studio[4].xyz*fade;
+                total+=throughput*background(d)*fade;
                 throughput*=1.-fade;
                 if(fade>=1.){break;}
             }
@@ -175,8 +184,35 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
         }else{
             let t=tris[hit.id];
             face=normalize(cross(t.b.xyz-t.a.xyz,t.c.xyz-t.a.xyz));
-            face=select(face,-face,dot(face,d)>0.);
+            let exiting=dot(face,d)>0.;
+            face=select(face,-face,exiting);
             s=materialMaps(t,hit.uv,surface(t,hit.uv,face));
+            // Isotropic dielectric. Keep the geometric side separate from
+            // the shading normal when entering or leaving a closed shell.
+            if(HAS_GLASS&&t.nc.w>0.){
+              if(rand()<t.nc.w){
+                total+=throughput*s.emission;
+                let ior=t.uv2.w;
+                let eta=select(1./ior,ior,exiting);
+                let rough=clamp(s.rough,0.001,1.);
+                let m=visibleNormal(frame(s.n),-d,rough*rough,rand(),2.*PI*rand());
+                let transmitted=refract(d,m,eta);
+                let f0=(ior-1.)/(ior+1.);
+                let fresnel=f0*f0+(1.-f0*f0)*pow(1.-saturate(dot(-d,m)),5.);
+                if(dot(transmitted,face)<0.&&rand()>=fresnel){
+                    d=transmitted;
+                    o=point-face*1.5e-5;
+                    if(!exiting){throughput*=s.base;}
+                }else{
+                    d=reflect(d,m);
+                    if(dot(d,face)<=0.){break;}
+                    o=point+face*1.5e-5;
+                }
+                lastPdf=1e8;
+                indirectAo=1.;
+                continue;
+              }
+            }
         }
         s.metal=clamp(s.metal,0.,1.);
         s.rough=clamp(s.rough,0.05,1.);
@@ -223,7 +259,11 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
                 let bsdf=evaluate(s,-d,l,p);
                 let factor=skyFactor(l);
                 let pdf=skyPdf(l,factor)/f32(choices);
-                total+=throughput*bsdf.xyz*studio[4].xyz*(studio[4].w*factor*s.ao*powerWeight(pdf,bsdf.w)/pdf);
+                if(HAS_WORLD){
+                    total+=throughput*bsdf.xyz*panorama(l)*(studio[4].w*s.ao*powerWeight(pdf,bsdf.w)/pdf);
+                }else{
+                    total+=throughput*bsdf.xyz*studio[4].xyz*(studio[4].w*factor*s.ao*powerWeight(pdf,bsdf.w)/pdf);
+                }
             }
         }
         if(last||dot(outgoing,s.n)<=0.){break;}
@@ -238,10 +278,10 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
 @compute @workgroup_size(8,8)
 fn trace(@builtin(global_invocation_id) id:vec3u){
     config=dispatchInfo.size;
-    if(id.x>=config.x||id.y>=dispatchInfo.band.y){return;}
-    let pixel=id.xy+vec2u(0,dispatchInfo.band.x);
+    if(id.x>=dispatchInfo.window.y||id.y>=dispatchInfo.band.y){return;}
+    let pixel=id.xy+vec2u(dispatchInfo.window.x,dispatchInfo.band.x);
     let index=pixel.y*config.x+pixel.x;
-    let address=id.y*config.x+id.x;
+    let address=id.y*dispatchInfo.window.y+id.x;
     let size=vec2f(config.xy);
     let first=dispatchInfo.band.z;
     var value=vec4f(0);

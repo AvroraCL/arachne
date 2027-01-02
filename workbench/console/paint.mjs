@@ -2850,14 +2850,24 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
         stage(j,'原生渲染暂不支持'+nativeFallback+'，本帧使用标准渲染器');
       }else trace=native.renderNativeFrame;
     }
-    const result=await trace(renderer,files,{glassMaps,signal,pngFile,exrFile:path.join(pending,'render.exr'),
+    const options={glassMaps,signal,pngFile,exrFile:path.join(pending,'render.exr'),
       previewJob:{project:j.projectId,id:j.id},
       onDenoise:()=>{stage(j,'OIDN · 正在降噪');update(j,{progress:{phase:'denoise'}});},
       onFallback:()=>{stage(j,'显卡不可用，正在用 CPU 重新渲染');update(j,{progress:{phase:'fallback'}});},
       onSample:sample=>{
         if(!signal?.aborted)update(j,{progress:{phase:'sample',sample,total:settings.samples}});
       }
-    });
+    };
+    let result;
+    try{result=await trace(renderer,files,options);}
+    catch(error){
+      // Embedded channel formats are known only after parsing the baked GLB.
+      if(trace===renderPathTrace||signal.aborted||!error.message.includes('默认渲染器')||
+         !/需要默认渲染器|请使用默认渲染器/.test(error.message.split('。可去掉')[0]))throw error;
+      nativeFallback=error.message.split('。可去掉')[0];
+      stage(j,'本帧使用标准渲染器，'+nativeFallback);
+      result=await renderPathTrace(renderer,files,options);
+    }
     if(nativeFallback)result.textureSampling={...result.textureSampling,nativeFallback};
     if(renderer.deliveredAtlas)await fsp.rm(path.join(pending,'udim.glb'),{force:true});
     const publication={action:'finish',revision:doc.revision,settings,scene,bookmark,

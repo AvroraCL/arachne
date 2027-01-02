@@ -86,6 +86,13 @@ impl Options {
             region,
         })
     }
+    // Denoising needs the full neighborhood to match a full-frame result.
+    pub fn trace_window(&self) -> [u32; 4] {
+        match self.region {
+            Some((rect, true)) if !self.oidn => rect,
+            _ => [0, 0, self.size[0], self.size[1]],
+        }
+    }
     pub fn allocate(&self, w: u32, h: u32) -> Pixels {
         let n = (w * h) as usize;
         if self.oidn || self.exr || self.transparent || self.depth > 8 || self.region.is_some() {
@@ -119,9 +126,11 @@ impl Options {
             }
             if let Some(([x, y, r, b], crop)) = self.region {
                 if crop {
-                    for j in 0..b - y {
-                        let start = ((y + j) * width + x) as usize;
-                        v.copy_within(start..start + (r - x) as usize, (j * (r - x)) as usize);
+                    if self.oidn {
+                        for j in 0..b - y {
+                            let start = ((y + j) * width + x) as usize;
+                            v.copy_within(start..start + (r - x) as usize, (j * (r - x)) as usize);
+                        }
                     }
                     width = r - x;
                     height = b - y;
@@ -147,7 +156,10 @@ impl Options {
                 } else {
                     [0.; 3]
                 };
-                for channel in rgb.into_iter().chain([a]) {
+                // The zero coverage sentinel keeps margins black even with
+                // elevated display blacks. Only transparent exports expose it.
+                let alpha = if self.transparent { a } else { 1. };
+                for channel in rgb.into_iter().chain([alpha]) {
                     if deep {
                         raw.extend_from_slice(&((channel * 65535.).round() as u16).to_be_bytes())
                     } else {
@@ -191,16 +203,21 @@ impl Options {
             out.write_all(&(y as u32).to_le_bytes())?;
             out.write_all(&stride.to_le_bytes())?;
             if half {
-                exr_scanlines::pack_row(&mut row, src, 0, space.matrix.as_ref(), true, |v| {
-                    exr_scanlines::half_bits(v).to_le_bytes()
-                });
+                exr_scanlines::pack_row(
+                    &mut row,
+                    src,
+                    0,
+                    space.matrix.as_ref(),
+                    self.transparent,
+                    |v| exr_scanlines::half_bits(v).to_le_bytes(),
+                );
             } else {
                 exr_scanlines::pack_row(
                     &mut row,
                     src,
                     0,
                     space.matrix.as_ref(),
-                    true,
+                    self.transparent,
                     f32::to_le_bytes,
                 );
             }

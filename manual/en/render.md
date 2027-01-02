@@ -4,6 +4,12 @@ Keep the same camera, lighting and output size when comparing paint revisions.
 
 For editable assets see [model and texture delivery](delivery.html) or [CAD export](cad.html).
 
+## Native still rendering
+
+Add `--native` to `render start` to prefer GPU tracing for 8/16-bit PNG or 16/32-bit single-layer EXR. Transparency, depth of field and OIDN are supported. Cropped regions trace only the selection unless OIDN is on. Denoising and uncropped output trace the full frame. Large images use GPU bands, while denoising and high bit depths still need full-frame host memory.
+
+Use daylight, HDR panoramas, height fog, basic glass or baked UDIM maps. The job switches to the standard renderer for oceans, blended skies, mapped refraction and some special materials. Check job progress for the reason.
+
 ## Enter camera view
 
 Search the outliner for 摄像机 and double-click a camera. Below the frame, choose a camera or guides and click the resolution to set width and height. 锁定跟随 makes navigation update the camera. Turn it off before exploring details.

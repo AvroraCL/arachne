@@ -31,7 +31,7 @@ fn scalarMap(bindingAddress:u32,uv:vec2f,component:u32)->f32{
 }
 fn materialMaps(t:Triangle,bary:vec2f,original:Surface)->Surface{
     var s=original;
-    let slot=u32(t.color.w);
+    let slot=u32(abs(t.color.w));
     if(slot==0u){return s;}
     let ab=t.uv01.zw-t.uv01.xy;
     let ac=t.uv2.xy-t.uv01.xy;
@@ -40,6 +40,13 @@ fn materialMaps(t:Triangle,bary:vec2f,original:Surface)->Surface{
     if(atlas[slot+1u]!=0u){s.metal=scalarMap(atlas[slot+1u],uv,2u);}
     if(atlas[slot+2u]!=0u){s.rough=scalarMap(atlas[slot+2u],uv,1u);}
     if(atlas[slot+3u]!=0u){s.emission=sampleMap(atlas[slot+3u],uv,true);}
+    // Delivered UDIM pages carry glTF factors. Workbench maps replace them.
+    if(t.color.w<0.){
+        if(atlas[slot]!=0u){s.base*=original.base;}
+        if(atlas[slot+1u]!=0u){s.metal*=original.metal;}
+        if(atlas[slot+2u]!=0u){s.rough*=original.rough;}
+        if(atlas[slot+3u]!=0u){s.emission*=original.emission;}
+    }
     let det=ab.x*ac.y-ab.y*ac.x;
     if(atlas[slot+4u]!=0u&&abs(det)>1e-12){
         let u=((t.b.xyz-t.a.xyz)*ac.y-(t.c.xyz-t.a.xyz)*ab.y)/det;

@@ -1,5 +1,6 @@
 //! Lossless 8x8 pages. Solid pages fit in one word. Never allocate
 //! a full RGBA atlas for mostly uniform 4K scalar maps.
+mod embedded;
 use super::*;
 use std::{
     collections::HashMap,

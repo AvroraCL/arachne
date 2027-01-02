@@ -41,6 +41,17 @@ test('native stills share delivery dimensions, lens, linear output and denoise s
   }
 });
 
+test('native sky uses the same RGBE rows, sun and fog palette as the viewport',()=>{
+  const world={sky:'daylight',azimuth:90,elevation:45,haze:.25,strength:1,fog:.1};
+  const plan=nativeInput({settings,lighting:{world},glassSurfaces:{Lens:{ior:1.45}}});
+  assert.equal(Buffer.from(plan.lighting.world.hdr,'base64').length,1024*512*4);
+  assert.equal(plan.lighting.world.horizon.length,48);
+  assert.ok(plan.lighting.world.sun.direction[1]>.7);
+  assert.ok(!world.hdr);
+  for(const value of [{lighting:{world:{...world,ocean:{}}}},{glassSurfaces:{Lens:{ior:1.5,iorMap:true}}}])
+    assert.throws(()=>nativeInput({settings,...value}),/--native/);
+});
+
 test('abort before starting the native worker does not launch an export',async()=>{
   const reason=Error('cancelled');
   await assert.rejects(renderNativeFrame({settings},{},{signal:AbortSignal.abort(reason)}),reason);

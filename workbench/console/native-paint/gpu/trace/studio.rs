@@ -5,6 +5,7 @@ use crate::mesh_vectors::{cross, difference, dot, unit, Point};
 
 pub(super) struct Studio {
     pub view: Value,
+    pub panorama: Vec<u32>,
     pub uniforms: Vec<[f32; 4]>,
     display: [f32; 3],
     agx: bool,
@@ -119,6 +120,20 @@ impl Studio {
             uniforms[6][3] = number(&optics["rotation"], 0.).to_radians() as f32;
         }
         super::sky::append(&mut uniforms);
+        let world = &lighting["world"];
+        let panorama = super::panorama::prepare(world, center[1], radius)?;
+        if !world.is_null() {
+            let sun = &world["sun"];
+            let power = number(&sun["gain"], 0.) * number(&world["strength"], 1.);
+            if power > 0. {
+                uniforms.extend([
+                    param(vector(&sun["direction"])?, 1.),
+                    param(vector(&sun["color"])?, power),
+                    [0.; 4],
+                    [0.; 4],
+                ]);
+            }
+        }
         let gain = number(&lighting["lightStrength"], 1.);
         let angle = number(&lighting["rotation"], 0.).to_radians().sin_cos();
         let mut light = |p: Point,
@@ -171,7 +186,7 @@ impl Studio {
                     ],
                 )?;
             }
-        } else {
+        } else if world.is_null() {
             let preset =
                 crate::render_lighting::profile(lighting["preset"].as_str().unwrap_or("studio"))
                     .or_else(|| crate::render_lighting::profile("studio"))
@@ -206,6 +221,7 @@ impl Studio {
         }
         Ok(Self {
             view,
+            panorama,
             uniforms,
             display,
             agx,
@@ -265,6 +281,7 @@ fn bands_preserve_exact_display_values_and_reject_partial_frames() {
     for agx in [false, true] {
         let studio = Studio {
             view: Value::Null,
+            panorama: vec![0],
             uniforms: Vec::new(),
             display: [1.25, 0.85, 1.12],
             agx,

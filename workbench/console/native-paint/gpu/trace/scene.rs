@@ -30,15 +30,21 @@ pub(super) fn archive_input(path: &Path) -> Result<Value> {
     let manifest: Value =
         serde_json::from_reader(archive.by_name("editable/manifest.json")?.take(32 << 20))?;
     let paint = &manifest["paint"];
+    // Registration previews only load the mesh and studio settings. The
+    // render-job bridge supplies the decoded sky and sun for actual renders.
+    let mut lighting = paint["renderLighting"].clone();
+    if let Some(fields) = lighting.as_object_mut() {
+        fields.remove("world");
+    }
     Ok(
-        json!({"lighting":paint["renderLighting"],"settings":{"camera":paint["renderCamera"]},"appearance":paint["renderAppearance"]}),
+        json!({"lighting":lighting,"settings":{"camera":paint["renderCamera"]},"appearance":paint["renderAppearance"]}),
     )
 }
 
 pub(super) fn triangles(
     path: &Path,
     input: &Value,
-    atlas: &atlas::Atlas,
+    atlas: &mut atlas::Atlas,
 ) -> Result<(Vec<Triangle>, [[f64; 3]; 2])> {
     let file = std::fs::File::open(path)?;
     let data = if path
@@ -51,6 +57,19 @@ pub(super) fn triangles(
     };
     let model = RegisteredGlb::parse_geometry(&data)?;
     let metadata: Value = serde_json::from_slice(model.metadata)?;
+    let embedded = input["deliveredAtlas"] == true;
+    if embedded {
+        let mut active = model
+            .plan
+            .primitives
+            .iter()
+            .map(|p| usize::try_from(p.material))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        active.sort_unstable();
+        active.dedup();
+        *atlas = atlas::Atlas::embedded(&metadata, model.binary, &active)
+            .map_err(|e| format!("UDIM 需要默认渲染器: {e}"))?;
+    }
     let hierarchy = Hierarchy::from_model(&model);
     let worlds = hierarchy.worlds()?;
     let mut tris = Vec::new();
@@ -70,9 +89,19 @@ pub(super) fn triangles(
         let pbr = &mat["pbrMetallicRoughness"];
         let name = mat["name"].as_str().unwrap_or_default();
         let mut color = [1f32; 4];
-        let slot = atlas.slots.get(name).copied().unwrap_or(0);
+        let slot = if embedded {
+            atlas.slots.get(&part.material.to_string())
+        } else {
+            atlas.slots.get(name)
+        }
+        .copied()
+        .unwrap_or(0);
         atlas.check_material(mat, slot)?;
-        color[3] = slot as f32;
+        color[3] = if embedded {
+            -(slot as f32)
+        } else {
+            slot as f32
+        };
         if slot != 0 {
             bound.insert(slot);
         }
@@ -80,6 +109,19 @@ pub(super) fn triangles(
             return Err("贴图材质缺少 UV".into());
         }
         let factors = &input["sourceMaterials"][name];
+        let glass = &input["glassSurfaces"][name];
+        let transmission = if glass.is_object() {
+            glass["transmission"].as_f64().unwrap_or(1.)
+        } else {
+            factors["transmission"].as_f64().unwrap_or(0.)
+        };
+        let ior = glass["ior"]
+            .as_f64()
+            .or_else(|| factors["ior"].as_f64())
+            .unwrap_or(1.5);
+        if !(0.0..=1.0).contains(&transmission) || !(1.0..=4.0).contains(&ior) {
+            return Err("玻璃参数无效".into());
+        }
         let emissive = std::array::from_fn::<_, 3, _>(|i| {
             mat["emissiveFactor"][i].as_f64().unwrap_or(0.) as f32
         });
@@ -141,6 +183,8 @@ pub(super) fn triangles(
                 ];
                 tri[i + 3] = [n[0] as f32, n[1] as f32, n[2] as f32, [metal, rough, 0.][i]];
             }
+            tri[5][3] = transmission as f32;
+            tri[8][3] = if transmission > 0. { ior as f32 } else { 0. };
             tri[6] = color;
             tris.push(tri);
         }

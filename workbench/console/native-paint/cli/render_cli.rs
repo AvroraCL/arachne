@@ -52,7 +52,7 @@ pub enum Render {
 
 #[derive(Args)]
 pub struct Start {
-    /// 使用实验性原生 GPU 渲染器，复用工程材质与灯光（8 位 PNG）
+    /// 优先使用原生 GPU 路径追踪（PNG、单层 EXR）。不支持的场景会提示并使用标准渲染器
     #[arg(long)]
     native: bool,
     /// 渲染设置 JSON 文件（包含 width、height、samples、camera 等）
