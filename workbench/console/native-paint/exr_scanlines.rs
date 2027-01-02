@@ -114,8 +114,7 @@ pub unsafe extern "C" fn write_exr_header(
     header.used
 }
 
-#[cfg(target_arch = "wasm32")]
-fn half_bits(value: f32) -> u16 {
+pub(crate) fn half_bits(value: f32) -> u16 {
     // Match the previous renderer's finite clamp and truncation to binary16.
     let bits = value.clamp(-65_504.0, 65_504.0).to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
@@ -152,8 +151,7 @@ pub(crate) fn pack_channels<const N: usize>(
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-fn pack_row<const N: usize>(
+pub(crate) fn pack_row<const N: usize>(
     row: &mut [u8],
     source: &[[f32; 4]],
     left: usize,

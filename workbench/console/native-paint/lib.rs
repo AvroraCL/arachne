@@ -4,6 +4,7 @@
 pub const WORKBENCH_API: u32 = 2;
 pub mod capacity;
 mod gpu;
+pub mod oidn;
 mod gpu_fields;
 pub use gpu_fields::gpu_fields;
 pub use gpu::trace::{native_preview,trace_frame};

@@ -106,12 +106,28 @@ fn canvas_transfers(input: &Value, sizes: &[[u32; 2]], linear: &[bool]) -> Resul
         return Ok(vec![false; sizes.len()]);
     }
     let settings = &input["settings"];
-    let plan = planner::process(&serde_json::to_vec(&json!({
-        "sizes": sizes,
-        "limits": {"pack":true,"maxEdge":8192,"maxLayers":sizes.len(),
-            "width":settings["width"],"height":settings["height"],
-            "software":false,"memoryMiB":memory}
-    }))?)?;
+    // The browser planner reserves a full frame. Match existing canvas
+    // transfers when possible, but never charge a tiled dispatch for rows
+    // that are not resident on the device.
+    let width = settings["width"].as_u64().ok_or("missing frame width")?;
+    let height = settings["height"].as_u64().ok_or("missing frame height")?;
+    let plan_for = |height: u64| {
+        planner::process(&serde_json::to_vec(&json!({
+            "sizes": sizes,
+            "limits": {"pack":true,"maxEdge":8192,"maxLayers":sizes.len(),
+                "width":width,"height":height,
+                "software":false,"memoryMiB":memory}
+        }))?)
+        .map_err(Into::<Box<dyn std::error::Error>>::into)
+    };
+    let plan = plan_for(height).or_else(|e| {
+        let rows = (1 << 20) / width.max(1);
+        if rows >= height {
+            Err(e)
+        } else {
+            plan_for(rows)
+        }
+    })?;
     Ok(sizes
         .iter()
         .zip(plan.layers)

@@ -2,7 +2,10 @@ struct Triangle { a:vec4f,b:vec4f,c:vec4f,na:vec4f,nb:vec4f,nc:vec4f,color:vec4f
 struct Hit {t:f32, id:u32, uv:vec2f}
 @group(0) @binding(0) var<storage,read> tris:array<Triangle>;
 @group(0) @binding(2) var<storage,read_write> pixels:array<vec4f>;
-@group(0) @binding(3) var<uniform> config:vec4u;
+struct Frame { size:vec4u, band:vec4u }
+@group(0) @binding(3) var<uniform> dispatchInfo:Frame;
+var<private> config:vec4u;
+var<private> covered:f32;
 @group(0) @binding(4) var<storage,read> studio:array<vec4f>;
 var<private> state:u32;
 var<private> stratum:u32;
@@ -148,7 +151,10 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
         // intersections above or their paired direct-light samples.
         throughput*=indirectAo;
         if(hit.id==MISS){
-            if(depth==0u){return studio[4].xyz;}
+            if(depth==0u){
+                if(dispatchInfo.band.w!=0u){covered=0.;return vec3f(0);}
+                return studio[4].xyz;
+            }
             let factor=skyFactor(d);
             let w=powerWeight(lastPdf,skyPdf(d,factor)/max(1.,f32(choices)));
             return total+throughput*studio[4].xyz*(studio[4].w*factor*w);
@@ -231,25 +237,48 @@ fn radiance(eye:vec3f,ray:vec3f)->vec3f{
 }
 @compute @workgroup_size(8,8)
 fn trace(@builtin(global_invocation_id) id:vec3u){
-    if(any(id.xy>=config.xy)){return;}
-    let index=id.y*config.x+id.x;
+    config=dispatchInfo.size;
+    if(id.x>=config.x||id.y>=dispatchInfo.band.y){return;}
+    let pixel=id.xy+vec2u(0,dispatchInfo.band.x);
+    let index=pixel.y*config.x+pixel.x;
+    let address=id.y*config.x+id.x;
     let size=vec2f(config.xy);
-    var value=pixels[index];
-
-    let steps=min(4u,config.z-u32(value.w));
+    let first=dispatchInfo.band.z;
+    var value=vec4f(0);
+    if(first!=0u){value=pixels[address];}
+    let steps=min(4u,config.z-first);
     for(var i=0u;i<steps;i++){
         // Split arbitrary sample counts into aligned binary blocks, e.g.
         // 192 = 128 + 64. Each block has its own randomized permutations.
-        let sampleIndex=u32(value.w)+i;
+        let sampleIndex=first+i;
         mask=(1u<<firstLeadingBit(config.z^sampleIndex))-1u;
         state=index+(sampleIndex&~mask)*0x9e3779b9u;
         stratum=sampleIndex&mask;
-        let xy=(vec2f(id.xy)+vec2f(rand(),rand())-size*0.5)*2.*studio[0].w/size.y;
+        let xy=(vec2f(pixel)+vec2f(rand(),rand())-size*0.5)*2.*studio[0].w/size.y;
         let shift=studio[2].xyz*xy.x-studio[3].xyz*xy.y;
         let ortho=studio[1].w!=0.;
         let o=studio[0].xyz+select(vec3f(0),shift,ortho);
         let d=normalize(studio[1].xyz+select(shift,vec3f(0),ortho));
-        value=vec4f(value.xyz+radiance(o,d),value.w);
+        var origin=o;
+        var direction=d;
+        if(studio[6].y>0.){
+            let sides=studio[6].z;
+            let sector=rand()*max(1.,sides);
+            let angle=2.*PI/max(1.,sides);
+            let a=angle*floor(sector)+studio[6].w;
+            var lens=vec2f(cos(angle*sector),sin(angle*sector));
+            if(sides>=3.){
+                lens=mix(vec2f(cos(a),sin(a)),vec2f(cos(a+angle),sin(a+angle)),fract(sector));
+            }
+            let ratio=studio[3].w;
+            lens*=sqrt(rand())*studio[6].y*min(vec2f(1.),vec2f(ratio,1./ratio));
+            let offset=studio[2].xyz*lens.x+studio[3].xyz*lens.y;
+            origin+=offset;
+            direction=normalize((studio[1].xyz+shift)*studio[2].w-offset);
+        }
+        covered=1.;
+        let rgb=radiance(origin,direction);
+        value+=vec4f(rgb,covered);
     }
-    pixels[index]=vec4f(value.xyz,value.w+f32(steps));
+    pixels[address]=value;
 }

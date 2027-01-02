@@ -150,3 +150,12 @@ fn transfer_follows_reference_resize_and_png_tag() {
         [false; 25]
     );
 }
+
+#[test]
+fn reference_plan_accepts_tiled_8k_without_reducing_native_maps() {
+    let input = json!({"settings":{"width":8192,"height":8192},"referenceMemoryMiB":6144});
+    assert_eq!(
+        canvas_transfers(&input, &[[128, 128]], &[true]).unwrap(),
+        [false]
+    );
+}

@@ -87,8 +87,37 @@ impl Studio {
                 color(&ground["color"], "#747e86")?,
                 -size[1] / (2. * radius) - 0.0002,
             ),
-            [if ground["enabled"] == true { 1. } else { 0. }, 0., 0., 0.],
+            [
+                if ground["enabled"] == true && input["settings"]["transparent"] != true {
+                    1.
+                } else {
+                    0.
+                },
+                0.,
+                0.,
+                0.,
+            ],
         ];
+        let optics = &input["optics"];
+        if !ortho && optics["enabled"] == true {
+            let delta = difference(eye, vector(&view["target"])?);
+            let focus = if optics["focusMode"] == "target" {
+                dot(delta, delta).sqrt()
+            } else {
+                number(&optics["focusDistance"], 10.)
+            };
+            let ratio = number(&optics["ratio"], 1.);
+            let f_stop = number(&optics["fStop"], 2.8);
+            if focus <= 0. || ratio <= 0. || f_stop <= 0. {
+                return Err("invalid lens".into());
+            }
+            let film = 0.035 * (height as f64 / width as f64).min(1.);
+            uniforms[2][3] = (focus / radius) as f32;
+            uniforms[3][3] = ratio as f32;
+            uniforms[6][1] = (film / (4. * scale * f_stop * radius)) as f32;
+            uniforms[6][2] = number(&optics["blades"], 0.) as f32;
+            uniforms[6][3] = number(&optics["rotation"], 0.).to_radians() as f32;
+        }
         super::sky::append(&mut uniforms);
         let gain = number(&lighting["lightStrength"], 1.);
         let angle = number(&lighting["rotation"], 0.).to_radians().sin_cos();
@@ -207,21 +236,24 @@ impl Studio {
     }
 
     fn display(&self, px: &[f32; 4]) -> [u8; 4] {
+        let [r, g, b] = self.tone(px).map(|v| (v * 255.).round() as u8);
+        [r, g, b, 255]
+    }
+    pub(super) fn tone(&self, px: &[f32; 4]) -> [f32; 3] {
         let [exposure, gamma, contrast] = self.display;
         let mut c = std::array::from_fn(|i| px[i] * exposure / px[3]);
         if self.agx {
             c = agx(c)
         }
-        let [r, g, b] = c.map(|v| {
+        c.map(|v| {
             let x = v.clamp(0., 1.);
             let y = if x <= 0.0031308 {
                 12.92 * x
             } else {
                 1.055 * x.powf(1. / 2.4) - 0.055
             };
-            ((0.5 + (y.powf(gamma) - 0.5) * contrast) * 255.).round() as u8
-        });
-        [r, g, b, 255]
+            0.5 + (y.powf(gamma) - 0.5) * contrast
+        })
     }
 }
 

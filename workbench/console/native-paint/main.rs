@@ -15,7 +15,7 @@ mod uv_relax;
 mod model_build_request;
 mod multipart_upload;
 mod native_runtime;
-mod oidn;
+use arachne_paint::oidn;
 mod owned_worker;
 mod release_supervisor;
 mod release_zip;

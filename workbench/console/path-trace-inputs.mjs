@@ -5,7 +5,7 @@ import path from 'node:path';
 import {createInterface} from 'node:readline';
 import {paintToolsExecutable} from './paint-tools.mjs';
 
-function renderEnvironment(executable,oidn){
+export function renderEnvironment(executable,oidn){
   // Developer builds may run the executable directly from Cargo's target
   // directory while npm installs OIDN alongside the console.
   const env=process.env;

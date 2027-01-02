@@ -2841,7 +2841,15 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
       Object.assign(renderer,{maps:{},textureSets:{},sourceMaterials:{},modeling:null,deliveredAtlas:true});
     }
     stage(j,'路径追踪渲染冻结修订');
-    const trace=j.nativeTrace?(await import('./native-trace.mjs')).renderNativeFrame:renderPathTrace;
+    let trace=renderPathTrace, nativeFallback;
+    if(j.nativeTrace){
+      const native=await import('./native-trace.mjs');
+      const missing=native.nativeLimitations(renderer);
+      if(missing.length){
+        nativeFallback=missing.join('、');
+        stage(j,'原生渲染暂不支持'+nativeFallback+'，本帧使用标准渲染器');
+      }else trace=native.renderNativeFrame;
+    }
     const result=await trace(renderer,files,{glassMaps,signal,pngFile,exrFile:path.join(pending,'render.exr'),
       previewJob:{project:j.projectId,id:j.id},
       onDenoise:()=>{stage(j,'OIDN · 正在降噪');update(j,{progress:{phase:'denoise'}});},
@@ -2850,6 +2858,7 @@ async function renderPaintFrame(j,doc,{model,report,textureSetBakes,input,out,bi
         if(!signal?.aborted)update(j,{progress:{phase:'sample',sample,total:settings.samples}});
       }
     });
+    if(nativeFallback)result.textureSampling={...result.textureSampling,nativeFallback};
     if(renderer.deliveredAtlas)await fsp.rm(path.join(pending,'udim.glb'),{force:true});
     const publication={action:'finish',revision:doc.revision,settings,scene,bookmark,
       worker:{camera:result.camera,samples:result.samples,oidn:result.oidn,textureSampling:result.textureSampling,pngSha256:result.stagedPng.sha256,exrSha256:result.exrSha256},

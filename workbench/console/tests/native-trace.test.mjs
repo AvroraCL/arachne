@@ -21,14 +21,23 @@ test('native renderer keeps the frozen camera and bindings, normalizes legacy li
 });
 
 test('native renderer declines unsupported jobs with an actionable alternative',()=>{
-  for(const option of [{device:'cpu'},{bitDepth:16},{fileFormat:'EXR'},{oidn:true},
-    {transparent:true},{maxBounces:33},{samples:257},{width:8192,height:4096}]){
+  for(const option of [{device:'cpu'},{bitDepth:32},{fileFormat:'EXR'},
+    {maxBounces:33},{samples:4097},{width:8193,height:4096}]){
     assert.throws(()=>nativeInput({settings:{...settings,...option}}),/--native/);
   }
-  for(const scene of [{lighting:{world:{}}},{region:{}},{optics:{enabled:true}},
+  for(const scene of [{lighting:{world:{}}},
     {visibility:{arm:false}},{glassSurfaces:{lens:{}}},{deliveredAtlas:{}},
     {modeling:{steps:[{}]}},{appearance:{viewTransform:'Raw'}}]){
     assert.throws(()=>nativeInput({settings,...scene}),/--native/);
+  }
+});
+
+test('native stills share delivery dimensions, lens, linear output and denoise settings',()=>{
+  const optics={enabled:true,focusMode:'target',fStop:2.8};
+  for(const fileFormat of ['OPEN_EXR','PNG']){
+    const s={...settings,fileFormat,bitDepth:16,width:8192,height:8192,transparent:true,oidn:true,samples:4096};
+    const plan=nativeInput({settings:s,optics});
+    assert.deepEqual(plan.settings,s);assert.deepEqual(plan.optics,optics);
   }
 });
 
