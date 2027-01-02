@@ -18,6 +18,10 @@ struct Job {
     from: String,
     to: String,
     tile: usize,
+    #[serde(rename = "destinationTile")]
+    destination: Option<usize>,
+    #[serde(default)]
+    backgrounds: Vec<String>,
     side: usize,
     margin: usize,
     assets: Vec<String>,
@@ -48,15 +52,16 @@ fn lookup(
     if source.len() != dest.len() {
         return Err("瓦片原图角点数量不符".into());
     }
-    let col = ((job.tile - 1001) % 10) as f64;
-    let row = ((job.tile - 1001) / 10) as f64;
+    let target = job.destination.unwrap_or(job.tile);
     let mut count = 0;
     let mut cost = 0.;
     for i in (0..source.len()).step_by(3) {
         if source[i..i + 3] == dest[i..i + 3] {
             continue;
         }
-        for data in [&mut source, &mut dest] {
+        for (data, tile) in [(&mut source, job.tile), (&mut dest, target)] {
+            let col = ((tile - 1001) % 10) as f64;
+            let row = ((tile - 1001) / 10) as f64;
             for j in 0..3 {
                 // Lookup expects a lower-left origin. The GLB and tile
                 // asset both store rows from the top of the image.
@@ -148,7 +153,7 @@ fn packed_row(map: &Lookup, pixels: &[u8], y: usize, bits: usize, row: &mut [u8]
     let mask = (1u8 << bits) - 1;
     let shift = |x: usize| 8 - (x % per_byte + 1) * bits;
     let stride = row.len();
-    row.copy_from_slice(&pixels[y * stride..(y + 1) * stride]);
+
     for x in 0..map.side {
         let Some(src) = map.source(y * map.side + x) else {
             continue;
@@ -160,7 +165,13 @@ fn packed_row(map: &Lookup, pixels: &[u8], y: usize, bits: usize, row: &mut [u8]
     }
 }
 
-fn warp(input: &Path, hash: &str, output: &Path, map: &Lookup) -> Result<()> {
+fn warp(
+    input: &Path,
+    hash: &str,
+    output: &Path,
+    map: &Lookup,
+    background: Option<(&Path, &str)>,
+) -> Result<()> {
     let file = verified(input, hash)?;
     let mut reader = png::Decoder::new(BufReader::new(file)).read_info()?;
     let mut info = reader.info().clone();
@@ -185,12 +196,40 @@ fn warp(input: &Path, hash: &str, output: &Path, map: &Lookup) -> Result<()> {
     pixels.resize(bytes, 0);
     reader.next_frame(&mut pixels)?;
     reader.finish()?;
+    // Keep the destination's unrelated pixels, including packed mask bits.
+    // A blank page starts as a copy of the original layer stack.
+    let mut backdrop = Vec::new();
+    let base = if let Some((path, id)) = background {
+        let mut other = png::Decoder::new(BufReader::new(verified(path, id)?)).read_info()?;
+        let b = other.info();
+        if b.width != info.width
+            || b.height != info.height
+            || b.color_type != info.color_type
+            || b.bit_depth != info.bit_depth
+            || b.trns != info.trns
+            || b.palette != info.palette
+            || b.animation_control.is_some()
+            || other.output_buffer_size() != Some(bytes)
+        {
+            return Err("目标瓦片像素格式不同，请选择空白瓦片".into());
+        }
+        backdrop
+            .try_reserve_exact(bytes)
+            .map_err(|_| "目标瓦片内存不足")?;
+        backdrop.resize(bytes, 0);
+        other.next_frame(&mut backdrop)?;
+        other.finish()?;
+        &backdrop
+    } else {
+        &pixels
+    };
     info.interlaced = false;
     let mut stream = BufWriter::new(File::create_new(output)?);
     let mut row = vec![0; row_bytes];
     encode_scanlines(info, &mut stream, |dest| {
         for y in 0..side {
             if bits < 8 {
+                row.copy_from_slice(&base[y * row_bytes..(y + 1) * row_bytes]);
                 packed_row(map, &pixels, y, bits, &mut row);
                 dest.write_all(&row)?;
                 continue;
@@ -198,8 +237,9 @@ fn warp(input: &Path, hash: &str, output: &Path, map: &Lookup) -> Result<()> {
             for (x, pixel) in row.chunks_exact_mut(stride).enumerate() {
                 let i = y * side + x;
                 // Preserve unrelated chart pixels and all unused artwork.
-                let start = map.source(i).unwrap_or(i) * stride;
-                pixel.copy_from_slice(&pixels[start..start + stride]);
+                let (data, offset) = map.source(i).map_or((base, i), |src| (&pixels, src));
+                let start = offset * stride;
+                pixel.copy_from_slice(&data[start..start + stride]);
             }
             dest.write_all(&row)?;
         }
@@ -220,6 +260,22 @@ pub fn prepare_uv_tile(config: &Path) -> Result<Vec<Asset>> {
     }
     if job.assets.is_empty() || job.assets.iter().any(|id| !valid_sha256(id)) {
         return Err("瓦片素材登记无效".into());
+    }
+    if let Some(target) = job.destination {
+        if !(1001..=1999).contains(&target)
+            || target == job.tile
+            || !job.manual
+            || job.remember
+            || job.origin.is_some()
+            || !job.groups.is_empty()
+            || !job.backgrounds.is_empty()
+                && (job.backgrounds.len() != job.assets.len()
+                    || job.backgrounds.iter().any(|id| !valid_sha256(id)))
+        {
+            return Err("跨瓦片转移参数无效".into());
+        }
+    } else if !job.backgrounds.is_empty() {
+        return Err("缺少目标瓦片".into());
     }
     let moved = origin::compact(&job)?;
     let batch = !job.groups.is_empty();
@@ -244,7 +300,17 @@ pub fn prepare_uv_tile(config: &Path) -> Result<Vec<Asset>> {
             let input = job.root.join(format!("paint-{id}.png"));
             let asset = if let Some(map) = &map {
                 let file = dir.join(format!("uv-{i}.png"));
-                warp(&input, id, &file, map)?;
+                let background = job
+                    .backgrounds
+                    .get(i)
+                    .map(|s| (job.root.join(format!("paint-{s}.png")), s.as_str()));
+                warp(
+                    &input,
+                    id,
+                    &file,
+                    map,
+                    background.as_ref().map(|(p, s)| (p.as_path(), *s)),
+                )?;
                 stage_asset(&file, &stage, &mut scratch)?
             } else {
                 verified(&input, id)?;
@@ -298,7 +364,7 @@ mod tests {
             cells: vec![[EMPTY; 2]; 4],
         };
         map.cells[0] = [49152, 16384];
-        warp(&input, &file_sha256(&input)?, &output, &map)?;
+        warp(&input, &file_sha256(&input)?, &output, &map, None)?;
         let mut reader = png::Decoder::new(BufReader::new(File::open(&output)?)).read_info()?;
         let mut bytes = [0; 8];
         let meta = reader.next_frame(&mut bytes)?;
@@ -336,7 +402,7 @@ mod tests {
                 rows[0][0] = 1 << (8 - 2 * bits);
                 rows[2][2 * bits / 8] = 1 << (8 - bits - 2 * bits % 8);
                 fs::write(&input, encode(info.clone(), false, |i| &rows[i])?)?;
-                warp(&input, &file_sha256(&input)?, &output, &map)?;
+                warp(&input, &file_sha256(&input)?, &output, &map, None)?;
                 let mut png = png::Decoder::new(BufReader::new(File::open(output)?)).read_info()?;
                 assert_eq!(png.info().palette, info.palette);
                 assert_eq!(png.info().trns, info.trns);

@@ -77,7 +77,7 @@ A density of 99% means a pattern uses about 1% fewer pixels along each axis. Che
 
 ### Work on one UDIM tile
 
-The primary material can live entirely outside 1001. Add all destination tiles in Texture Set before moving the UVs. Each face must fit within a single configured tile. Cross-tile moves do not transfer paint. Back up the project and prepare the destination maps first.
+The primary material can live entirely outside 1001. Add all destination tiles in Texture Set before moving the UVs. Each face must fit within a single configured tile. Enable 移动 UV 时保持涂装, select whole islands with `4` and move them with `G` onto an empty tile of the same size. Confirm to transfer independent maps, strokes and masks. The source tile and shared paint stay in place. A populated destination requires matching channels, layer structure and pixel formats, with no overlap on stationary faces. For scripts, add `"destinationTile":1013` to an independent `uvEdit` operation.
 
 If the layout spans tiles, choose 处理瓦片 in the packing or unwrapping dialog. Margins use the selected tile’s own dimensions. A 2K tile 1012 uses 2K spacing even with a 4K base map. Islands crossing a tile edge, islands on other tiles and protected islands stay put. Choose 集中至 1001 only to collect the moving islands on the base tile.
 

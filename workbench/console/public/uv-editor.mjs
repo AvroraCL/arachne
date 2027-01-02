@@ -6,6 +6,7 @@ import {watchUVPins,pinnedCharts} from './uv-pins.mjs';
 import {validUVVertex,textureLayout,tileSize,tileMap} from './texture-layout.mjs';
 import {atlasTiles} from './uv-atlas-tiles.mjs';
 import {drawingSelectionMenu} from './uv-drawing-pages.mjs';
+import {chartTile} from './uv-stitch.mjs';
 import {selectionPage,editScope} from './uv-edit-scope.mjs';
 import {tilePaintBindings,insideTile} from './uv-tile-paint.mjs';
 import {layoutEdges,pixelGrids,navigationPages,pageIslands,centeredPage,pagePosition,pageDimensions,pixelReadout,tileOrigin} from './uv-page-navigation.mjs';
@@ -890,7 +891,10 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const {size,operation}=scope;
     const islands=mode===3?selected:null;
     const grids=kind==='move'&&!scope.page&&pixelGrids(mesh,vertices,islands,textureLayout(project.document,scope.material),size);
-    const edit=uvTransform(mesh,vertices,operation.udim,size[1]/size[0],islands,operation.tile);
+    const layout=textureLayout(project.document,scope.material);
+    scope.cross=kind==='move'&&!!islands&&keepPaint()&&uvSet===0&&layout.tiles.length>1&&
+      !!tilePaintBindings(layout.tiles.find(t=>t.number===scope.page)).length;
+    const edit=uvTransform(mesh,vertices,scope.cross||operation.udim,size[1]/size[0],islands,scope.cross?undefined:operation.tile);
     const pivot=options.cursorPivot?cursor:edit.center;
     const start=point??[pivot[0]+.15,pivot[1]];
     transform={kind,scope,edit,grids,pivot,start,valid:true,origin:project.origin(),axis:'',entry:'',pixels:!!options.pixelUnits};
@@ -970,8 +974,17 @@ export function createUVEditor({ctx,bridge,stage,canvas,toolbar,footer,hints,sig
     const original=mesh;
     restore={mesh,ids:[...selected],mode,uvSet,name:material()};pending=true;refresh();
     try{
-      checkScope(scope);
-      await writeUV(origin,{type:'uvEdit',set:uvSet,material:scope.material,changes,...scope.operation});
+      const moved=scope.cross&&changes.flatMap(c=>c.points.map(([,u,v])=>[u,v]));
+      const destinationTile=moved?chartTile({points:moved},moved.keys()):scope.page;
+      let operation=scope.operation;
+      if(scope.cross&&destinationTile!==scope.page){
+        checkScope(scope,true);
+        if(!destinationTile)throw Error('请将选中的完整 UV 岛移入同一目标瓦片');
+        if(!confirm('从 '+scope.page+' 转移独立贴图、笔触和蒙版到 '+destinationTile+'？原瓦片保留，共享涂装不随动。'))
+          throw Error('已取消 UV 修改');
+        operation={tile:scope.page,destinationTile,size:scope.size,transferTile:true,udim:true,keepPaint:false};
+      }else checkScope(scope);
+      await writeUV(origin,{type:'uvEdit',set:uvSet,material:scope.material,changes,...operation});
     }catch(error){
       if(original===mesh){edit.restore();message=error.message;}
       if(rethrow)throw error;

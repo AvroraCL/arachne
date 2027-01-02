@@ -159,13 +159,14 @@ export async function editProjectMesh(doc,request,beforeCommit){
     if(request.history)return result;
     if(weldStart!=null&&!result.selection)return {revision:doc.revision,mergedCount:0};
     if(weldStart!=null&&request.index!=null&&result.index!==request.index)throw Error('只能调整最后一次焊接');
-    const shared=tilePlan?.tile>1001?undefined:result.transfer;
+    const independent=tilePlan?.tile>1001||!!tilePlan?.destinationTile;
+    const shared=independent?undefined:result.transfer;
     const save=install=>registerMeshEdit(doc,doc.revision,output,dir,weldStart,
       shared&&{...shared,material:request.operation.material},result.copies,result.materialCopies,beforeCommit,
       next=>{
         result.rig?.forEach(plan=>applyRigBindings(next.paint.animation,plan));
         install?.(next);
-        if(tilePlan?.tile>1001)advanceSharedUVEndpoint(next,request.operation.material,result.transfer);
+        if(independent)advanceSharedUVEndpoint(next,request.operation.material,result.transfer);
       });
     const saved=tilePlan?
       await withTileTransfer(doc,request.operation.material,tilePlan,result.transfer,signal,save):await save();

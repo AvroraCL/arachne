@@ -6,7 +6,7 @@ export function tilePaintBindings(tile){
     if(target?.[key])references.push([target,key]);
   }
   add(tile,'asset');
-  for(const map of Object.values(tile?.maps??{}))add(map,'asset');
+  for(const map of Object.keys(tile?.maps??{}).sort().map(k=>tile.maps[k]))add(map,'asset');
   for(const layer of tile?.layers??[])for(const key of ['asset','source','mask'])add(layer,key);
   return references;
 }
@@ -19,9 +19,12 @@ export function tilePaintWarning(tile,{method,rotate,correct}){
 
 // Keep legacy keepPaint:true scoped to 1001. A different tile requires
 // explicit consent to leave the material's shared paint stack in place.
-export function manualMapTile({transferTile=false,keepPaint,set=0,tile,size}){
+export function manualMapTile({type,transferTile=false,keepPaint,set=0,tile,size,destinationTile}){
+  const cross=destinationTile!==undefined;
+  if(cross&&(type!=='uvEdit'||transferTile!==true||!Number.isInteger(destinationTile)||
+      destinationTile<1001||destinationTile>1999||destinationTile===tile))throw Error('请指定另一个有效的目标瓦片');
   if(transferTile===false)return;
-  if(transferTile!==true||set!==0||!Number.isInteger(tile)||tile<1002||tile>1999||
+  if(transferTile!==true||set!==0||!Number.isInteger(tile)||tile<(cross?1001:1002)||tile>1999||
       keepPaint!==false||!Array.isArray(size)||size.length!==2||size[0]!==size[1]||
       ![512,1024,2048,4096,8192].includes(size[0])){
     throw Error('请指定 UV 1 的原瓦片 tile、像素尺寸 size、transferTile:true 和 keepPaint:false。共享涂装不会随动。');

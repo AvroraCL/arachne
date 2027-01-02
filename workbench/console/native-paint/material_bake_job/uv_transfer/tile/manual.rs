@@ -45,16 +45,25 @@ impl Guard {
         side: usize,
         tangents: bool,
         tile: usize,
+        destination: usize,
+        blank: bool,
     ) -> Result<Self> {
         let faces = || src.chunks_exact(3).zip(dst.chunks_exact(3));
-        let origin = [((tile - 1001) % 10) as f64, -(((tile - 1001) / 10) as f64)];
+        let offset = |n: usize| [((n - 1001) % 10) as f64, -(((n - 1001) / 10) as f64)];
+        let origin = offset(destination);
+        let source = offset(tile);
         let mut region = origin.map(|n| [n + 1., n]);
         for (from, to) in faces().filter(|(a, b)| a != b) {
             if from
                 .iter()
-                .chain(to)
-                .any(|p| (0..2).any(|i| !(origin[i]..=origin[i] + 1.).contains(&p[i])))
+                .any(|p| (0..2).any(|i| !(source[i]..=source[i] + 1.).contains(&p[i])))
+                || to
+                    .iter()
+                    .any(|p| (0..2).any(|i| !(origin[i]..=origin[i] + 1.).contains(&p[i])))
             {
+                if tile != destination {
+                    return Err("跨瓦片移动需要选择完整的 UV 岛".into());
+                }
                 return Err("保持独立贴图时，请在同一瓦片内调整整张 UV 面".into());
             }
             if tangents && !preserves_basis(from, to) {
@@ -71,6 +80,9 @@ impl Guard {
         let mut work = 0.;
         for (_, to) in faces().filter(|(a, b)| a == b) {
             let bounds = [0, 1].map(|i| span(to, i));
+            if blank && (0..2).all(|i| bounds[i][1] > origin[i] && bounds[i][0] < origin[i] + 1.) {
+                return Err("目标瓦片有共用材质的 UV，请选择空白瓦片".into());
+            }
             if bounds
                 .iter()
                 .zip(region)
@@ -133,6 +145,8 @@ mod tests {
             8,
             false,
             1001,
+            1001,
+            false,
         )
         .unwrap();
         let far = |p: [Point; 3]| p.map(|[u, v]| [u + 8., v - 99.]);
@@ -142,10 +156,12 @@ mod tests {
             8,
             false,
             1999,
+            1999,
+            false,
         )
         .unwrap();
         assert_eq!(mask.0, other.0);
-        assert!(Guard::new(&far(left), &right, 8, false, 1999).is_err());
+        assert!(Guard::new(&far(left), &right, 8, false, 1999, 1999, false).is_err());
         assert!(mask.check(4, [0.5, 0.2, 0.3], [EMPTY; 2], [0; 2]).is_err());
         assert!(mask.check(60, [0.5, 0.2, 0.3], [EMPTY; 2], [0; 2]).is_ok());
         assert!(mask.check(0, [0.5, 0.2, 0.3], [1; 2], [0; 2]).is_err());

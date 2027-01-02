@@ -228,6 +228,38 @@ try{
   await assert.rejects(manual({changes:[{node:p.node,primitive:p.primitive,points:[[0,.9,-.3]]}]}),/必须位于瓦片/);
   await assert.rejects(manual({type:'uvRelax',selected:[old[0].vertices.length]}),/请只松弛瓦片/);
   assert.deepEqual(read(id),before);
+  // A cross-page move is one revision. The source artwork remains usable
+  // for other islands. Existing destination pixels must survive outside it.
+  const cross={destinationTile:1013,changes:[{node:p.node,primitive:p.primitive,
+    points:old[0].vertices.map(([u,v],i)=>[i,u+1,v])}]};
+  await assert.rejects(manual(cross),/目标瓦片/);
+  for(const occupied of [false,true]){
+    commit(id,before.revision,d=>{
+      const existing=occupied?{...page,asset:mask}:{size};
+      d.paint.textureLayout[material].tiles.push({...existing,number:1013});
+      return d;
+    },'Cross-page layout');
+    before=read(id);
+    await manual(cross);
+    const after=read(id),dest=after.paint.textureLayout[material].tiles.find(t=>t.number===1013);
+    const next=await load(after);
+    for(const v of next[0].vertices)v[0]-=1;
+    const target=await sharp(file(after,dest.asset)).ensureAlpha().raw().toBuffer();
+    const diff=error(old,next,pixels,target);
+    assert.equal(diff.worst,0);
+    assert.deepEqual(slot(after),slot(before));
+    for(const [k,image] of bindings(dest).entries()){
+      if(!k&&occupied)continue;
+      const data=async id=>sharp(file(after,id)).raw().toBuffer();
+      assert.ok((await data(image)).equals(await data(bindings(page)[k])));
+    }
+    if(occupied)assert.deepEqual(target.subarray(0,4),(await sharp(file(after,mask)).raw().toBuffer()).subarray(0,4));
+    console.log('M-01 1012 -> 1013',occupied?'merge':'blank',diff);
+    travel(id,after.revision,'undo');
+    assert.deepEqual(read(id).paint,before.paint);
+    travel(id,read(id).revision,'undo');
+    before=read(id);
+  }
   await manual();
   const moved=read(id),layout=await load(moved);
   const offCenter=error(old,layout,pixels,await colors(moved));

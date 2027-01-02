@@ -93,8 +93,8 @@ export function planUVEdit(file,operation){
       if(!Number.isSafeInteger(id)||!vertices[id]||edits.has(id))throw Error('UV 选区无效');
       if(!validUVVertex(u,v,tiled))
         throw Error(tiled?'UV 超出 UDIM 贴图范围':'请将 UV 保持在 0–1 贴图范围内');
-      if(tile&&(!insideTile(tile,...vertices[id])||!insideTile(tile,u,v)))
-        throw Error('保持独立贴图时，原始和移动后的 UV 必须位于瓦片 '+tile+' 内');
+      if(tile&&(!insideTile(tile,...vertices[id])||!insideTile(operation.destinationTile??tile,u,v)))
+        throw Error(operation.destinationTile?'请选择同一瓦片内的完整 UV 岛并移入同一目标瓦片':'保持独立贴图时，原始和移动后的 UV 必须位于瓦片 '+tile+' 内');
       if(transfer&&!validUVVertex(...vertices[id],false))
         throw Error('跨瓦片移动 UV 请先关闭“移动 UV 时保持涂装”');
       edits.set(id,[Math.fround(u),Math.fround(v)]);

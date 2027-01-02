@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import {isDeepStrictEqual,promisify} from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {projectDir} from './store.mjs';
@@ -136,7 +136,32 @@ function remember(paint,material,plan,origins,output){
   return restored;
 }
 
+// Pair bindings by channel and layer, never by hash alone. An identical
+// mask can be used twice over two different destination images.
+function crossing(doc,layout,source,destinationTile,side){
+  const target=layout.tiles.find(t=>t.number===destinationTile);
+  if(!target||tileSize(layout,destinationTile)!==side)
+    throw Error('请先添加与原瓦片分辨率相同的目标瓦片');
+  const normalize=tile=>{
+    const {number,size,...body}=structuredClone(tile);
+    for(const [obj,key] of tilePaintBindings(body))obj[key]=true;
+    return body;
+  };
+  const body=normalize(target);
+  const blank=!body.color&&!body.asset&&!Object.keys(body.maps??{}).length&&!body.layers?.length;
+  if(!blank&&!isDeepStrictEqual(normalize(source),body))
+    throw Error('目标瓦片的通道或图层结构不同，请选择空白瓦片');
+  const backgrounds=tilePaintBindings(target).map(([o,k])=>o[k]);
+  for(const id of backgrounds){
+    const item=registered(doc,id);
+    if(item?.width!==side||item.height!==side)throw Error('目标瓦片贴图登记或尺寸无效');
+  }
+  return {destinationTile,backgrounds,assets:tilePaintBindings(source).map(([o,k])=>o[k]),
+    remember:false};
+}
+
 export function tileTransferPlan(doc,op){
+  if(op?.destinationTile!==undefined&&op.type!=='uvEdit')throw Error('仅手动移动 UV 支持目标瓦片');
   const free=op?.type==='uvEdit'||op?.type==='uvRelax';
   const local=free?manualMapTile(op):undefined;
   const manual=!!local||free&&op.keepPaint===true&&(op.set??0)===0;
@@ -160,6 +185,8 @@ export function tileTransferPlan(doc,op){
   }
   const plan={side,assets:assets.sort(),tile:number,margin:manual?1:op.margin,remember:true,manual,
     tangents:!!tile.maps?.normal?.asset};
+  if(op.destinationTile!==undefined&&local)
+    return {...plan,...crossing(doc,layout,tile,op.destinationTile,side)};
   resume(doc,material,plan);
   return plan;
 }
@@ -181,7 +208,7 @@ export async function withTileTransfer(doc,material,plan,correspondence,signal,c
     }
     const output=JSON.parse(result.value.stdout);
     if(!Array.isArray(output)||output.length!==plan.assets.length)throw Error('瓦片转移结果不完整');
-    const origins=JSON.parse(await fs.readFile(path.join(stage,'origin.json'),'utf8'));
+    const origins=plan.remember&&JSON.parse(await fs.readFile(path.join(stage,'origin.json'),'utf8'));
     const files=new Map(),replacement=new Map();
     for(const [i,{id,width,height}] of output.entries()){
       if(!/^[a-f0-9]{64}$/.test(id)||width!==plan.side||height!==plan.side)throw Error('瓦片贴图校验失败');
@@ -190,14 +217,31 @@ export async function withTileTransfer(doc,material,plan,correspondence,signal,c
       files.set(id,{id,width,height,file:'paint-'+id+'.png',sha256:id,name:doc.paint.assets[source].name});
     }
     return await commit(next=>{
-      const tile=textureLayout(next,material).tiles.find(t=>t.number===plan.tile);
-      for(const [target,key] of tilePaintBindings(tile)){
-        const id=replacement.get(target[key]);
-        if(!id)throw Error('瓦片贴图已改变，请重新预览');
-        target[key]=id;
+      const tiles=textureLayout(next,material).tiles;
+      const tile=tiles.find(t=>t.number===plan.tile);
+      if(plan.destinationTile){
+        const index=tiles.findIndex(t=>t.number===plan.destinationTile);
+        const source=tilePaintBindings(tile),dest=tilePaintBindings(tiles[index]);
+        if(!isDeepStrictEqual(source.map(([o,k])=>o[k]),plan.assets)||
+           !isDeepStrictEqual(dest.map(([o,k])=>o[k]),plan.backgrounds))
+          throw Error('瓦片贴图已改变，请重新预览');
+        const copy=structuredClone(tile);
+        copy.number=plan.destinationTile;
+        copy.size=plan.side;
+        tilePaintBindings(copy).forEach(([obj,key],i)=>{obj[key]=output[i].id;});
+        tiles[index]=copy;
+        // Both layouts changed. Never reuse a pre-move stencil on later edits.
+        if(next.paint.uvTransfers)next.paint.uvTransfers=next.paint.uvTransfers.filter(t=>
+          t.tileMaterial!==material||t.tile!==plan.tile&&t.tile!==plan.destinationTile);
+      }else{
+        for(const [target,key] of tilePaintBindings(tile)){
+          const id=replacement.get(target[key]);
+          if(!id)throw Error('瓦片贴图已改变，请重新预览');
+          target[key]=id;
+        }
+        const restored=remember(next.paint,material,plan,origins,output);
+        for(const id of restored)files.delete(id); // Already installed and verified.
       }
-      const restored=remember(next.paint,material,plan,origins,output);
-      for(const id of restored)files.delete(id); // Already installed and verified.
       const install=[...files].map(([id,entry])=>[id,entry.file,Object.hasOwn(next.paint.assets,id)]);
       if(!publishProjectPreparedAssets(folder,path.basename(stage),install))throw Error('无法安装重映射后的瓦片贴图');
       for(const [id,entry] of files)next.paint.assets[id]??=entry;

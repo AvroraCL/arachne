@@ -80,7 +80,17 @@ pub(super) fn compact(job: &Job) -> Result<Moved> {
     }
     let guard = job
         .manual
-        .then(|| super::manual::Guard::new(&src, &dst, job.side, job.tangents, job.tile))
+        .then(|| {
+            super::manual::Guard::new(
+                &src,
+                &dst,
+                job.side,
+                job.tangents,
+                job.tile,
+                job.destination.unwrap_or(job.tile),
+                job.destination.is_some() && job.backgrounds.is_empty(),
+            )
+        })
         .transpose()?;
     let (mut before, mut after) = (Sha256::new(), Sha256::new());
     let keyed = !job.parts.is_empty();
@@ -373,6 +383,8 @@ mod tests {
         Job {
             side: 512,
             tile: 1012,
+            destination: None,
+            backgrounds: vec![],
             margin: 3,
             root: Default::default(),
             assets: vec!["b".repeat(64)],
